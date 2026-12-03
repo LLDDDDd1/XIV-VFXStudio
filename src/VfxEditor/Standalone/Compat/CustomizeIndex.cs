@@ -1,0 +1,31 @@
+// Enum values extracted from Dalamud's public API surface so upstream code compiles unchanged.
+namespace Dalamud.Game.ClientState.Objects.Enums {
+    public enum CustomizeIndex : byte {
+        Race = 0,
+        Gender = 1,
+        Tribe = 4,
+        Height = 3,
+        ModelType = 2,
+        FaceType = 5,
+        HairStyle = 6,
+        HasHighlights = 7,
+        SkinColor = 8,
+        EyeColor = 9,
+        HairColor = 10,
+        HairColor2 = 11,
+        FaceFeatures = 12,
+        FaceFeaturesColor = 13,
+        Eyebrows = 14,
+        EyeColor2 = 15,
+        EyeShape = 16,
+        NoseShape = 17,
+        JawShape = 18,
+        LipStyle = 19,
+        LipColor = 20,
+        RaceFeatureSize = 21,
+        RaceFeatureType = 22,
+        BustSize = 23,
+        Facepaint = 24,
+        FacepaintColor = 25,
+    }
+}

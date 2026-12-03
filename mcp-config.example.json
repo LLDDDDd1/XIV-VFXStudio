@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "vfx-editor": {
+      "command": "G:\0work\cc\vfxedit\src\VfxEditor.Cli\bin\x64\Debug\net10.0-windows\vfx.exe",
+      "args": ["mcp"]
+    }
+  }
+}

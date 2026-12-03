@@ -1,0 +1,507 @@
+using Dalamud.Configuration;
+using Dalamud.Interface;
+using Dalamud.Interface.Utility;
+using Dalamud.Interface.Utility.Raii;
+using Dalamud.Bindings.ImGui;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using VfxEditor.DirectX.Lights;
+using VfxEditor.FileBrowser.SideBar;
+using VfxEditor.Formats.TextureFormat;
+using VfxEditor.Library;
+using VfxEditor.Select;
+using VfxEditor.SklbFormat.Bones;
+using VfxEditor.Ui;
+using VfxEditor.Utils.Gltf;
+
+namespace VfxEditor {
+    [Serializable]
+    public unsafe class ManagerConfiguration {
+        public List<SelectResult> RecentItems = [];
+        public List<SelectResult> Favorites = [];
+        public bool UseCustomWindowColor = false;
+        public Vector4 TitleBg = *ImGui.GetStyleColorVec4( ImGuiCol.TitleBg );
+        public Vector4 TitleBgActive = *ImGui.GetStyleColorVec4( ImGuiCol.TitleBgActive );
+        public Vector4 TitleBgCollapsed = *ImGui.GetStyleColorVec4( ImGuiCol.TitleBgCollapsed );
+    }
+
+    [Serializable]
+    public class Configuration : IPluginConfiguration {
+        public int Version { get; set; } = 0;
+        public bool IsEnabled { get; set; } = true;
+        public bool AutomationEnabled = true;
+
+        public bool LogAllFiles = false;
+        public bool LogDebug = false;
+        public bool LogVfxDebug = false;
+        public bool LogVfxTriggers = false;
+
+        public bool AutosaveEnabled = false;
+        public int AutosaveSeconds = 300;
+        public int SaveRecentLimit = 100;
+        public bool AutosaveBackups = true;
+        public int BackupCount = 20;
+
+        public bool LockMainWindows = false;
+        public bool HideWithUI = true;
+        public bool ShowTabBar = true;
+        public bool DocumentPopoutShowSource = false;
+        public bool UseDegreesForAngles = true;
+
+        public bool SelectDialogLogOpen = true;
+        public bool SelectDialogIconsOnLeft = true;
+
+        public bool OverlayLimit = true;
+        public float OverlayRemoveDelay = 1;
+
+        public bool BlockGameInputsWhenFocused = false;
+        public string WriteLocation = Path.Combine( [
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "XIVLauncher",
+            "pluginConfigs",
+            "VFXEditor",
+        ] );
+
+        public string DefaultAuthor = "";
+
+        public List<(string, string)> RecentWorkspaces = [];
+
+        public bool VfxSpawnLoop = false;
+        public float VfxSpawnDelay = 0.1f;
+
+        public Dictionary<string, ManagerConfiguration> ManagerConfigs = [];
+
+        public KeybindConfiguration SaveKeybind = new();
+        public KeybindConfiguration SaveAsKeybind = new();
+        public KeybindConfiguration OpenKeybind = new();
+        public KeybindConfiguration UpdateKeybind = new();
+        public KeybindConfiguration CopyKeybind = new();
+        public KeybindConfiguration PasteKeybind = new();
+        public KeybindConfiguration UndoKeybind = new();
+        public KeybindConfiguration RedoKeybind = new();
+        public KeybindConfiguration SpawnOnSelfKeybind = new();
+        public KeybindConfiguration SpawnOnGroundKeybind = new();
+        public KeybindConfiguration SpawnOnTargetKeybind = new();
+
+        public List<LibraryProps> VFXNodeLibraryItems = [];
+        public List<LibraryProps> VfxTextureLibraryItems = [];
+        public List<LibraryProps> TmbTrackLibraryItems = [];
+        public bool VfxTextureDefaultLoaded = false;
+
+        public bool LoopMusic = true;
+        public bool LoopSoundEffects = false;
+        public float ScdVolume = 1f;
+        public bool SimulateScdLoop = false;
+
+        public Vector4 CurveEditorLineColor = new( 0, 0.1f, 1, 1 );
+        public Vector4 CurveEditorPointColor = new( 1 );
+        public Vector4 CurveEditorSelectedColor = new( 1.000f, 0.884f, 0.561f, 1f );
+        public Vector4 CurveEditorPrimarySelectedColor = new( 0.984f, 0.726f, 0.011f, 1.0f );
+        public List<Vector4> CurveEditorPalette = [];
+        public int CurveEditorLineWidth = 2;
+        public int CurveEditorColorRingSize = 3;
+        public int CurveEditorGrabbingDistance = 25;
+        public int CurveEditorPointSize = 7;
+        public int CurveEditorSelectedSize = 10;
+        public int CurveEditorPrimarySelectedSize = 12;
+        public Vector4 TimelineSelectedColor = new( 1f, 0.532f, 0f, 1f );
+        public Vector4 TimelineBarColor = new( 0.44f, 0.457f, 0.492f, 1f );
+
+        public Vector4 FileBrowserSelectedColor = new( 1.000f, 0.884f, 0.561f, 1f );
+        public Vector4 FileBrowserFolderColor = new( 0.516f, 0.859f, 1f, 1f );
+        public Vector4 FileBrowserCodeColor = new( 0.229f, 1f, 0.832f, 1f );
+        public Vector4 FileBrowserMiscColor = new( 1f, 0.789f, 0.233f, 1f );
+        public Vector4 FileBrowserImageColor = new( 0.321f, 1f, 0.310f, 1f );
+        public Vector4 FileBrowserFfxivColor = new( 1f, 0.543f, 0.508f, 1.0f );
+        public Vector4 FileBrowserArchiveColor = new( 1f, 0.475f, 0.805f, 1.0f );
+        public bool FileBrowserPreviewOpen = true;
+        public bool FileBrowserImagePreview = true;
+        public bool FileBrowserOverwriteDontAsk = false;
+        public List<FileBrowserSidebarItem> FileBrowserRecent = [];
+        public List<FileBrowserSidebarItem> FileBrowserFavorites = [];
+
+        public Vector4 RendererBackground = new( 0.272f, 0.273f, 0.320f, 1.0f );
+        public Vector3 MaterialAmbientColor = new( 0.0392f, 0.0156f, 0.04313f );
+        public LightConfiguration Light1 = new( new( 2, 2, 2 ), new( 0.9153226f, 0.8648891f, 0.76768994f ), 10f, 0.1f );
+        public LightConfiguration Light2 = new( new( -2, -2, -2 ), new( 0.39516127f, 0.28755587f, 0.2692833f ), 10f, 0.1f );
+
+        public bool PhybSkeletonSplit = true;
+        public bool EidSkeletonSplit = true;
+        public bool ShowBoneNames = true;
+        public BoneDisplay SklbBoneDisplay = BoneDisplay.Blender_Style_Perpendicular;
+        public bool SklbMappingIndexDisplay = false;
+        public bool SklbMappingUpdateExisting = true;
+        public Vector4 SkeletonBoneNameColor = new( 1f );
+        public Vector4 SkeletonBoneLineColor = new( 1f );
+
+        public int PapMaterialDisplay = 1;
+        public Vector3 PapMaterialBaseColor = new( 0, 0, 0 );
+
+        public bool ModelWireframe = false;
+        public bool ModelShowEdges = true;
+        public bool ModelShowEmitters = true;
+        public Vector2 ModelEmittersSize = new( 0.025f, 0.05f );
+
+        public bool EmitterVertexSplitOpen = true;
+
+        public Vector4 LuaParensColor = new( 0.5f, 0.5f, 0.5f, 1f );
+        public Vector4 LuaFunctionColor = new( 0f, 0.439f, 1f, 1f );
+        public Vector4 LuaLiteralColor = new( 0.639f, 0.207f, 0.933f, 1f );
+        public Vector4 LuaVariableColor = new( 0.125f, 0.67058f, 0.45098f, 1f );
+
+        public float NodeGraphUnitGridSmall = 10;
+        public float NodeGraphUnitGridLarge = 50;
+        public float NodeGraphGridSnapProximity = 3.5f;
+        public float NodeGraphTimeForRulerTextFade = 2500;
+        public bool NodeGraphShowRulerText = false;
+
+        public List<ExcludedBonesConfiguration> ExcludedBones = [];
+
+        public int PngMips = 9;
+        public TextureFormat PngFormat = TextureFormat.DXT5;
+
+        public string CustomPathPrefix = "vfx/custom/";
+
+        [NonSerialized]
+        public bool WriteLocationError = false;
+
+        public Configuration() { }
+
+        public void Setup() {
+            UpdateHideSettings();
+
+            try { Directory.CreateDirectory( WriteLocation ); }
+            catch( Exception ) { WriteLocationError = true; }
+
+            Dalamud.Log( $"Write location: {WriteLocation}" );
+
+            if( CurveEditorPalette.Count == 0 ) {
+                CurveEditorPalette.AddRange( ImGuiHelpers.DefaultColorPalette( 56 ) );
+            }
+        }
+
+        public ManagerConfiguration GetManagerConfig( string id ) {
+            if( ManagerConfigs.TryGetValue( id, out var config ) ) return config;
+            var newConfig = new ManagerConfiguration();
+            ManagerConfigs.Add( id, newConfig );
+            return newConfig;
+        }
+
+        public void AddRecent( List<SelectResult> recentList, SelectResult result ) {
+            if( result == null ) return;
+            recentList.RemoveAll( result.CompareTo );
+
+            recentList.Add( result );
+            if( recentList.Count > SaveRecentLimit ) recentList.RemoveRange( 0, recentList.Count - SaveRecentLimit );
+            Save();
+        }
+
+        public void AddRecentWorkspace( string path ) {
+            RecentWorkspaces.RemoveAll( x => x.Item2 == path );
+            var name = Path.GetFileName( path );
+            RecentWorkspaces.Insert( 0, (name, path) );
+            if( RecentWorkspaces.Count > 10 ) RecentWorkspaces.RemoveRange( 10, RecentWorkspaces.Count - 10 );
+            Save();
+        }
+
+        public void Save() {
+            Dalamud.PluginInterface.SavePluginConfig( this );
+            UpdateHideSettings();
+        }
+
+        private void UpdateHideSettings() {
+            Dalamud.PluginInterface.UiBuilder.DisableAutomaticUiHide = !HideWithUI;
+            Dalamud.PluginInterface.UiBuilder.DisableUserUiHide = !HideWithUI;
+            Dalamud.PluginInterface.UiBuilder.DisableCutsceneUiHide = !HideWithUI;
+            Dalamud.PluginInterface.UiBuilder.DisableGposeUiHide = !HideWithUI;
+        }
+
+        // ======================
+
+        public void AddFileBrowserRecent( string path ) {
+            if( FileBrowserRecent.Any( x => x.Location == path ) ) return;
+
+            FileBrowserRecent.Add( new FileBrowserSidebarItem {
+                Icon = FontAwesomeIcon.Folder,
+                Location = path,
+                Text = Path.GetFileName( path )
+            } );
+
+            while( FileBrowserRecent.Count > 10 ) FileBrowserRecent.RemoveAt( 0 );
+            Save();
+        }
+
+        public bool IsFileBrowserFavorite( string path ) => FileBrowserFavorites.Any( x => x.Location == path );
+
+        public void RemoveFileBrowserFavorite( string path ) {
+            FileBrowserFavorites.RemoveAll( x => x.Location == path );
+            Save();
+        }
+
+        public void AddFileBrowserFavorite( string path ) {
+            if( IsFileBrowserFavorite( path ) ) return;
+
+            FileBrowserFavorites.Add( new FileBrowserSidebarItem {
+                Icon = FontAwesomeIcon.Folder,
+                Location = path,
+                Text = Path.GetFileName( path )
+            } );
+
+            Save();
+        }
+
+        // =================
+
+        public void DrawBody() {
+            using var _ = ImRaii.PushId( "Settings" );
+
+            using var tabBar = ImRaii.TabBar( "Tabs" );
+            if( !tabBar ) return;
+
+            if( ImGui.BeginTabItem( UiText.Label( "Configuration" ) ) ) {
+                DrawConfiguration();
+                ImGui.EndTabItem();
+            }
+            if( ImGui.BeginTabItem( UiText.Label( "Keybinds" ) ) ) {
+                DrawKeybinds();
+                ImGui.EndTabItem();
+            }
+            if( ImGui.BeginTabItem( UiText.Label( "File Browser" ) ) ) {
+                DrawFileBrowser();
+                ImGui.EndTabItem();
+            }
+            if( ImGui.BeginTabItem( UiText.Label( "3D Preview" ) ) ) {
+                Draw3DView();
+                ImGui.EndTabItem();
+            }
+            if( ImGui.BeginTabItem( UiText.Label( "Vfx" ) ) ) {
+                DrawVfx();
+                ImGui.EndTabItem();
+            }
+            if( ImGui.BeginTabItem( UiText.Label( "Tmb" ) ) ) {
+                DrawTmb();
+                ImGui.EndTabItem();
+            }
+            if( ImGui.BeginTabItem( UiText.Label( "File Editors" ) ) ) {
+                DrawEditorSpecific();
+                ImGui.EndTabItem();
+            }
+        }
+
+        private void DrawConfiguration() {
+            using var child = ImRaii.Child( "Config" );
+
+            if( ImGui.CollapsingHeader( UiText.Label( "AI / CLI / MCP" ), ImGuiTreeNodeFlags.DefaultOpen ) ) {
+                if( ImGui.Checkbox( UiText.Label( "启用本地 AI 接口 / Enable local AI bridge" ), ref AutomationEnabled ) ) {
+                    Save();
+                    Plugin.ConfigureAutomation();
+                }
+                ImGui.TextWrapped( UiText.Text( "中英双语 / Chinese + English. AI 可读取与修改参数，撤销、重做和应用 / AI can inspect and edit parameters, undo, redo and apply." ) );
+                if( Plugin.Automation != null ) ImGui.TextWrapped( UiText.Text( "Pipe: " + Plugin.Automation.PipeName ) );
+            }
+
+            if( ImGui.CollapsingHeader( UiText.Label( "Saving" ), ImGuiTreeNodeFlags.DefaultOpen ) ) {
+                using var _ = ImRaii.PushIndent( 10f );
+                ImGui.TextDisabled( UiText.Text( "Changes to the temp file location may require a restart to take effect" ) );
+                if( ImGui.InputText( UiText.Label( "Write Location" ), ref WriteLocation, 255 ) ) Save();
+
+                if( ImGui.Checkbox( UiText.Label( "Autosave Workspace" ), ref AutosaveEnabled ) ) Save();
+                using var disabled = ImRaii.Disabled( !AutosaveEnabled );
+                using var indent = ImRaii.PushIndent();
+                ImGui.SetNextItemWidth( 120 );
+                if( ImGui.InputInt( UiText.Label( "Autosave Time (seconds)" ), ref AutosaveSeconds ) ) Save();
+                if( ImGui.Checkbox( UiText.Label( "Backup Instead of Overwriting" ), ref AutosaveBackups ) ) Save();
+                using var disabled2 = ImRaii.Disabled( !AutosaveBackups );
+                ImGui.SetNextItemWidth( 120 );
+                if( ImGui.InputInt( UiText.Label( "Backup Count" ), ref BackupCount ) ) Save();
+            }
+
+            ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
+
+            if( ImGui.CollapsingHeader( UiText.Label( "Logging" ), ImGuiTreeNodeFlags.DefaultOpen ) ) {
+                using var _ = ImRaii.PushIndent( 10f );
+                if( ImGui.Checkbox( UiText.Label( "All Files" ), ref LogAllFiles ) ) Save();
+                if( ImGui.Checkbox( UiText.Label( "Debug Information" ), ref LogDebug ) ) Save();
+                if( ImGui.Checkbox( UiText.Label( "Vfx Debug Information" ), ref LogVfxDebug ) ) Save();
+                if( ImGui.Checkbox( UiText.Label( "Vfx Triggers" ), ref LogVfxTriggers ) ) Save();
+            }
+
+            ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
+
+            if( ImGui.CollapsingHeader( UiText.Label( "UI" ), ImGuiTreeNodeFlags.DefaultOpen ) ) {
+                using var _ = ImRaii.PushIndent( 10f );
+                if( ImGui.Checkbox( UiText.Label( "Hide with Game UI" ), ref HideWithUI ) ) Save();
+                if( ImGui.Checkbox( UiText.Label( "Show Tab Bar" ), ref ShowTabBar ) ) Save();
+                if( ImGui.Checkbox( UiText.Label( "Lock Main Windows" ), ref LockMainWindows ) ) Save();
+                ImGui.SetNextItemWidth( 135 );
+                if( ImGui.InputInt( UiText.Label( "Recent File Limit" ), ref SaveRecentLimit ) ) {
+                    SaveRecentLimit = Math.Max( SaveRecentLimit, 0 );
+                    Save();
+                }
+                ImGui.SetNextItemWidth( 135 );
+                if( ImGui.InputFloat( UiText.Label( "Overlay Remove Delay" ), ref OverlayRemoveDelay ) ) Save();
+                if( ImGui.Checkbox( UiText.Label( "Limit Overlay by Distance" ), ref OverlayLimit ) ) Save();
+                if( ImGui.Checkbox( UiText.Label( "Show Icons in Select Dialog" ), ref SelectDialogIconsOnLeft ) ) Save();
+                if( ImGui.InputText( UiText.Label( "Default Mod Author" ), ref DefaultAuthor, 255 ) ) Save();
+            }
+        }
+
+        private void DrawKeybinds() {
+            if( ImGui.Checkbox( UiText.Label( "Block Game Inputs When VFXEditor is Focused" ), ref BlockGameInputsWhenFocused ) ) Save();
+
+            using var child = ImRaii.Child( "Keybinds", new Vector2( -1 ), false );
+
+            if( SaveKeybind.Draw( "Save" ) ) Save();
+            if( SaveAsKeybind.Draw( "Save As" ) ) Save();
+            if( OpenKeybind.Draw( "Open" ) ) Save();
+            if( CopyKeybind.Draw( "Copy" ) ) Save();
+            if( PasteKeybind.Draw( "Paste" ) ) Save();
+            if( UndoKeybind.Draw( "Undo" ) ) Save();
+            if( RedoKeybind.Draw( "Redo " ) ) Save();
+            if( UpdateKeybind.Draw( "Update" ) ) Save();
+            if( SpawnOnSelfKeybind.Draw( "Spawn on Self (Vfx only)" ) ) Save();
+            if( SpawnOnGroundKeybind.Draw( "Spawn on Ground (Vfx only)" ) ) Save();
+            if( SpawnOnTargetKeybind.Draw( "Spawn on Target (Vfx only)" ) ) Save();
+        }
+
+        private void DrawVfx() {
+            using var child = ImRaii.Child( "Vfx" );
+
+            if( ImGui.CollapsingHeader( UiText.Label( "Curve Editor" ), ImGuiTreeNodeFlags.DefaultOpen ) ) {
+                using var indent = ImRaii.PushIndent( 10f );
+
+                if( ImGui.ColorEdit4( UiText.Label( "Line Color" ), ref CurveEditorLineColor ) ) Save();
+                if( ImGui.ColorEdit4( UiText.Label( "Point Color" ), ref CurveEditorPointColor ) ) Save();
+                if( ImGui.ColorEdit4( UiText.Label( "Primary Selected Color" ), ref CurveEditorPrimarySelectedColor ) ) Save();
+                if( ImGui.ColorEdit4( UiText.Label( "Selected Color" ), ref CurveEditorSelectedColor ) ) Save();
+
+                if( ImGui.InputInt( UiText.Label( "Line Width" ), ref CurveEditorLineWidth ) ) Save();
+                if( ImGui.InputInt( UiText.Label( "Color Ring Width" ), ref CurveEditorColorRingSize ) ) Save();
+                if( ImGui.InputInt( UiText.Label( "Point Size" ), ref CurveEditorPointSize ) ) Save();
+                if( ImGui.InputInt( UiText.Label( "Primary Selected Size" ), ref CurveEditorPrimarySelectedSize ) ) Save();
+                if( ImGui.InputInt( UiText.Label( "Selected Size" ), ref CurveEditorSelectedSize ) ) Save();
+                if( ImGui.InputInt( UiText.Label( "Grab Distance" ), ref CurveEditorGrabbingDistance ) ) Save();
+            }
+
+            if( ImGui.CollapsingHeader( UiText.Label( "Timeline Editor" ), ImGuiTreeNodeFlags.DefaultOpen ) ) {
+                using var indent = ImRaii.PushIndent( 10f );
+
+                if( ImGui.ColorEdit4( UiText.Label( "Selected Color" ), ref TimelineSelectedColor ) ) Save();
+                if( ImGui.ColorEdit4( UiText.Label( "Bar Color" ), ref TimelineBarColor ) ) Save();
+            }
+        }
+
+        private void DrawTmb() {
+            using var child = ImRaii.Child( "Tmb" );
+
+            if( ImGui.CollapsingHeader( UiText.Label( "Lua" ), ImGuiTreeNodeFlags.DefaultOpen ) ) {
+                using var indent = ImRaii.PushIndent( 10f );
+
+                if( ImGui.ColorEdit4( UiText.Label( "Parentheses Color" ), ref LuaParensColor ) ) Save();
+                if( ImGui.ColorEdit4( UiText.Label( "Function Color" ), ref LuaFunctionColor ) ) Save();
+                if( ImGui.ColorEdit4( UiText.Label( "Literal Color" ), ref LuaLiteralColor ) ) Save();
+                if( ImGui.ColorEdit4( UiText.Label( "Variable Color" ), ref LuaVariableColor ) ) Save();
+            }
+        }
+
+        private void DrawFileBrowser() {
+            using var child = ImRaii.Child( "FileBrowser" );
+
+            if( ImGui.Checkbox( UiText.Label( "Preview Images" ), ref FileBrowserImagePreview ) ) Save();
+            if( ImGui.Checkbox( UiText.Label( "Skip File Overwriting Confirmation" ), ref FileBrowserOverwriteDontAsk ) ) Save();
+
+            if( ImGui.ColorEdit4( UiText.Label( "Selected Color" ), ref FileBrowserSelectedColor ) ) Save();
+            if( ImGui.ColorEdit4( UiText.Label( "Folder Color" ), ref FileBrowserFolderColor ) ) Save();
+            if( ImGui.ColorEdit4( UiText.Label( "Code File Color" ), ref FileBrowserCodeColor ) ) Save();
+            if( ImGui.ColorEdit4( UiText.Label( "Misc File Color" ), ref FileBrowserMiscColor ) ) Save();
+            if( ImGui.ColorEdit4( UiText.Label( "Image File Color" ), ref FileBrowserImageColor ) ) Save();
+            if( ImGui.ColorEdit4( UiText.Label( "Archive File Color" ), ref FileBrowserArchiveColor ) ) Save();
+            if( ImGui.ColorEdit4( UiText.Label( "FFXIV File Color" ), ref FileBrowserFfxivColor ) ) Save();
+        }
+
+        private void Draw3DView() {
+            using var child = ImRaii.Child( "3D View" );
+
+            DrawDirectXCommon();
+
+            if( ImGui.CollapsingHeader( UiText.Label( "Skeleton" ) ) ) {
+                using var _ = ImRaii.PushIndent( 10f );
+                DrawDirectXSkeleton();
+            }
+
+            if( ImGui.CollapsingHeader( UiText.Label( "Material" ) ) ) {
+                using var _ = ImRaii.PushIndent( 10f );
+                DrawDirectXMaterial();
+            }
+
+            if( ImGui.CollapsingHeader( UiText.Label( "Vfx" ) ) ) {
+                using var _ = ImRaii.PushIndent( 10f );
+                DrawDirectXVfx();
+            }
+        }
+
+        public void DrawDirectXCommon() {
+            if( ImGui.ColorEdit4( UiText.Label( "Background Color" ), ref RendererBackground ) ) {
+                Plugin.DirectXManager.Redraw();
+                Save();
+            }
+        }
+
+        public void DrawDirectXSkeleton() {
+            if( ImGui.ColorEdit4( UiText.Label( "Bone Name Color" ), ref SkeletonBoneNameColor ) ) Save();
+            if( ImGui.ColorEdit4( UiText.Label( "Connecting Line Color" ), ref SkeletonBoneLineColor ) ) Save();
+        }
+
+        public void DrawDirectXMaterial() {
+            var updated = false;
+            updated |= ImGui.ColorEdit3( UiText.Label( "Ambient Color" ), ref MaterialAmbientColor );
+
+            if( ImGui.CollapsingHeader( UiText.Label( "Light 1" ) ) ) {
+                using var _ = ImRaii.PushIndent( 10f );
+                using var __ = ImRaii.PushId( "Light1" );
+                updated |= Light1.Draw();
+            }
+
+            if( ImGui.CollapsingHeader( UiText.Label( "Light 2" ) ) ) {
+                using var _ = ImRaii.PushIndent( 10f );
+                using var __ = ImRaii.PushId( "Light2" );
+                updated |= Light2.Draw();
+            }
+
+            if( updated ) {
+                Plugin.DirectXManager.Redraw();
+                Save();
+            }
+        }
+
+        public void DrawDirectXVfx() {
+            if( ImGui.InputFloat2( UiText.Label( "Preview Pyramid Size" ), ref ModelEmittersSize ) ) {
+                Save();
+                Plugin.DirectXManager.ModelRenderer.UpdatePyramidMesh();
+                Plugin.DirectXManager.Redraw();
+            }
+        }
+
+        private void DrawEditorSpecific() {
+            using var child = ImRaii.Child( "EditorSpecific" );
+
+            foreach( var config in ManagerConfigs ) {
+                using var _ = ImRaii.PushId( config.Key );
+
+                if( ImGui.CollapsingHeader( UiText.Label( config.Key ) ) ) {
+                    using var indent = ImRaii.PushIndent( 5f );
+
+                    ImGui.Checkbox( UiText.Label( "Use Custom Window Color" ), ref config.Value.UseCustomWindowColor );
+                    if( config.Value.UseCustomWindowColor ) {
+                        if( ImGui.ColorEdit4( UiText.Label( "Background" ), ref config.Value.TitleBg ) ) Save();
+                        if( ImGui.ColorEdit4( UiText.Label( "Active" ), ref config.Value.TitleBgActive ) ) Save();
+                        if( ImGui.ColorEdit4( UiText.Label( "Collapsed" ), ref config.Value.TitleBgCollapsed ) ) Save();
+                    }
+                }
+            }
+        }
+    }
+}

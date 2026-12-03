@@ -1,0 +1,353 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using VfxEditor.AvfxFormat;
+using static VfxEditor.AvfxFormat.Enums;
+
+namespace VfxEditor.Standalone.Preview {
+    /// <summary>One live particle, in world space (the preview has no binder/actor, so the effect sits at the origin).</summary>
+    public sealed class ParticleState {
+        public AvfxParticle Node;
+        public float Age;            // frames
+        public float Life;           // frames; < 0 = lives until its emitter dies
+        public EmitterState Owner;
+        public ChildLink Link;
+        public SimpleParticles Simple; // the burst of small particles it stands for
+        public float Rate = 1;       // speed of its own clock (overridden lifetimes)
+        public Vector3 Velocity;     // world, for strips that stretch along their motion
+        public Vector3 Travel;       // moved so far, in its emitter's frame
+        public float GravityVelocity, Fall;
+        public Matrix4x4 World = Matrix4x4.Identity;
+        public Vector3 RandomUnits;  // per-particle randoms in [-1, 1] for "First*" random curves
+        public float RandomUnit;
+        public int Seed;
+        public bool Dead;
+
+        // Evaluated each frame for the renderer.
+        public Vector3 Position;
+        public Vector2 Size;
+        public Matrix4x4 Facing = Matrix4x4.Identity; // own scale and rotation, for types that turn to the camera
+        public Vector4 Color;
+        public Vector4 UvRect;       // u0, v0, u1, v1
+        public readonly TextureLayer[] Layers = new TextureLayer[4];
+        public readonly UvTransform[] UvSets = [UvTransform.Identity, UvTransform.Identity, UvTransform.Identity, UvTransform.Identity];
+        public readonly int[] UvIndex = new int[4];  // which of a model's UV channels each layer reads
+        public DrawMode Mode;
+        public int Priority;
+        public bool DepthTest = true;
+        public FresnelType Fresnel;                  // Model particles: colour by facing angle
+        public float FresnelPower = 1;
+        public Vector3 FresnelAxis;
+
+        // Geometry, by particle type.
+        public ParticleType Kind;
+        public Vector3 Scale3 = Vector3.One;
+        public Quaternion Orientation = Quaternion.Identity; // particle rotation (+ emitter rotation)
+        public RotationDirectionBase Base;                   // plane normal axis for Quad/Windmill/Disc, or a billboard mode
+        public int ModelIndex = -1;                          // Model particles: index into Main.Models
+        public float RingInner, RingOuter = 1, RingArc = MathF.PI * 2; // Disc / DecalRing
+        public float Length = 1, WidthBegin, WidthCenter, WidthEnd;         // Line / Laser / Polyline
+        public Vector4 ColorBegin = Vector4.One, ColorCenter = Vector4.One, ColorEnd = Vector4.One;
+        public Vector3 Axis = Vector3.UnitY;
+        public Vector3? ConnectTo;                                          // Polyline connected to the target
+        public int PolygonSides = 6;
+
+        public bool IsBillboard => Kind is ParticleType.Parameter or ParticleType.Powder or ParticleType.Windmill ||
+            Base is RotationDirectionBase.BillboardAxisY or RotationDirectionBase.ScreenBillboard or RotationDirectionBase.CameraBillboard
+                or RotationDirectionBase.MoveDirectionBillboard or RotationDirectionBase.CameraBillboardAxisY or RotationDirectionBase.TreeBillboard;
+    }
+
+    public sealed class EmitterState {
+        public AvfxEmitter Node;
+        public float Age;
+        public float Life;            // frames; < 0 = infinite until its timeline item ends
+        public float StopEmittingAt = float.MaxValue;
+        public float Remaining;       // frames to the next creation
+        public Matrix4x4 Bound = Matrix4x4.Identity; // the binder's frame
+        public Matrix4x4 World = Matrix4x4.Identity;
+        public Vector3 Position => World.Translation;
+        public Vector4 Color = Vector4.One;
+        public Vector3 Units;
+        public int[] Created;         // children made so far, per item
+        public ChildLink Link;        // null for emitters a timeline starts
+        public bool Ended, Dead;
+        public int Depth;
+        public AvfxBinder Binder;
+        public float BindScale = 1;
+    }
+
+    /// <summary>
+    /// Approximate AVFX runtime: scheduler items start timelines, timeline items start emitters, emitters spawn
+    /// particles (and child emitters) on their create-interval curve, particles integrate velocity/gravity/air
+    /// resistance and evaluate their curves every frame. Time is in AVFX frames.
+    /// This is an approximation of the game's behaviour, not a reimplementation of it.
+    /// </summary>
+    public sealed partial class AvfxRuntime {
+        public const int MaxParticles = 20000;
+        public const int MaxEmitters = 2000;
+
+        public readonly AvfxFile File;
+        public float Time { get; private set; }
+        public readonly List<ParticleState> Particles = [];
+        public readonly List<EmitterState> Emitters = [];
+        public string Warning { get; private set; }
+
+        private readonly HashSet<(int scheduler, int item)> StartedScheduleItems = [];
+        private readonly List<TimelineState> Timelines = [];
+        private Random Rng;
+        private readonly int Seed;
+        private int SeedCounter;
+
+        private sealed class TimelineState {
+            public AvfxTimeline Node;
+            public float Age;
+            public readonly HashSet<int> StartedItems = [];
+            public readonly Dictionary<int, EmitterState> ItemEmitters = [];
+            public bool Done;
+            public AvfxBinder Binder;
+        }
+
+        /// <summary>Particle type from its data block (AvfxParticleDataQuad -> Quad; no data -> Parameter).</summary>
+        public static ParticleType KindOf( AvfxParticle node ) {
+            var data = node?.GetData();
+            if( data == null ) return ParticleType.Parameter;
+            var name = data.GetType().Name.Replace( "AvfxParticleData", "" );
+            return Enum.TryParse<ParticleType>( name, out var kind ) ? kind : ParticleType.Parameter;
+        }
+
+        public PreviewScene Scene { get; }
+        /// <summary>Colour a skill's timeline gives the whole effect.</summary>
+        public Vector4 Tint = Vector4.One;
+
+        public AvfxRuntime( AvfxFile file, int seed = 1234, PreviewScene scene = null ) {
+            Scene = scene ?? new();
+            File = file;
+            Seed = seed;
+            Reset();
+        }
+
+        public void Reset() {
+            Time = 0;
+            Particles.Clear();
+            Emitters.Clear();
+            Timelines.Clear();
+            StartedScheduleItems.Clear();
+            Rng = new Random( Seed );
+            SeedCounter = 0;
+            Warning = null;
+        }
+
+        public bool Finished => Time > 1 && Timelines.Count > 0 && Timelines.All( x => x.Done ) && Emitters.Count == 0 && Particles.Count == 0;
+
+        /// <summary>Advance by one AVFX frame.</summary>
+        public void Step() {
+            Scene.Refresh();
+            var main = File?.Main;
+            if( main == null ) return;
+
+            UpdateSchedulers( main );
+            foreach( var timeline in Timelines ) UpdateTimeline( main, timeline );
+
+            for( var i = 0; i < Emitters.Count; i++ ) UpdateEmitter( main, Emitters[i] );
+            Emitters.RemoveAll( x => x.Dead );
+
+            foreach( var p in Particles ) UpdateParticle( main, p );
+            Particles.RemoveAll( x => x.Dead );
+
+            Time += 1;
+        }
+
+        // ===== Scheduler / timeline =====
+
+        private void UpdateSchedulers( AvfxMain main ) {
+            for( var s = 0; s < main.Schedulers.Count; s++ ) {
+                var items = main.Schedulers[s].Items;
+                for( var i = 0; i < items.Count; i++ ) {
+                    var item = items[i];
+                    if( item.Enabled.IsAssigned() && item.Enabled.Value == false ) continue;
+                    if( Time < item.StartTime.Value || !StartedScheduleItems.Add( (s, i) ) ) continue;
+                    var idx = item.TimelineIdx.Value;
+                    if( idx < 0 || idx >= main.Timelines.Count ) continue;
+                    var timelineNode = main.Timelines[idx];
+                    var binderIdx = timelineNode.BinderIdx.IsAssigned() ? timelineNode.BinderIdx.Value : -1;
+                    Timelines.Add( new TimelineState { Node = timelineNode, Binder = binderIdx >= 0 && binderIdx < main.Binders.Count ? main.Binders[binderIdx] : null } );
+                }
+            }
+        }
+
+        private void UpdateTimeline( AvfxMain main, TimelineState timeline ) {
+            if( timeline.Done ) return;
+            var node = timeline.Node;
+            var items = node.Items;
+            var lastEnd = 0;
+
+            for( var i = 0; i < items.Count; i++ ) {
+                var item = items[i];
+                if( item.Enabled.IsAssigned() && item.Enabled.Value == false ) continue;
+                var start = item.StartTime.Value;
+                var end = item.EndTime.Value;
+                lastEnd = Math.Max( lastEnd, end );
+                var emitterIdx = item.EmitterIdx.Value;
+                if( emitterIdx < 0 || emitterIdx >= main.Emitters.Count ) continue;
+
+                if( timeline.Age >= start && timeline.StartedItems.Add( i ) ) {
+                    var itemBinder = item.BinderIdx.IsAssigned() && item.BinderIdx.Value >= 0 && item.BinderIdx.Value < main.Binders.Count ? main.Binders[item.BinderIdx.Value] : timeline.Binder;
+                    var emitter = SpawnEmitter( main.Emitters[emitterIdx], itemBinder, null );
+                    if( emitter != null ) timeline.ItemEmitters[i] = emitter;
+                }
+                if( end > 0 && timeline.Age >= end && timeline.ItemEmitters.TryGetValue( i, out var running ) ) {
+                    running.StopEmittingAt = Math.Min( running.StopEmittingAt, running.Age );
+                    if( running.Life < 0 ) running.Dead = true; // infinite emitters end with their timeline item
+                }
+            }
+
+            timeline.Age += 1;
+            var loopStart = node.LoopStart.IsAssigned() ? node.LoopStart.Value : 0;
+            var loopEnd = node.LoopEnd.IsAssigned() ? node.LoopEnd.Value : 0;
+            if( loopEnd > 0 && loopEnd > loopStart && timeline.Age >= loopEnd ) {
+                timeline.Age = loopStart;
+                timeline.StartedItems.RemoveWhere( i => items.Count > i && items[i].StartTime.Value >= loopStart );
+            }
+            else if( timeline.Age > lastEnd + 1 && timeline.StartedItems.Count == timeline.ItemEmitters.Count ) {
+                timeline.Done = timeline.ItemEmitters.Values.All( x => x.Dead );
+            }
+        }
+
+        private void UpdateParticle( AvfxMain main, ParticleState p ) {
+            if( p.Link.Delay > 0 ) { p.Link.Delay -= 1; return; }
+            var node = p.Node;
+            var rng = Rng;
+            var owner = p.Owner;
+            var t = MoveParticle( p );
+            p.Kind = KindOf( node );
+            p.Base = node.RotationDirectionBaseType.IsAssigned() ? node.RotationDirectionBaseType.Value : RotationDirectionBase.Z;
+            p.ModelIndex = -1;
+            switch( node.GetData() ) {
+                case AvfxParticleDataModel model: {
+                    var ids = model.ModelIdx.GetItems();
+                    p.ModelIndex = ids.Count > 0 ? ids[0] : -1;
+                    TextureLayers.Fresnel( model, p, t, rng, EvalColor );
+                    break;
+                }
+                case AvfxParticleDataDecalRing ring: {
+                    p.RingOuter = PreviewCalibration.DecalRingRadius;
+                    var width = Math.Clamp( CurveEval.EvalWithRandom( ring.Width, ring.WidthRandom, t, 0.1f, p.RandomUnit, rng ), 0, 1 );
+                    p.RingInner = p.RingOuter * ( 1 - width );
+                    var fan = ring.RingFan.IsAssigned() ? ring.RingFan.Value : 0;
+                    p.RingArc = fan > 0 ? fan : MathF.PI * 2;
+                    p.Base = RotationDirectionBase.Y; // decals lie on the ground
+                    break;
+                }
+                case AvfxParticleDataDecal:
+                    p.Base = RotationDirectionBase.Y;
+                    break;
+                case AvfxParticleDataLine line: {
+                    p.Length = CurveEval.EvalWithRandom( line.Length, line.LengthRandom, t, 1, p.RandomUnit, rng );
+                    p.WidthBegin = p.WidthCenter = p.WidthEnd = 0.03f;
+                    p.ColorBegin = EvalColor( line.ColorBegin, t );
+                    p.ColorEnd = EvalColor( line.ColorEnd, t );
+                    p.ColorCenter = ( p.ColorBegin + p.ColorEnd ) / 2;
+                    // Lines stretch along their motion when moving, otherwise along local Y.
+                    p.Axis = p.Velocity.LengthSquared() > 1e-8f ? Vector3.Normalize( p.Velocity ) : Vector3.Transform( Vector3.UnitY, p.Orientation );
+                    break;
+                }
+                case AvfxParticleDataLaser laser: {
+                    p.Length = CurveEval.EvalWithRandom( laser.Length, laser.LengthRandom, t, 1, p.RandomUnit, rng );
+                    var width = CurveEval.EvalWithRandom( laser.Width, laser.WidthRandom, t, 0.2f, p.RandomUnit, rng );
+                    p.WidthBegin = p.WidthCenter = p.WidthEnd = width;
+                    p.ColorBegin = p.ColorCenter = p.ColorEnd = Vector4.One;
+                    p.Axis = Vector3.Transform( Vector3.UnitZ, p.Orientation ); // beams fire forward
+                    break;
+                }
+                case AvfxParticleDataPolyline poly: {
+                    p.Length = CurveEval.EvalWithRandom( poly.Length, poly.LengthRandom, t, 1, p.RandomUnit, rng );
+                    var width = CurveEval.EvalWithRandom( poly.Width, poly.WidthRandom, t, 0.2f, p.RandomUnit, rng );
+                    p.WidthBegin = width * CurveEval.EvalWithRandom( poly.WidthBegin, poly.WidthBeginRandom, t, 1, p.RandomUnit, rng );
+                    p.WidthCenter = width * CurveEval.EvalWithRandom( poly.WidthCenter, poly.WidthCenterRandom, t, 1, p.RandomUnit, rng );
+                    p.WidthEnd = width * CurveEval.EvalWithRandom( poly.WidthEnd, poly.WidthEndRandom, t, 1, p.RandomUnit, rng );
+                    p.ColorBegin = EvalColor( poly.ColorBegin, t );
+                    p.ColorCenter = EvalColor( poly.ColorCenter, t );
+                    p.ColorEnd = EvalColor( poly.ColorEnd, t );
+                    p.Axis = Vector3.Transform( Vector3.UnitY, p.Orientation );
+                    p.ConnectTo = null;
+                    if( poly.ConnectTarget.On() ) {
+                        var target = Scene.Goal( RootBinder( p.Owner ), p.Age );
+                        p.ConnectTo = poly.ConnectTargetReverse.On() ? p.Position : target;
+                        if( poly.ConnectTargetReverse.On() ) p.Position = target;
+                    }
+                    break;
+                }
+                case AvfxParticleDataPolygon polygon:
+                    p.PolygonSides = Math.Clamp( ( int )MathF.Round( CurveEval.EvalWithRandom( polygon.Count, polygon.CountRandom, t, 6, p.RandomUnit, rng ) ), 3, 64 );
+                    break;
+                case AvfxParticleDataLightModel lightModel:
+                    p.ModelIndex = lightModel.ModelIdx.Value;
+                    break;
+                case AvfxParticleDataModelSkin skin: {
+                    var u = p.Life > 0 ? Math.Clamp( p.Age / p.Life, 0, 1 ) : 0;
+                    p.ColorBegin = Vector4.Lerp( EvalColor( skin.ColorBegin, t ), EvalColor( skin.ColorEnd, t ), u );
+                    break;
+                }
+                case AvfxParticleDataDissolve:
+                    p.ColorBegin = Vector4.One;
+                    break;
+                case AvfxParticleDataDisc disc: {
+                    p.RingInner = MathF.Max( 0, CurveEval.EvalWithRandom( disc.RadiusBegin, disc.RadiusBeginRandom, t, 0, p.RandomUnit, rng ) );
+                    p.RingOuter = MathF.Max( p.RingInner, CurveEval.EvalWithRandom( disc.RadiusEnd, disc.RadiusEndRandom, t, 1, p.RandomUnit, rng ) );
+                    var arc = MathF.Abs( CurveEval.EvalWithRandom( disc.Angle, disc.AngleRandom, t, 0, p.RandomUnit, rng ) );
+                    p.RingArc = arc > 0.001f ? arc : MathF.PI * 2;
+                    break;
+                }
+            }
+
+            // Colour: RGB * brightness, alpha from A.
+            var color = node.Color;
+            var rgb = CurveEval.EvalColor( color?.RGB, t, Vector3.One );
+            var alpha = CurveEval.Eval( color?.A, t, 1 );
+            var bright = CurveEval.Eval( color?.Bri, t, 1 );
+            var sc = new Vector4( CurveEval.Eval( color?.SclR, t, 1 ), CurveEval.Eval( color?.SclG, t, 1 ), CurveEval.Eval( color?.SclB, t, 1 ), CurveEval.Eval( color?.SclA, t, 1 ) );
+            p.Color = new Vector4( rgb * bright, alpha ) * sc * Tint * ParentColor( p.Link );
+
+            p.UvRect = new Vector4( 0, 0, 1, 1 );
+            if( p.Kind is ParticleType.Powder or ParticleType.Line && node.SimpleAnimEnable.On() && node.Simple != null ) {
+                p.Simple ??= new SimpleParticles( main, node.Simple, new Random( p.Seed ) );
+                p.Simple.Step( p.World );
+                if( p.Simple.Finished ) p.Dead = true;
+            }
+
+            TextureLayers.Evaluate( node, p, t, rng );
+
+            p.Mode = node.DrawModeType.IsAssigned() ? node.DrawModeType.Value : DrawMode.Blend;
+            p.Priority = node.DrawPriority.IsAssigned() ? node.DrawPriority.Value : 0;
+            p.DepthTest = !node.IsDepthTest.IsAssigned() || node.IsDepthTest.Value != false;
+
+            p.Age += 1;
+            var ownerDead = owner == null || owner.Dead || ( owner.Life >= 0 && owner.Age > owner.Life + 1 );
+            if( p.Life >= 0 ? p.Age > p.Life : ownerDead ) p.Dead = true;
+        }
+
+        private static AvfxBinder RootBinder( EmitterState e ) {
+            while( e.Link != null ) e = e.Link.Parent;
+            return e.Binder;
+        }
+
+        /// <summary>Colour curve as a multiplier: RGB x brightness, alpha. Unassigned = white.</summary>
+        private static Vector4 EvalColor( AvfxCurveColor color, float t ) {
+            if( color == null || !color.IsAssigned() ) return Vector4.One;
+            var rgb = CurveEval.EvalColor( color.RGB, t, Vector3.One );
+            return new Vector4( rgb * CurveEval.Eval( color.Bri, t, 1 ), CurveEval.Eval( color.A, t, 1 ) );
+        }
+
+        private static float Lerp( float a, float b, float u ) => a + ( b - a ) * u;
+
+        private float NextUnit() => ( float )( Rng.NextDouble() * 2 - 1 );
+
+        private Vector3 RandomDirection() {
+            var z = ( float )( Rng.NextDouble() * 2 - 1 );
+            var a = ( float )( Rng.NextDouble() * Math.PI * 2 );
+            var r = MathF.Sqrt( 1 - z * z );
+            return new Vector3( r * MathF.Cos( a ), z, r * MathF.Sin( a ) );
+        }
+    }
+}

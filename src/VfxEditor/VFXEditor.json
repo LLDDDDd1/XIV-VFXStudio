@@ -1,0 +1,12 @@
+{
+    "Author": "ocealot",
+    "Name": "VFXEditor AI（中英双语）",
+    "Punchline": "特效编辑与 AI 读取调试 / VFX editor with CLI and MCP",
+    "Description": "中英双语特效、动画和音频编辑器，支持本地 CLI/MCP 读取文档、参数和诊断。 / Bilingual VFX, animation and sound editor with local read-only CLI/MCP diagnostics. Based on VFXEditor by ocealot. Icon by PAPACHIN",
+    "InternalName": "VFXEditor",
+    "AssemblyVersion": "1.9.4.4",
+    "RepoUrl": "https://github.com/0ceal0t/Dalamud-VFXEditor",
+    "ApplicableVersion": "any",
+    "Tags": [ "VFX", "AVFX" ],
+    "LoadPriority": 69
+}

@@ -1,0 +1,82 @@
+using System;
+using System.Numerics;
+using VfxEditor.AvfxFormat;
+using static VfxEditor.AvfxFormat.Enums;
+
+namespace VfxEditor.Standalone.Preview {
+    /// <summary>One of a particle's four texture layers (TC1-TC4): what it samples, how it combines, where it wraps.</summary>
+    public readonly record struct TextureLayer( bool On, int Texture, bool ScreenCopy, bool ColorToAlpha, int Color, int Alpha, int WrapU, int WrapV );
+
+    /// <summary>A layer's animated UV set: scale about the centre, rotate, then scroll.</summary>
+    public struct UvTransform {
+        public Vector2 Scale, Scroll;
+        public float Rotation;
+        public static readonly UvTransform Identity = new() { Scale = Vector2.One };
+
+        /// <summary>Takes coordinates relative to the texture centre (as AVFX models store them).</summary>
+        public readonly Vector2 Apply( Vector2 centred ) {
+            float c = MathF.Cos( Rotation ), s = MathF.Sin( Rotation );
+            return new Vector2( Scale.X * ( c * centred.X - s * centred.Y ), Scale.Y * ( s * centred.X + c * centred.Y ) ) + Scroll + new Vector2( 0.5f );
+        }
+    }
+
+    public static class TextureLayers {
+        /// <summary>Fills a particle's layers and UV transforms for frame t.</summary>
+        public static void Evaluate( AvfxParticle node, ParticleState p, float t, Random rng ) {
+            var tc1 = node.TC1;
+            p.Layers[0] = default;
+            if( tc1.IsAssigned() && tc1.Enabled.On() ) {
+                var index = tc1.TextureIdx.IsAssigned() ? tc1.TextureIdx.Value : -1;
+                var list = tc1.MaskTextureIdx.GetItems();
+                if( index < 0 && list.Count > 0 ) {
+                    // Without a fixed texture, a curve picks from the list.
+                    var pick = ( int )CurveEval.EvalWithRandom( tc1.TexN, tc1.TexNRandom, t, 0, p.RandomUnit, rng );
+                    index = list[( pick % list.Count + list.Count ) % list.Count];
+                }
+                p.Layers[0] = new( true, index, tc1.UseScreenCopy.On(), tc1.ColorToAlpha.On(), ( int )tc1.TextureCalculateColor.Value, ( int )tc1.TextureCalculateAlpha.Value, ( int )tc1.TextureBorderU.Value, ( int )tc1.TextureBorderV.Value );
+                p.UvSets[0] = Uv( node, p, tc1.UvSetIdx, t, rng, out p.UvIndex[0] );
+            }
+            var i = 1;
+            foreach( var tc in new[] { node.TC2, node.TC3, node.TC4 } ) {
+                p.Layers[i] = default;
+                // Powder and windmill particles only have the first layer.
+                if( p.Kind is not (ParticleType.Powder or ParticleType.Windmill) && tc.IsAssigned() && tc.Enabled.On() ) {
+                    p.Layers[i] = new( true, tc.TextureIdx.IsAssigned() ? tc.TextureIdx.Value : -1, tc.UseScreenCopy.On(), tc.ColorToAlpha.On(), ( int )tc.TextureCalculateColor.Value, ( int )tc.TextureCalculateAlpha.Value, ( int )tc.TextureBorderU.Value, ( int )tc.TextureBorderV.Value );
+                    p.UvSets[i] = Uv( node, p, tc.UvSetIdx, t, rng, out p.UvIndex[i] );
+                }
+                i++;
+            }
+        }
+
+        private static UvTransform Uv( AvfxParticle node, ParticleState p, AvfxInt set, float t, Random rng, out int index ) {
+            index = set.IsAssigned() ? Math.Clamp( set.Value, 0, 3 ) : 0;
+            if( index >= node.UvSets.Count || p.Kind is ParticleType.Powder or ParticleType.Windmill ) return UvTransform.Identity; // powder has no UV sets
+            var uv = node.UvSets[index];
+            return new UvTransform {
+                // Once a scale is authored, its unassigned axis counts as 0.
+                Scale = CurveEval.Eval2( uv.Scale, t, CurveEval.Has( uv.Scale.X ) || CurveEval.Has( uv.Scale.Y ) ? Vector2.Zero : Vector2.One ),
+                Scroll = CurveEval.Eval2( uv.Scroll, t, Vector2.Zero ),
+                Rotation = CurveEval.EvalWithRandom( uv.Rot, uv.RotRandom, t, 0, p.RandomUnit, rng ),
+            };
+        }
+
+        /// <summary>
+        /// Colour a Model particle takes on by facing angle: Begin where the surface faces the axis edge-on, End where it
+        /// points along it. The axis is the view direction, or the particle's own.
+        /// </summary>
+        public static void Fresnel( AvfxParticleDataModel model, ParticleState p, float t, Random rng, Func<AvfxCurveColor, float, Vector4> color ) {
+            p.Fresnel = model.FresnelType.IsAssigned() ? model.FresnelType.Value : FresnelType.None;
+            if( p.Fresnel == FresnelType.None ) return;
+            p.FresnelPower = CurveEval.Eval( model.FresnelCurve, t, 1 );
+            p.ColorBegin = color( model.ColorBegin, t );
+            p.ColorEnd = color( model.ColorEnd, t );
+            if( p.Fresnel == FresnelType.Camera ) return;
+            var r = CurveEval.Eval3( model.FresnelRotation, t, Vector3.Zero, Vector3.Zero, rng );
+            float sx = MathF.Sin( r.X ), cx = MathF.Cos( r.X ), sy = MathF.Sin( r.Y ), cy = MathF.Cos( r.Y ), sz = MathF.Sin( r.Z ), cz = MathF.Cos( r.Z );
+            var local = p.Fresnel == FresnelType.AnyAxisWithWorldRotation;
+            var (a, b, c) = local ? (-cx * sy, sx, -cx * cy) : (-sx * sy, -cx, -sx * cy);
+            var axis = new Vector3( a * cz - b * sz, a * sz + b * cz, c );
+            p.FresnelAxis = Vector3.Normalize( local ? Vector3.Transform( axis, p.Orientation ) : axis );
+        }
+    }
+}

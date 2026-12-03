@@ -1,0 +1,386 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Hosting;
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using VfxEditor;
+using VfxEditor.Standalone.Core;
+using VfxEditor.Utils;
+
+Console.OutputEncoding = Encoding.UTF8;
+
+var argList = args.ToList();
+string Option( string name ) {
+    var i = argList.IndexOf( name );
+    if( i < 0 || i + 1 >= argList.Count ) return null;
+    var value = argList[i + 1];
+    argList.RemoveRange( i, 2 );
+    return value;
+}
+bool Flag( string name ) => argList.Remove( name );
+
+var gamePath = Option( "--game" ) ?? GameLocator.Find();
+var json = Flag( "--json" );
+var limit = int.TryParse( Option( "--limit" ), out var l ) ? l : int.MaxValue;
+var listFile = Option( "--list" );
+var useMod = Option( "--use-mod" );
+var depth = int.TryParse( Option( "--depth" ), out var d ) ? d : 2;
+
+if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
+    Console.WriteLine( """
+        vfx - standalone FFXIV VFX editor CLI
+
+          vfx doctor                          show environment (game install, formats)
+          vfx exists <game path>              check a game file exists
+          vfx extract <game path> <out file>  copy a game file to disk
+          vfx info <path>                     parse a local or game file and print a summary
+          vfx roundtrip <path>...             parse + write back + byte compare
+          vfx roundtrip --list <file> [--limit N]   same, for paths listed in a file
+          vfx mcp                             run the MCP server on stdio (for AI clients)
+
+          vfx skill <action .tmb> [--out x.png --frames 0:0:9 --view caster]   list or render everything a skill plays
+          vfx mod <pmp> [text] [--ext avfx]   list a mod's files by option
+          vfx mod <pmp> --check               parse + write back every supported file of a mod
+
+        options: --game <install dir>  --json  --use-mod <pmp> (its files replace the game's)
+        Paths that are not local files are read from the game install (Lumina).
+        """ );
+    return 0;
+}
+
+Plugin.Initialize( new StandaloneOptions {
+    RootLocation = AppContext.BaseDirectory,
+    ConfigDirectory = Path.Combine( Environment.GetFolderPath( Environment.SpecialFolder.ApplicationData ), "VfxEditorStandalone" ),
+    GamePath = gamePath,
+    Language = GameLocator.GuessLanguage( gamePath ),
+    Headless = true,
+} );
+
+if( useMod != null ) EffectMod.Use( useMod );
+
+var command = argList[0];
+var rest = argList.Skip( 1 ).ToList();
+
+switch( command ) {
+    case "mcp": {
+        // stdout carries the MCP protocol; diagnostics go to stderr.
+        var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
+        builder.Logging.ClearProviders();
+        builder.Logging.AddConsole( o => o.LogToStandardErrorThreshold = LogLevel.Trace );
+        builder.Logging.SetMinimumLevel( LogLevel.Warning );
+        builder.Services.AddSingleton<EditorSession>();
+        builder.Services
+            .AddMcpServer( o => o.ServerInfo = new() { Name = "vfx-editor-standalone", Version = "0.1.0" } )
+            .WithStdioServerTransport()
+            .WithTools<VfxEditor.Cli.McpTools>();
+        await builder.Build().RunAsync();
+        return 0;
+    }
+    case "doctor": {
+        var info = new JsonObject {
+            ["gamePath"] = gamePath,
+            ["gameVersion"] = gamePath == null ? null : GameLocator.GameVersion( gamePath ),
+            ["language"] = GameLocator.GuessLanguage( gamePath ).ToString(),
+            ["gameDataLoaded"] = VfxEditor.Dalamud.DataManager != null,
+            ["formats"] = new JsonArray( FormatRegistry.Formats.Select( x => (JsonNode)x.Extension ).ToArray() ),
+            ["pendingFormats"] = new JsonArray( FormatRegistry.PendingHavokFormats.Select( x => (JsonNode)x ).ToArray() ),
+            ["penumbraModDirectory"] = Plugin.PenumbraIpc.GetModDirectory(),
+        };
+        Console.WriteLine( info.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
+        return 0;
+    }
+    case "sim": {
+        // vfx sim <avfx> [--frames N]: runs the preview runtime headless and prints counts over time.
+        var data = FormatRegistry.ReadBytes( rest[0], out _ );
+        var file = ( VfxEditor.AvfxFormat.AvfxFile )FormatRegistry.Parse( data, rest[0], verify: false );
+        var runtime = new VfxEditor.Standalone.Preview.AvfxRuntime( file );
+        var frames = limit == int.MaxValue ? 180 : limit;
+        var main = file.Main;
+        Console.WriteLine( "binders: " + string.Join( ", ", main.Binders.Select( b => b.GetData()?.GetType().Name.Replace( "AvfxBinderData", "" ) ?? "?" ) ) );
+        Console.WriteLine( $"schedulers={main.Schedulers.Count} timelines={main.Timelines.Count} emitters={main.Emitters.Count} particles={main.Particles.Count} textures={main.Textures.Count}" );
+        for( var i = 0; i < main.Particles.Count; i++ ) {
+            var node = main.Particles[i];
+            Console.WriteLine( $"  particle {i}: {VfxEditor.Standalone.Preview.AvfxRuntime.KindOf( node )} mode={node.DrawModeType.Value} scale={VfxEditor.Standalone.Preview.CurveEval.Eval3( node.Scale, 0, System.Numerics.Vector3.One, default, new Random() ):F2} rot={VfxEditor.Standalone.Preview.CurveEval.Eval3( node.Rotation, 0, System.Numerics.Vector3.Zero, default, new Random() ):F2} base={node.RotationDirectionBaseType.Value}" );
+        }
+        for( var f = 0; f < frames; f++ ) {
+            runtime.Step();
+            if( f % 15 == 0 || f == frames - 1 ) {
+                var sample = runtime.Particles.FirstOrDefault();
+                Console.WriteLine( $"frame {f,4}: emitters={runtime.Emitters.Count,4} particles={runtime.Particles.Count,5} emitterPos=[{string.Join( " ", runtime.Emitters.Where( e => e.Binder != null ).Take( 3 ).Select( e => e.Position.ToString( "F1" ) ) )}]" +
+                    ( sample == null ? "" : $"  first: pos={sample.Position:F2} size={sample.Size:F2} color={sample.Color:F2} mode={sample.Mode}" ) );
+            }
+        }
+        foreach( var node in main.Particles ) {
+            if( node.GetData() is VfxEditor.AvfxFormat.AvfxParticleDataPolyline pl ) {
+                string Keys( VFXEditor.Formats.AvfxFormat.Curve.AvfxCurveData c ) => c.IsAssigned() ? string.Join( " ", c.Keys.Select( k => $"{k.Time.Value}:{k.Data.Value.Z:F2}" ) ) : "-";
+                Console.WriteLine( $"  polyline raw: W[{Keys( pl.Width )}] WB[{Keys( pl.WidthBegin )}] WC[{Keys( pl.WidthCenter )}] WE[{Keys( pl.WidthEnd )}] L[{Keys( pl.Length )}] create={pl.CreateLineType.Value} points={pl.PointCount.Value}" );
+            }
+        }
+        foreach( var g in runtime.Particles.GroupBy( p => p.Node ) ) {
+            var p = g.First();
+            string On( bool assigned, bool? enabled, string name ) => assigned && enabled != false ? name + " " : "";
+            var n = p.Node;
+            Console.WriteLine( $"  #{main.Particles.IndexOf( n )} x{g.Count()} {p.Kind} {p.Mode} maps: {On( n.TC1.IsAssigned(), n.TC1.Enabled.Value, "TC1" )}{On( n.TC2.IsAssigned(), n.TC2.Enabled.Value, "TC2" )}{On( n.TC3.IsAssigned(), n.TC3.Enabled.Value, "TC3" )}{On( n.TC4.IsAssigned(), n.TC4.Enabled.Value, "TC4" )}{On( n.TN.IsAssigned(), n.TN.Enabled.Value, "TN" )}{On( n.TD.IsAssigned(), n.TD.Enabled.Value, "TD" )}{On( n.TP.IsAssigned(), n.TP.Enabled.Value, "TP" )}{On( n.TR.IsAssigned(), n.TR.Enabled.Value, "TR" )} color={p.Color:F2} scale={p.Scale3:F1} layers={string.Join( " | ", p.Layers.Where( l => l.On ).Select( l => $"{( l.Texture < 0 || l.Texture >= main.Textures.Count ? l.ScreenCopy ? "screen" : "none" : Path.GetFileName( main.Textures[l.Texture].Path.Value.TrimEnd( (char)0 ) ) )} {l.Color}/{l.Alpha}{( l.ColorToAlpha ? " c2a" : "" )}" ) )}" );
+            Console.WriteLine( $"  node {main.Particles.IndexOf( g.Key )} x{g.Count()}: {p.Kind} base={p.Base} mode={p.Mode} color={p.Color:F2} scale={p.Scale3:F2} pos={p.Position:F2} len={p.Length:F2} w={p.WidthBegin:F2}/{p.WidthCenter:F2}/{p.WidthEnd:F2} connect={p.ConnectTo:F2}" );
+        }
+        if( runtime.Warning != null ) Console.WriteLine( "warning: " + runtime.Warning );
+        return 0;
+    }
+    case "eid": {
+        // vfx eid <path>: bind point id -> bone and offset
+        var data = FormatRegistry.ReadBytes( rest[0], out _ );
+        var eid = ( VfxEditor.EidFormat.EidFile )FormatRegistry.Parse( data, rest[0], verify: false );
+        foreach( var bp in eid.BindPoints.OfType<VfxEditor.EidFormat.EidBindPointNew>().OrderBy( x => x.Id.Value ) )
+            Console.WriteLine( $"{bp.Id.Value,4} {bp.Name.Value,-16} offset={bp.Position.Value:F3} rot={bp.Rotation.Value:F2}" );
+        return 0;
+    }
+    case "skeleton": {
+        // vfx skeleton <sklb path> [bone filter]: bones with parent and model-space position
+        var data = FormatRegistry.ReadBytes( rest[0], out _ );
+        var skeleton = HavokSkeleton.FromSklb( data, rest[0] );
+        var world = skeleton.WorldMatrices();
+        Console.WriteLine( $"{rest[0]}: {skeleton.Count} bones" );
+        for( var i = 0; i < skeleton.Count; i++ ) {
+            if( rest.Count > 1 && !skeleton.Names[i].Contains( rest[1] ) ) continue;
+            var parent = skeleton.Parents[i] < 0 ? "-" : skeleton.Names[skeleton.Parents[i]];
+            Console.WriteLine( $"{i,4} {skeleton.Names[i],-24} parent={parent,-20} pos={world[i].Translation:F3}" );
+        }
+        return 0;
+    }
+    case "tex": {
+        // vfx tex <path>: texture header and a channel summary of the decoded RGBA
+        var tex = File.Exists( rest[0] ) ? VfxEditor.Formats.TextureFormat.TextureDataFile.LoadFromLocal( rest[0] ) : VfxEditor.Dalamud.DataManager.GetFile<VfxEditor.Formats.TextureFormat.TextureDataFile>( rest[0] );
+        var px = tex.ImageData;
+        long r = 0, g = 0, b = 0, a = 0;
+        for( var i = 0; i < px.Length; i += 4 ) { r += px[i]; g += px[i + 1]; b += px[i + 2]; a += px[i + 3]; }
+        var n = Math.Max( 1, px.Length / 4 );
+        Console.WriteLine( $"{rest[0]}: {tex.Header.Format} {tex.Header.Width}x{tex.Header.Height} mean RGBA = {r / n} {g / n} {b / n} {a / n}" );
+        return 0;
+    }
+    case "render": {
+        // vfx render <avfx> --out x.png [--frame N] [--view side] [--width W --height H] [--distance M] [--yaw R] [--sheet start:end:count]
+        var outPath = Option( "--out" ) ?? "render.png";
+        var frameArg = int.TryParse( Option( "--frame" ), out var fa ) ? fa : 30;
+        var view = Option( "--view" ) ?? "side";
+        var sheet = Option( "--sheet" );
+        var session = new EditorSession();
+        var opened = session.Open( argList[1] );
+        if( opened["ok"]?.GetValue<bool>() != true ) { Console.WriteLine( opened.ToJsonString() ); return 2; }
+        var id = opened["data"]!["id"]!.GetValue<string>();
+        EditorSession.RenderResult result;
+        if( sheet != null ) {
+            var parts = sheet.Split( ':' ).Select( int.Parse ).ToArray();
+            result = session.RenderSequence( id, parts[0], parts[1], parts[2], 320, 240, new EditorSession.RenderRequest { View = view } );
+        }
+        else {
+            result = session.RenderFrame( id, new EditorSession.RenderRequest {
+                Frame = frameArg, View = view,
+                Width = int.TryParse( Option( "--width" ), out var w ) ? w : 640, Height = int.TryParse( Option( "--height" ), out var h ) ? h : 480,
+                Distance = float.TryParse( Option( "--distance" ), out var dist ) ? dist : null, Yaw = float.TryParse( Option( "--yaw" ), out var yaw ) ? yaw : null,
+            } );
+        }
+        File.WriteAllBytes( outPath, result.Png );
+        Console.WriteLine( result.Info.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
+        Console.WriteLine( $"wrote {outPath} ({result.Png.Length} bytes)" );
+        return 0;
+    }
+    case "model": {
+        // vfx model <fbx|glb|gltf>: what the preview would use from a character model
+        var model = VfxEditor.Standalone.Preview.CharacterModel.Load( argList[1], Flag( "--flip" ) );
+        Console.WriteLine( $"{argList[1]}: height {model.Height:F2} m; {model.Notes}" );
+        foreach( var name in new[] { "n_root", "j_kosi", "j_sebo_c", "j_kao", "j_te_r", "j_te_l", "j_asi_d_r", "n_buki_r" } )
+            Console.WriteLine( $"  {name,-10} {( model.BonePositions.TryGetValue( name, out var p ) ? p.ToString( "F3" ) : "-" )}" );
+        return 0;
+    }
+    case "character": {
+        // vfx character [--preset FFXIV_CHARA_NN.dat | --no-preset] [--race c0101] [--mod x.pmp] [--no-base] [--part slot=path] [--attach slot] [--clear] [--list-mod x.pmp] [--list-presets]
+        if( Flag( "--list-presets" ) ) {
+            foreach( var file in VfxEditor.Standalone.Preview.CharacterSetup.Current.PresetChoices() ) {
+                var mark = file == VfxEditor.Standalone.Preview.CharacterSetup.Current.Preset ? "* " : "  ";
+                try { Console.WriteLine( $"{mark}{file}\n    {CharaDat.Read( VfxEditor.Standalone.Preview.CharacterSetup.ResolvePreset( file ) ).Describe()}" ); }
+                catch( Exception e ) { Console.WriteLine( $"{file}\n    ({e.Message})" ); }
+            }
+            return 0;
+        }
+        var listMod = Option( "--list-mod" );
+        if( listMod != null ) {
+            using var mod = ModPackage.Open( listMod );
+            Console.WriteLine( $"{mod.Name}: {mod.Entries.Count} replaced files" );
+            foreach( var (entry, slot, modelRace) in VfxEditor.Standalone.Preview.CharacterSetup.ModModels( mod ) )
+                Console.WriteLine( $"  {slot,-10} {modelRace ?? "-",-6} {entry.GamePath}  <- {entry.FilePath} [{entry.Option}]" );
+            return 0;
+        }
+        var setup = Flag( "--clear" )
+            ? new VfxEditor.Standalone.Preview.CharacterSetup { BaseMods = VfxEditor.Standalone.Preview.CharacterSetup.Current.BaseMods, RecentPresets = VfxEditor.Standalone.Preview.CharacterSetup.Current.RecentPresets } : VfxEditor.Standalone.Preview.CharacterSetup.Current;
+        if( Flag( "--no-preset" ) ) setup.Preset = "";
+        if( Flag( "--bind-pose" ) ) setup.StandingPose = false;
+        if( Flag( "--idle-pose" ) ) setup.StandingPose = true;
+        var presetPath = Option( "--preset" );
+        if( presetPath != null ) Console.WriteLine( "preset: " + setup.UsePreset( presetPath ).Describe() );
+        var race = Option( "--race" );
+        if( race != null ) setup.Race = race;
+        if( Flag( "--no-base" ) ) setup.BaseBody = false;
+        if( Flag( "--base" ) ) setup.BaseBody = true;
+        if( Flag( "--no-base-mods" ) ) setup.BaseMods.Clear();
+        string baseMod;
+        while( ( baseMod = Option( "--base-mod" ) ) != null ) if( !setup.BaseMods.Contains( baseMod ) ) setup.BaseMods.Add( baseMod );
+        var modPath = Option( "--mod" );
+        if( modPath != null ) Console.WriteLine( $"mod: {setup.ApplyMod( modPath )} models placed" );
+        string part;
+        while( ( part = Option( "--part" ) ) != null ) {
+            var (slotName, path) = (part[..part.IndexOf( '=' )], part[( part.IndexOf( '=' ) + 1 )..]);
+            var slot = Enum.Parse<VfxEditor.Standalone.Preview.EquipSlot>( slotName, true );
+            setup.Parts[slot] = new VfxEditor.Standalone.Preview.CharacterSetup.PartSource { Kind = File.Exists( path ) ? "file" : "game", Path = path };
+        }
+        var attach = Option( "--attach" );
+        if( attach != null ) setup.AttachSlot = attach == "none" ? null : Enum.Parse<VfxEditor.Standalone.Preview.EquipSlot>( attach, true );
+        VfxEditor.Standalone.Preview.CharacterSetup.Set( setup );
+        Console.WriteLine( $"race {setup.Race}, base body {setup.BaseBody}, attach {setup.AttachSlot?.ToString() ?? "-"}, preset {( string.IsNullOrEmpty( setup.Preset ) ? "-" : setup.Preset )}" );
+        foreach( var (slot, model) in VfxEditor.Standalone.Preview.CharacterSetup.LoadedParts.OrderBy( x => x.Key ) )
+            Console.WriteLine( $"  {slot,-10} {model.TriangleCount,7} tris  {model.Eids.Count} eids  {model.SourcePath}" );
+        var merged = VfxEditor.Standalone.Preview.PreviewScene.ActorModel;
+        Console.WriteLine( merged == null ? "no character (stick figure)" : $"character: {merged.TriangleCount} triangles, height {merged.Height:F2} m" );
+        if( VfxEditor.Standalone.Preview.CharacterSetup.LastError != null ) Console.WriteLine( "errors: " + VfxEditor.Standalone.Preview.CharacterSetup.LastError );
+        var skel = VfxEditor.Standalone.Preview.CharacterSetup.Skeleton;
+        Console.WriteLine( skel == null ? "skeleton: built-in bone table" : $"skeleton: {skel.Source} ({skel.Count} bones)" );
+        if( skel != null ) foreach( var (slot, model) in VfxEditor.Standalone.Preview.CharacterSetup.LoadedParts ) {
+            var missing = model.SkinBones.Where( b => skel.IndexOf( b ) < 0 ).ToList();
+            if( missing.Count > 0 ) Console.WriteLine( $"  {slot} bones not in the skeleton: {string.Join( ", ", missing.Select( b => {
+                var i = VfxEditor.Standalone.Preview.CharacterSetup.StandIn( model, model.SkinBones.IndexOf( b ) );
+                return $"{b} -> {( i < 0 ? "?" : skel.Names[i] )}";
+            } ) )}" );
+        }
+        if( Flag( "--bind" ) ) {
+            var scene = new VfxEditor.Standalone.Preview.PreviewScene();
+            foreach( var (id, bp) in scene.Caster.BindPoints.OrderBy( x => x.Key ) )
+                Console.WriteLine( $"  bind {id,4} {bp.Bone,-22} -> {scene.Caster.LocalBindPoint( id ):F3}  up {System.Numerics.Vector3.TransformNormal( System.Numerics.Vector3.UnitY, scene.Caster.BindMatrix( id ) ):F2}  forward {System.Numerics.Vector3.TransformNormal( System.Numerics.Vector3.UnitZ, scene.Caster.BindMatrix( id ) ):F2}" );
+        }
+        return 0;
+    }
+    case "bench-items": {
+        // Times the same Item sheet walk the editor's "Game Items" picker does.
+        var sw = Stopwatch.StartNew();
+        var sheet = VfxEditor.Dalamud.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>();
+        int rows = 0, equip = 0;
+        foreach( var row in sheet ) {
+            rows++;
+            if( row.EquipSlotCategory.ValueNullable?.Body == 1 ) equip++;
+        }
+        Console.WriteLine( $"Item rows={rows} body={equip} in {sw.ElapsedMilliseconds} ms; first name: {sheet.GetRow( 1 ).Name}" );
+        return 0;
+    }
+    case "exists": {
+        var exists = VfxEditor.Dalamud.GameFileExists( rest[0] );
+        Console.WriteLine( exists ? "yes" : "no" );
+        return exists ? 0 : 1;
+    }
+    case "extract": {
+        var data = FormatRegistry.ReadBytes( rest[0], out _ );
+        Directory.CreateDirectory( Path.GetDirectoryName( Path.GetFullPath( rest[1] ) )! );
+        File.WriteAllBytes( rest[1], data );
+        Console.WriteLine( $"wrote {data.Length} bytes to {rest[1]}" );
+        return 0;
+    }
+    case "info": {
+        var data = FormatRegistry.ReadBytes( rest[0], out var origin );
+        var file = FormatRegistry.Parse( data, rest[0], verify: true );
+        Console.WriteLine( $"{rest[0]} ({origin}, {data.Length} bytes): {file.GetType().Name}, verify={file.Verified}" );
+        return file.Verified == VerifiedStatus.VERIFIED ? 0 : 2;
+    }
+    case "inspect": {
+        // vfx inspect <file> [field.path] [--depth N]
+        var session = new EditorSession();
+        var opened = session.Open( rest[0] );
+        if( opened["ok"]?.GetValue<bool>() != true ) { Console.WriteLine( opened.ToJsonString() ); return 2; }
+        var id = opened["data"]!["id"]!.GetValue<string>();
+        var result = session.Inspect( id, rest.Count > 1 ? rest[1] : "", depth, 30 );
+        Console.WriteLine( result["data"]?["snapshot"]?.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) ?? result.ToJsonString() );
+        return 0;
+    }
+    case "skill": {
+        // vfx skill <chara/action/….tmb>: everything the skill plays, on one timeline; --out x.png renders it ([--frames start:end:count])
+        if( Option( "--out" ) is { } skillOut ) {
+            var range = ( Option( "--frames" ) ?? "0:0:9" ).Split( ':' ).Select( int.Parse ).ToArray();
+            var shot = new EditorSession().RenderSkill( rest[0], range[0], range[1], range[2], new EditorSession.RenderRequest {
+                View = Option( "--view" ) ?? "side", Width = int.TryParse( Option( "--width" ), out var sw ) ? sw : 480, Height = int.TryParse( Option( "--height" ), out var sh ) ? sh : 360,
+                Distance = float.TryParse( Option( "--distance" ), out var sd ) ? sd : null, Yaw = float.TryParse( Option( "--yaw" ), out var sy ) ? sy : null,
+            } );
+            File.WriteAllBytes( skillOut, shot.Png );
+            Console.WriteLine( $"wrote {skillOut}; notes: {shot.Info["notes"]!.ToJsonString( new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } )}" );
+            return 0;
+        }
+        var skill = VfxEditor.Standalone.Preview.SkillTimeline.Load( rest[0], VfxEditor.Standalone.Preview.CharacterSetup.Current.Race );
+        Console.WriteLine( $"{skill.Source}: {skill.Length} frames ({skill.Length / 30:F2} s)" );
+        foreach( var m in skill.Motions ) Console.WriteLine( $"  {m.Start,5:F0} animation {m.Clip.Name} {m.Length:F0} frames, from {m.From:F0} at {m.Speed:F2}x  ({m.Clip.Animation.Duration:F2} s, {m.Clip.Animation.Bones.Length} bones, own race {m.OwnRace})" );
+        foreach( var e in skill.Effects.OrderBy( e => e.Start ) ) Console.WriteLine( $"  {e.Start,5:F0} effect {e.Path}  [{e.From} actor {e.Actor}] on {e.Origin}/{e.Goal} {e.Part} {e.BindPoint} x{e.Length} scale {e.Scale:F2} rot {e.Rotation:F2} pos {e.Position:F2} color {e.Color:F1}" );
+        foreach( var n in skill.Notes.Distinct() ) Console.WriteLine( "  ! " + n );
+        return 0;
+    }
+    case "mod": {
+        EffectMod.Use( rest[0] );
+        var ext = Option( "--ext" );
+        if( !Flag( "--check" ) ) {
+            rest = argList.Skip( 1 ).ToList();
+            foreach( var group in EffectMod.Files( ext, rest.ElementAtOrDefault( 1 ) ).GroupBy( e => e.Option ) ) {
+                Console.WriteLine( $"{( group.First().Default ? "*" : " " )} {group.Key}" );
+                foreach( var e in group ) Console.WriteLine( $"      {e.GamePath}" );
+            }
+            return 0;
+        }
+        var counts = new SortedDictionary<string, int>();
+        foreach( var e in EffectMod.Files( ext ) ) {
+            var extension = Path.GetExtension( e.GamePath ).TrimStart( '.' );
+            string status, detail = "";
+            if( FormatRegistry.Get( e.GamePath ) == null ) status = "not supported";
+            else try {
+                var data = File.ReadAllBytes( EffectMod.Extract( e ) );
+                var file = FormatRegistry.Parse( data, e.GamePath, verify: true );
+                var output = file.ToBytes();
+                status = output.AsSpan().SequenceEqual( data ) ? "identical" : file.Verified == VerifiedStatus.VERIFIED ? "verified" : "DIFFERENT";
+                if( status == "DIFFERENT" ) detail = $"in={data.Length} out={output.Length}";
+                file.Dispose();
+            }
+            catch( Exception x ) { status = "EXCEPTION"; detail = x.GetType().Name + ": " + x.Message.Split( '\n' )[0]; }
+            counts[$"{extension,-5} {status}"] = counts.GetValueOrDefault( $"{extension,-5} {status}" ) + 1;
+            if( status is "DIFFERENT" or "EXCEPTION" ) Console.WriteLine( $"{status} {e.GamePath} [{e.Option}] {detail}" );
+        }
+        foreach( var (key, n) in counts ) Console.WriteLine( $"{key}: {n}" );
+        return 0;
+    }
+    case "roundtrip": {
+        var paths = listFile != null
+            ? File.ReadAllLines( listFile ).Select( x => x.Trim() ).Where( x => x.Length > 0 && !x.StartsWith( '#' ) )
+            : rest;
+        var results = new List<(string Path, string Status, string Detail, long Ms)>();
+        foreach( var path in paths.Take( limit ) ) {
+            var sw = Stopwatch.StartNew();
+            try {
+                var data = FormatRegistry.ReadBytes( path, out _ );
+                var file = FormatRegistry.Parse( data, path, verify: true );
+                var output = file.ToBytes();
+                var identical = output.AsSpan().SequenceEqual( data );
+                var status = identical ? "identical" : file.Verified == VerifiedStatus.VERIFIED ? "verified" : file.Verified.ToString().ToLowerInvariant();
+                results.Add( (path, status, identical ? "" : $"in={data.Length} out={output.Length}", sw.ElapsedMilliseconds) );
+                file.Dispose();
+            }
+            catch( FileNotFoundException ) { results.Add( (path, "missing", "", sw.ElapsedMilliseconds) ); }
+            catch( Exception e ) { results.Add( (path, "exception", e.GetType().Name + ": " + e.Message.Split( '\n' )[0], sw.ElapsedMilliseconds) ); }
+        }
+
+        if( json ) {
+            Console.WriteLine( new JsonArray( results.Select( r => (JsonNode)new JsonObject { ["path"] = r.Path, ["status"] = r.Status, ["detail"] = r.Detail, ["ms"] = r.Ms } ).ToArray() ).ToJsonString() );
+        }
+        else {
+            foreach( var r in results.Where( r => r.Status is not ("identical" or "verified") ) ) Console.WriteLine( $"{r.Status,-10} {r.Path} {r.Detail}" );
+            Console.WriteLine( "---" );
+            foreach( var g in results.GroupBy( r => r.Status ).OrderByDescending( g => g.Count() ) ) Console.WriteLine( $"{g.Key}: {g.Count()}" );
+            Console.WriteLine( $"total: {results.Count}, {results.Sum( r => r.Ms )} ms" );
+        }
+        return results.All( r => r.Status is "identical" or "verified" or "missing" ) ? 0 : 2;
+    }
+    default:
+        Console.Error.WriteLine( $"unknown command: {command} (try vfx --help)" );
+        return 1;
+}

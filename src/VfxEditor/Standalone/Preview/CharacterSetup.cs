@@ -1,0 +1,459 @@
+using Newtonsoft.Json;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using System.Text.RegularExpressions;
+using VfxEditor.Standalone.Core;
+
+namespace VfxEditor.Standalone.Preview {
+    public enum EquipSlot { Head, Body, Hands, Legs, Feet, Face, Hair, Ears, Neck, Wrists, RingRight, RingLeft, MainHand, OffHand, Tail }
+
+    /// <summary>
+    /// The preview's reference character, assembled per equipment slot the way the game does: an optional base
+    /// body for a race (body, face, hair from the install), with any slot replaced by a game model, a model inside a
+    /// Penumbra mod, or an exported FBX/glTF. Equipment effects bind to the slot they belong to (its model's EIDs).
+    /// Saved to the config directory so the desktop preview and offscreen AI renders use the same character.
+    /// </summary>
+    public sealed class CharacterSetup {
+        public sealed class PartSource {
+            public string Kind = "game";   // game | mod | file
+            public string Path = "";       // game path (game / mod entry) or local file path
+            public string Mod = "";        // mod .pmp / folder for Kind = mod
+            public override string ToString() => Kind switch {
+                "mod" => $"{System.IO.Path.GetFileName( Mod )}: {Path}",
+                "file" => System.IO.Path.GetFileName( Path ),
+                _ => Path,
+            };
+        }
+
+        public string Race = "c0101";
+        public bool BaseBody = true;
+        public Dictionary<EquipSlot, PartSource> Parts = [];
+        /// <summary>Mods underneath everything (custom skeletons such as IVCS, body replacements): their files stand in
+        /// for the game's. Earlier ones win.</summary>
+        public List<string> BaseMods = [];
+        public EquipSlot? AttachSlot;      // equipment effects bind to this slot's bind points
+        public bool FlipFacing;
+        /// <summary>Appearance preset (FFXIV_CHARA_NN.dat) giving race, face, hair and tail when a slot is not filled.
+        /// <see cref="DefaultPreset"/> is the bundled one, "" none.</summary>
+        public string Preset = DefaultPreset;
+        /// <summary>Stand in the race's idle pose (first frame); off = the skeleton's bind pose.</summary>
+        public bool StandingPose = true;
+        /// <summary>Presets picked before, newest first, for switching back.</summary>
+        public List<string> RecentPresets = [];
+
+        public const string DefaultPreset = "<default>";
+        public static string DefaultPresetFile => System.IO.Path.Combine( Plugin.RootLocation ?? AppContext.BaseDirectory, "Files", "DefaultCharacter.dat" );
+        public static string ResolvePreset( string preset ) => preset == DefaultPreset ? DefaultPresetFile : preset;
+
+        /// <summary>Every preset to offer: the bundled default, recent picks, the install's saved presets.</summary>
+        public List<string> PresetChoices() {
+            var result = new List<string> { DefaultPreset };
+            result.AddRange( RecentPresets.Where( File.Exists ) );
+            result.AddRange( CharaDat.FindPresets( Dalamud.DataManager?.GamePath ) );
+            return result.Distinct( StringComparer.OrdinalIgnoreCase ).ToList();
+        }
+
+        [JsonIgnore] public static CharacterSetup Current { get; private set; } = new();
+        [JsonIgnore] public static string LastError { get; private set; }
+        [JsonIgnore] public static Dictionary<EquipSlot, CharacterModel> LoadedParts { get; private set; } = [];
+        [JsonIgnore] public static CharaDat LoadedPreset { get; private set; }
+
+        private static string ConfigPath => System.IO.Path.Combine( Dalamud.PluginInterface?.ConfigDirectory ?? ".", "preview-character.json" );
+
+        // ===== Slots from game paths =====
+
+        private static readonly Regex Equipment = new( @"chara/equipment/e\d{4}/model/(c\d{4})e\d{4}_(met|top|glv|dwn|sho)\.mdl$", RegexOptions.IgnoreCase );
+        private static readonly Regex Accessory = new( @"chara/accessory/a\d{4}/model/(c\d{4})a\d{4}_(ear|nek|wrs|rir|ril)\.mdl$", RegexOptions.IgnoreCase );
+        private static readonly Regex Human = new( @"chara/human/(c\d{4})/obj/\w+/\w\d{4}/model/c\d{4}\w\d{4}_(top|glv|dwn|sho|fac|hir|met|til|zer)\.mdl$", RegexOptions.IgnoreCase );
+        private static readonly Regex Weapon = new( @"chara/weapon/w\d{4}/obj/body/b\d{4}/model/w\d{4}b\d{4}\.mdl$", RegexOptions.IgnoreCase );
+
+        private static readonly Dictionary<string, EquipSlot> SlotSuffix = new( StringComparer.OrdinalIgnoreCase ) {
+            ["met"] = EquipSlot.Head, ["top"] = EquipSlot.Body, ["glv"] = EquipSlot.Hands, ["dwn"] = EquipSlot.Legs, ["sho"] = EquipSlot.Feet,
+            ["fac"] = EquipSlot.Face, ["hir"] = EquipSlot.Hair, ["ear"] = EquipSlot.Ears, ["nek"] = EquipSlot.Neck, ["wrs"] = EquipSlot.Wrists,
+            ["rir"] = EquipSlot.RingRight, ["ril"] = EquipSlot.RingLeft, ["til"] = EquipSlot.Tail, ["zer"] = EquipSlot.Tail,
+        };
+
+        /// <summary>Slot and race (cXXXX, null for weapons) a model game path belongs to.</summary>
+        public static (EquipSlot Slot, string Race)? SlotOf( string gamePath ) {
+            gamePath = gamePath.Replace( '\\', '/' );
+            foreach( var regex in new[] { Equipment, Accessory, Human } ) {
+                var m = regex.Match( gamePath );
+                if( m.Success && SlotSuffix.TryGetValue( m.Groups[2].Value, out var slot ) ) return (slot, m.Groups[1].Value.ToLowerInvariant());
+            }
+            if( Weapon.IsMatch( gamePath ) ) return (EquipSlot.MainHand, null);
+            return null;
+        }
+
+        // Races without their own model borrow an ancestor's, reshaped by the game's racial deformer (human.pbd).
+        private static RacialDeformer deformer;
+        private static RacialDeformer Deformer => deformer ??= Exists( RacialDeformer.GamePath ) ? new( ReadGame( RacialDeformer.GamePath ) ) : null;
+
+        // ===== Game files, with the base mods on top =====
+
+        private static readonly Dictionary<string, byte[]> Overlay = new( StringComparer.OrdinalIgnoreCase );
+        private static string overlayKey = "";
+
+        private void LoadBaseMods( List<string> errors ) {
+            var key = string.Join( "|", BaseMods );
+            if( key == overlayKey ) return;
+            Overlay.Clear();
+            deformer = null;
+            overlayKey = key;
+            foreach( var path in BaseMods ) {
+                try {
+                    using var mod = ModPackage.Open( path );
+                    foreach( var entry in mod.Entries.Where( e => e.Default && e.GamePath.EndsWith( ".mdl" ) || e.Default && e.GamePath.EndsWith( ".sklb" ) || e.Default && e.GamePath.EndsWith( ".pbd" ) ) )
+                        if( !Overlay.ContainsKey( entry.GamePath ) ) Overlay[entry.GamePath] = mod.Read( entry );
+                }
+                catch( Exception e ) {
+                    errors.Add( $"{System.IO.Path.GetFileName( path )}: {e.Message}" );
+                    overlayKey = null; // try again next time
+                }
+            }
+        }
+
+        private static bool Exists( string path ) => Overlay.ContainsKey( path ) || Dalamud.GameFileExists( path );
+        private static byte[] ReadGame( string path ) => Overlay.TryGetValue( path, out var data ) ? data : Dalamud.DataManager?.GetFile( path )?.Data;
+
+        /// <summary>A race and the ones it borrows from, nearest first.</summary>
+        public static IEnumerable<string> Ancestry( string race ) {
+            for( var r = race; r != null; r = Deformer?.Parent( r ) ) yield return r;
+        }
+
+        private static string FirstExisting( IEnumerable<string> paths ) => paths.FirstOrDefault( Exists );
+
+        /// <summary>Game path of a bare body part (smallclothes e0000, else body b0001), following the ancestor chain.</summary>
+        public static string BodyPartPath( string race, string suffix ) {
+            for( var r = race; r != null; r = Deformer?.Parent( r ) ) {
+                var path = FirstExisting( [$"chara/equipment/e0000/model/{r}e0000_{suffix}.mdl", $"chara/human/{r}/obj/body/b0001/model/{r}b0001_{suffix}.mdl"] );
+                if( path != null ) return path;
+            }
+            return null;
+        }
+
+        /// <summary>Game paths of a race's bare body, face, hair and tail; from the preset when it is for this race.</summary>
+        public static Dictionary<EquipSlot, string> BaseBodyPaths( string race, CharaDat preset = null ) {
+            if( preset != null && preset.RaceCode != race ) preset = null;
+            var result = new Dictionary<EquipSlot, string>();
+            foreach( var (slot, suffix) in new[] { (EquipSlot.Body, "top"), (EquipSlot.Hands, "glv"), (EquipSlot.Legs, "dwn"), (EquipSlot.Feet, "sho") } ) {
+                var path = BodyPartPath( race, suffix );
+                if( path != null ) result[slot] = path;
+            }
+            var faces = preset?.FaceIds ?? [1];
+            var face = FirstExisting( faces.Select( f => $"chara/human/{race}/obj/face/f{f:0000}/model/{race}f{f:0000}_fac.mdl" ) );
+            if( face != null ) result[EquipSlot.Face] = face;
+            var hairs = preset != null ? new[] { preset.Hair, 1 } : [1];
+            var hair = FirstExisting( hairs.Select( h => $"chara/human/{race}/obj/hair/h{h:0000}/model/{race}h{h:0000}_hir.mdl" ) );
+            if( hair != null ) result[EquipSlot.Hair] = hair;
+            if( preset?.TailOrEarModel is { } tail ) {
+                var (folder, letter, suffix) = tail.Kind == "zear" ? ("zear", "z", "zer") : ("tail", "t", "til");
+                var path = FirstExisting( new[] { tail.Id, 1 }.Select( t => $"chara/human/{race}/obj/{folder}/{letter}{t:0000}/model/{race}{letter}{t:0000}_{suffix}.mdl" ) );
+                if( path != null ) result[EquipSlot.Tail] = path;
+            }
+            return result;
+        }
+
+        /// <summary>Reads the preset and adopts its race.</summary>
+        public CharaDat UsePreset( string path ) {
+            if( path.Equals( "default", StringComparison.OrdinalIgnoreCase ) ) path = DefaultPreset;
+            var dat = CharaDat.Read( ResolvePreset( path ) );
+            if( path != DefaultPreset ) {
+                path = System.IO.Path.GetFullPath( path );
+                RecentPresets.RemoveAll( p => p.Equals( path, StringComparison.OrdinalIgnoreCase ) );
+                RecentPresets.Insert( 0, path );
+                if( RecentPresets.Count > 10 ) RecentPresets.RemoveRange( 10, RecentPresets.Count - 10 );
+            }
+            Preset = path;
+            Race = dat.RaceCode;
+            return dat;
+        }
+
+        // ===== Mods =====
+
+        /// <summary>The model entries of a mod, with their slot and race, for picking parts.</summary>
+        public static List<(ModPackage.Entry Entry, EquipSlot Slot, string Race)> ModModels( ModPackage mod ) =>
+            mod.Entries.Where( e => e.GamePath.EndsWith( ".mdl" ) )
+                .Select( e => (e, SlotOf( e.GamePath )) )
+                .Where( x => x.Item2 != null )
+                .GroupBy( x => x.e.GamePath ).Select( g => g.First() )
+                .Select( x => (x.e, x.Item2!.Value.Slot, x.Item2!.Value.Race) ).ToList();
+
+        /// <summary>Puts every model of a mod that fits the current race into its slot (weapons always fit).</summary>
+        public int ApplyMod( string modPath ) {
+            using var mod = ModPackage.Open( modPath );
+            var models = ModModels( mod );
+            var forRace = models.Where( m => m.Race == null || m.Race == Race ).ToList();
+            if( forRace.Count == 0 && models.Count > 0 ) {
+                Race = models.GroupBy( m => m.Race ).Where( g => g.Key != null ).OrderByDescending( g => g.Count() ).First().Key; // adopt the mod's main race
+                forRace = models.Where( m => m.Race == null || m.Race == Race ).ToList();
+            }
+            foreach( var (entry, slot, _) in forRace ) Parts[slot] = new PartSource { Kind = "mod", Mod = modPath, Path = entry.GamePath };
+            return forRace.Count;
+        }
+
+        // ===== Building =====
+
+        private static CharacterModel LoadPart( PartSource part ) {
+            switch( part.Kind ) {
+                case "file":
+                    return System.IO.Path.GetExtension( part.Path ).Equals( ".mdl", StringComparison.OrdinalIgnoreCase )
+                        ? MdlGeometry.FromBytes( File.ReadAllBytes( part.Path ), part.Path )
+                        : CharacterModel.Load( part.Path );
+                case "mod": {
+                    using var mod = ModPackage.Open( part.Mod );
+                    var entry = mod.Find( part.Path ) ?? throw new FileNotFoundException( "Model not in mod / 模组中没有该模型", part.Path );
+                    return MdlGeometry.FromBytes( mod.Read( entry ), part.ToString() );
+                }
+                default: {
+                    var data = ReadGame( part.Path ) ?? throw new FileNotFoundException( "Model not in game data / 游戏数据中没有该模型", part.Path );
+                    return MdlGeometry.FromBytes( data, part.Path );
+                }
+            }
+        }
+
+        /// <summary>Animation folder (bt_2kt_emp, …) whose weapons the character holds while a skill plays; null for none.</summary>
+        [JsonIgnore] public static string SkillWeapon { get; private set; }
+        [JsonIgnore] public static Dictionary<EquipSlot, WeaponMount> Mounts { get; private set; } = [];
+
+        public static void HoldWeapon( string folder ) {
+            if( folder == SkillWeapon ) return;
+            SkillWeapon = folder;
+            Current.Apply();
+        }
+
+        /// <summary>Loads every slot and publishes the merged model to the preview scene.</summary>
+        public void Apply() {
+            LastError = null;
+            var modErrors = new List<string>();
+            LoadBaseMods( modErrors );
+            var loaded = new Dictionary<EquipSlot, CharacterModel>();
+            var sources = new Dictionary<EquipSlot, PartSource>();
+            LoadedPreset = null;
+            if( !string.IsNullOrEmpty( Preset ) ) {
+                try { LoadedPreset = CharaDat.Read( ResolvePreset( Preset ) ); }
+                catch( Exception e ) { LastError = $"Preset: {e.Message}"; }
+            }
+            if( BaseBody && Dalamud.DataManager != null ) {
+                foreach( var (slot, path) in BaseBodyPaths( Race, LoadedPreset ) ) sources[slot] = new PartSource { Kind = "game", Path = path };
+            }
+            var weapons = WeaponMounts.WeaponsFor( SkillWeapon );
+            for( var i = 0; i < Math.Min( 2, weapons.Count ); i++ ) sources[i == 0 ? EquipSlot.MainHand : EquipSlot.OffHand] = new PartSource { Kind = "game", Path = weapons[i] };
+            if( Parts.ContainsKey( EquipSlot.MainHand ) ) sources.Remove( EquipSlot.OffHand ); // a chosen weapon brings its own off hand
+            foreach( var (slot, part) in Parts ) sources[slot] = part;
+
+            var errors = modErrors;
+            if( LastError != null ) errors.Add( LastError );
+            foreach( var (slot, part) in sources ) {
+                try {
+                    loaded[slot] = LoadPart( part );
+                }
+                catch( Exception e ) {
+                    errors.Add( $"{slot}: {e.Message}" );
+                }
+            }
+            LoadedParts = loaded;
+            if( errors.Count > 0 ) LastError = string.Join( "; ", errors );
+
+            // The race's real skeleton, extended with the face / hair / gear bones its models use, and its pose.
+            Skeleton = null;
+            Matrix4x4[] bind = null, pose = null;
+            BoneTransform[] idle = null;
+            if( Dalamud.DataManager != null ) {
+                try {
+                    Skeleton = LoadSkeleton( Race );
+                    if( Skeleton != null ) {
+                        foreach( var (slot, part) in sources ) if( PartialSkeleton( Race, slot, part.Path ) is { } partial ) Skeleton = Skeleton.Merge( partial );
+                        bind = pose = Skeleton.WorldMatrices();
+                        // Parts exported by other tools have no weights here and stay in bind pose, so the rest does too.
+                        var rigged = loaded.All( x => x.Key is EquipSlot.MainHand or EquipSlot.OffHand || x.Value.Skin.Count > 0 );
+                        if( StandingPose && rigged ) pose = Skeleton.WorldMatrices( idle = IdlePose( Race, Skeleton ) );
+                    }
+                }
+                catch( Exception e ) { errors.Add( $"Skeleton: {e.Message}" ); LastError = string.Join( "; ", errors ); }
+            }
+            PreviewScene.ActorSkeleton = Skeleton;
+            PreviewScene.ActorPose = pose;
+            PreviewScene.ActorIdle = idle;
+            var eid = ActorRig.EidPath( Race );
+            PreviewScene.ActorEidPath = Dalamud.GameFileExists( eid ) ? eid : ActorRig.DefaultEidPath;
+
+            if( loaded.Count == 0 ) {
+                PreviewScene.ActorModel = null;
+                PreviewScene.Generation++;
+                return;
+            }
+
+            var parts = new List<(CharacterModel, (Matrix4x4, int)[])>();
+            var mounts = new Dictionary<EquipSlot, WeaponMount>();
+            foreach( var (slot, model) in loaded ) {
+                if( slot is EquipSlot.MainHand or EquipSlot.OffHand ) {
+                    var mount = mounts[slot] = WeaponMounts.Mount( model, sources[slot].Path, Race, slot == EquipSlot.OffHand );
+                    parts.Add( (model, mount.Rig( Skeleton?.IndexOf( mount.Bone ) ?? -1 )) );
+                }
+                else if( Skeleton != null && model.Skin.Count > 0 ) parts.Add( (model, Rig( model, slot, sources[slot].Path, bind )) );
+                else parts.Add( (model, [(FlipFacing ? Matrix4x4.CreateRotationY( MathF.PI ) : Matrix4x4.Identity, -1)]) );
+            }
+            Mounts = mounts;
+            PreviewScene.ActorModel = CharacterModel.Assemble( parts, pose, [.. mounts.Values.Select( m => m.Model )] );
+            PreviewScene.Generation++;
+        }
+
+        /// <summary>The character's skeleton (bind pose), or null when there is no game data.</summary>
+        [JsonIgnore] public static HavokSkeleton Skeleton { get; private set; }
+
+        /// <summary>Base skeleton of a race, following the body ancestor chain when a race has none of its own.</summary>
+        public static HavokSkeleton LoadSkeleton( string race, bool vanilla = false ) {
+            for( var r = race; r != null; r = Deformer?.Parent( r ) ) {
+                var path = $"chara/human/{r}/skeleton/base/b0001/skl_{r}b0001.sklb";
+                if( vanilla ? Dalamud.GameFileExists( path ) : Exists( path ) )
+                    return HavokSkeleton.FromSklb( vanilla ? Dalamud.DataManager.GetFile( path ).Data : ReadGame( path ), Overlay.ContainsKey( path ) && !vanilla ? path + " (mod)" : path );
+            }
+            return null;
+        }
+
+        /// <summary>Local transforms of the idle animation's first frame; bones it does not move keep their reference pose.</summary>
+        private static BoneTransform[] IdlePose( string race, HavokSkeleton skeleton ) {
+            var source = race;
+            while( source != null && !Dalamud.GameFileExists( IdlePath( source ) ) ) source = Deformer?.Parent( source );
+            var local = ( BoneTransform[] )skeleton.ReferencePose.Clone();
+            if( source == null ) return local;
+            var tracks = LoadSkeleton( source, vanilla: true ); // the animation counts the game skeleton's bones
+            var clip = new PapClips( Dalamud.DataManager.GetFile( IdlePath( source ) ).Data, "idle" ).Clips.First( c => !c.IsFace && !c.Animation.Additive );
+            ApplyAnimation( local, skeleton, clip.Animation, 0, tracks, source == race );
+            return local;
+        }
+
+        private static string IdlePath( string race ) => $"chara/human/{race}/animation/a0001/bt_common/resident/idle.pap";
+
+        /// <summary>Writes an animation's bones into a local pose. Bones it does not move keep what they had.</summary>
+        public static void ApplyAnimation( BoneTransform[] local, HavokSkeleton skeleton, HavokAnimation animation, float seconds, HavokSkeleton tracks, bool ownRace ) {
+            var sample = animation.Sample( seconds );
+            for( var n = 0; n < sample.Length; n++ ) {
+                var bone = animation.Bones[n];
+                var i = bone < tracks.Count ? skeleton.IndexOf( tracks.Names[bone] ) : -1;
+                if( i < 0 ) continue;
+                // Another race's animation lends its rotations and movement; bone lengths stay this race's.
+                if( !ownRace ) sample[n].Translation += skeleton.ReferencePose[i].Translation - tracks.ReferencePose[bone].Translation;
+                local[i] = sample[n];
+            }
+        }
+
+        private static readonly Regex PartId = new( @"c\d{4}([fhe])(\d{4})_\w+\.mdl$", RegexOptions.IgnoreCase );
+
+        /// <summary>Extra bones a face, hair, headgear or body model brings (looked up in the game's .est tables), or null.</summary>
+        private static HavokSkeleton PartialSkeleton( string race, EquipSlot slot, string modelPath ) {
+            var m = PartId.Match( modelPath );
+            if( !m.Success ) return null;
+            var (table, folder, prefix) = (m.Groups[1].Value.ToLowerInvariant(), slot) switch {
+                ("f", _) => ("faceskeletontemplate", "face", "f"),
+                ("h", _) => ("hairskeletontemplate", "hair", "h"),
+                ("e", EquipSlot.Head) => ("extra_met", "met", "m"),
+                ("e", EquipSlot.Body) => ("extra_top", "top", "t"),
+                _ => default,
+            };
+            if( table == null || !Dalamud.GameFileExists( $"chara/xls/charadb/{table}.est" ) ) return null;
+            var est = Dalamud.DataManager.GetFile( $"chara/xls/charadb/{table}.est" ).Data;
+            var count = BitConverter.ToInt32( est, 0 );
+            int set = int.Parse( m.Groups[2].Value ), raceId = int.Parse( race.AsSpan( 1 ) );
+            for( var i = 0; i < count; i++ ) {
+                if( BitConverter.ToUInt16( est, 4 + i * 4 ) != set || BitConverter.ToUInt16( est, 6 + i * 4 ) != raceId ) continue;
+                var id = BitConverter.ToUInt16( est, 4 + count * 4 + i * 2 );
+                var path = $"chara/human/{race}/skeleton/{folder}/{prefix}{id:0000}/skl_{race}{prefix}{id:0000}.sklb";
+                return Exists( path ) ? HavokSkeleton.FromSklb( ReadGame( path ), path ) : null;
+            }
+            return null;
+        }
+
+        // Where bones the skeleton lacks (gear physics bones without a table entry) are attached.
+        private static string FallbackBone( EquipSlot slot ) => slot switch {
+            EquipSlot.Head or EquipSlot.Face or EquipSlot.Hair or EquipSlot.Ears => "j_kao",
+            EquipSlot.Neck => "j_kubi",
+            EquipSlot.Body => "j_sebo_c",
+            _ => "j_kosi",
+        };
+
+        /// <summary>
+        /// Mods rigged to extended skeletons (IVCS: finger tips, muscle and physics bones) use bones the game's lacks.
+        /// Each follows the known bone that shares the most vertex weight with it.
+        /// </summary>
+        public static int StandIn( CharacterModel model, int bone ) {
+            var shared = new Dictionary<int, float>();
+            foreach( var corner in model.Skin ) {
+                var weight = 0f;
+                foreach( var (b, w) in corner ) if( b == bone ) weight = w;
+                if( weight == 0 ) continue;
+                foreach( var (b, w) in corner ) if( b != bone ) shared[b] = shared.GetValueOrDefault( b ) + w * weight;
+            }
+            return shared.OrderByDescending( x => x.Value ).Select( x => Skeleton.IndexOf( model.SkinBones[x.Key] ) ).FirstOrDefault( i => i >= 0, -1 );
+        }
+
+        /// <summary>How each of a part's bones maps onto the character: reshaped from the race it was made for, then into its bone's space.</summary>
+        private (Matrix4x4, int)[] Rig( CharacterModel model, EquipSlot slot, string path, Matrix4x4[] bind ) {
+            var source = SlotOf( path )?.Race ?? Race;
+            var edges = source == Race ? [] : Deformer?.Chain( source, Race ) ?? [];
+            return model.SkinBones.Select( ( name, index ) => {
+                var i = Skeleton.IndexOf( name );
+                if( i < 0 ) i = StandIn( model, index );
+                if( i < 0 ) i = Skeleton.IndexOf( FallbackBone( slot ) );
+                if( i < 0 ) return (Matrix4x4.Identity, -1);
+                var matrix = Matrix4x4.Identity;
+                foreach( var edge in edges ) {
+                    // Bones the deformer does not list follow their nearest listed ancestor.
+                    if( edge.TryGetValue( name, out var own ) ) { matrix *= own; continue; }
+                    for( var b = i; b >= 0; b = Skeleton.Parents[b] ) {
+                        if( edge.TryGetValue( Skeleton.Names[b], out var inherited ) ) { matrix *= inherited; break; }
+                    }
+                }
+                return Matrix4x4.Invert( bind[i], out var inverse ) ? (matrix * inverse, i) : (matrix, -1);
+            } ).ToArray();
+        }
+
+        /// <summary>Bind points of the attach slot's model (mdl EIDs) in actor space, or null.</summary>
+        public static Dictionary<int, Matrix4x4> SlotBindPoints( Func<string, Matrix4x4> boneMatrix ) {
+            var slot = Current.AttachSlot;
+            if( slot == null || !LoadedParts.TryGetValue( slot.Value, out var model ) || model.Eids.Count == 0 ) return null;
+            var result = new Dictionary<int, Matrix4x4>();
+            Mounts.TryGetValue( slot.Value, out var mount );
+            foreach( var (id, eid) in model.Eids )
+                result[( int )id] = mount != null ? mount.BindPoint( ( int )id ) * mount.Attach * boneMatrix( mount.Bone ) : ActorRig.Attachment( eid.Translation, eid.Rotation * ( MathF.PI / 180 ) ) * boneMatrix( eid.Bone );
+            return result;
+        }
+
+        // ===== Persistence =====
+
+        public static void Load() {
+            try {
+                if( File.Exists( ConfigPath ) ) Current = JsonConvert.DeserializeObject<CharacterSetup>( File.ReadAllText( ConfigPath ) ) ?? new();
+                else {
+                    // First run: the bundled default preset.
+                    Current = new();
+                    if( File.Exists( DefaultPresetFile ) ) Current.UsePreset( DefaultPreset );
+                    else Current.Preset = "";
+                }
+            }
+            catch( Exception e ) {
+                Dalamud.Error( e, "Could not read the preview character setup" );
+                Current = new();
+            }
+            Current.Apply();
+        }
+
+        public static void Save() {
+            try {
+                File.WriteAllText( ConfigPath, JsonConvert.SerializeObject( Current, Formatting.Indented ) );
+            }
+            catch( Exception e ) {
+                Dalamud.Error( e, "Could not save the preview character setup" );
+            }
+        }
+
+        public static void Set( CharacterSetup setup ) {
+            Current = setup;
+            Current.Apply();
+            Save();
+        }
+    }
+}

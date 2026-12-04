@@ -40,6 +40,7 @@ namespace VfxEditor.FileManager {
 
         private void CheckKeybinds() {
             if( !ImGui.IsWindowFocused( ImGuiFocusedFlags.RootAndChildWindows ) ) return;
+            if( ImGui.GetIO().WantTextInput ) return; // standalone: keys belong to the text box being typed in
             if( Plugin.Configuration.CopyKeybind.KeyPressed() ) CopyManager.Copy();
             if( Plugin.Configuration.PasteKeybind.KeyPressed() ) CopyManager.Paste();
             if( Plugin.Configuration.UndoKeybind.KeyPressed() ) CommandManager.Undo();

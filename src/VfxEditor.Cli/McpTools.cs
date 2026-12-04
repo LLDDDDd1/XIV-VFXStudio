@@ -1,3 +1,4 @@
+#nullable enable
 using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -107,6 +108,81 @@ public sealed class McpTools( EditorSession session ) {
         }
     }
 
+    [McpServerTool( Name = "vfx_add_node", Destructive = false, OpenWorld = false )]
+    [Description( "Add a node to an effect: a default one, a copy of an existing one (copyOf), or one from another open effect with everything it uses (fromDocumentId). Returns the new indexes; link it with vfx_set on an index field / 新增节点：默认、复制或从别的特效带入" )]
+    public string AddNode( string documentId, [Description( "timeline, emitter, particle, effector, binder, texture or model" )] string kind, int copyOf = -1, string fromDocumentId = "" ) => Out( session.AddNode( documentId, kind, copyOf, fromDocumentId ) );
+
+    [McpServerTool( Name = "vfx_remove_node", Destructive = false, OpenWorld = false )]
+    [Description( "Remove a node. Later ones of its kind move up by one; links to it become empty / 删除节点" )]
+    public string RemoveNode( string documentId, string kind, int index ) => Out( session.RemoveNode( documentId, kind, index ) );
+
+    [McpServerTool( Name = "vfx_batch", Destructive = false, OpenWorld = false )]
+    [Description( "Change many nodes at once, as one undo step: recolour, resize, speed up, delay, hide, copy or delete part of an effect or all of it / 批量修改节点" )]
+    public string Batch( string documentId, [Description( "Such as [\"particle:0\", \"particle:3\"] or [\"particle:*\", \"emitter:*\"]" )] string[] nodes,
+        [Description( "move, rotate, scale, recolor, tint, speed, delay, show, hide, delete, duplicate" )] string action,
+        [Description( "move: metres x,y,z; rotate: degrees x,y,z; scale: factor, or x,y,z; recolor: hue degrees, saturation, brightness, opacity factors; tint: r,g,b; speed: factor; delay: frames" )] float[]? values = null ) => Out( session.Batch( documentId, nodes, action, values ) );
+
+    [McpServerTool( Name = "vfx_add_item", Destructive = false, OpenWorld = false )]
+    [Description( "Add an entry to a list inside a node: Main.Emitters[0].Particles (what it creates), Main.Emitters[0].Emitters, Main.Timelines[0].Items, Main.Schedulers[0].Items, Main.Particles[0].UvSets. Then fill it in with vfx_set / 在节点的列表里新增一项" )]
+    public string AddItem( string documentId, string path ) => Out( session.AddItem( documentId, path ) );
+
+    [McpServerTool( Name = "vfx_remove_item", Destructive = false, OpenWorld = false )]
+    [Description( "Remove an entry from a list inside a node, by path such as Main.Emitters[0].Particles[1] / 删除节点列表里的一项" )]
+    public string RemoveItem( string documentId, string path ) => Out( session.RemoveItem( documentId, path ) );
+
+    [McpServerTool( Name = "vfx_assign", Destructive = false, Idempotent = true, OpenWorld = false )]
+    [Description( "Switch an optional part of an effect on or off, such as Main.Particles[0].Scale / 启用或关闭特效的可选部分" )]
+    public string Assign( string documentId, string path, bool assigned ) => Out( session.Assign( documentId, path, assigned ) );
+
+    [McpServerTool( Name = "vfx_curve", Destructive = false, Idempotent = true, OpenWorld = false )]
+    [Description( "Read or write animation curves. A node path (Main.Particles[0]) lists its curves; with keys, replaces one curve (Main.Particles[0].Scale.X). Times are frames, 30 per second / 读写曲线关键帧" )]
+    public string Curve( string documentId, string path,
+        [Description( "JSON array of {time, value, type?: Linear|Spline|Step, tangentIn?, tangentOut?}; value is [r,g,b] for colours and degrees for angles" )] string keys = "",
+        [Description( "Before the first key: Const, Repeat, Add" )] string? before = null, [Description( "After the last key" )] string? after = null, string? random = null ) =>
+        Out( session.Curve( documentId, path, string.IsNullOrWhiteSpace( keys ) ? null : JsonNode.Parse( keys ) as JsonArray ?? throw new ArgumentException( "keys must be a JSON array" ), before, after, random ) );
+
+    [McpServerTool( Name = "vfx_animations", ReadOnly = true, Idempotent = true, OpenWorld = false )]
+    [Description( "List the animations in a .pap / 列出动作文件里的动作" )]
+    public string Animations( string path ) => Out( session.Animations( path ) );
+
+    [McpServerTool( Name = "vfx_export_animation", Destructive = true, OpenWorld = false )]
+    [Description( "Write an animation with its skeleton and the preview character's body as glTF, for Blender / 导出动作到 Blender" )]
+    public string ExportAnimation( [Description( ".pap: game path or file" )] string path, [Description( ".glb or .gltf to write" )] string output, [Description( "Default: the first body clip" )] string clip = "", bool overwrite = false ) => Out( session.ExportAnimation( path, clip, output, overwrite ) );
+
+    [McpServerTool( Name = "vfx_import_animation", Destructive = true, OpenWorld = false )]
+    [Description( "Replace an animation with one from a glTF file (bones matched by name). Without output it stands in for the game's file: previews show it and vfx_export_mod includes it / 从 glTF 导入动作" )]
+    public string ImportAnimation( [Description( ".pap whose clip is replaced" )] string path, [Description( "glTF file" )] string file, string clip = "", [Description( "Animation in the file; default: one named like the clip, or the first" )] string animation = "",
+        [Description( "Write a .pap here instead" )] string output = "", [Description( "Also adapt it for the other races that have their own file" )] bool otherRaces = true, bool overwrite = false ) => Out( session.ImportAnimation( path, clip, file, animation, output, otherRaces, overwrite ) );
+
+    [McpServerTool( Name = "vfx_export_skeleton", Destructive = true, OpenWorld = false )]
+    [Description( "Write a .sklb skeleton as glTF / 导出骨架" )]
+    public string ExportSkeleton( string path, string output, bool overwrite = false ) => Out( session.ExportSkeleton( path, output, overwrite ) );
+
+    [McpServerTool( Name = "vfx_import_skeleton", Destructive = true, OpenWorld = false )]
+    [Description( "Change a .sklb from a glTF file: bones move to where the file has them, new bones are added. Without output it stands in for the game's file and is exported with the mod / 导入骨架修改" )]
+    public string ImportSkeleton( string path, string file, string output = "", bool overwrite = false ) => Out( session.ImportSkeleton( path, file, output, overwrite ) );
+
+    [McpServerTool( Name = "vfx_export_spec", Destructive = true, OpenWorld = false )]
+    [Description( "Take an effect apart into a description file with its meshes, textures, movement and colours, to change in Blender or by hand and build again with vfx_import_spec / 把特效拆成网格和运动，供 Blender 修改" )]
+    public string ExportSpec( [Description( "Document id, game path or .avfx file" )] string effect, [Description( ".json to write; meshes and images go next to it" )] string output, [Description( "How many frames to record" )] int frames = 300, bool overwrite = false ) => Out( session.ExportSpec( effect, output, frames, overwrite ) );
+
+    [McpServerTool( Name = "vfx_import_spec", Destructive = false, OpenWorld = false )]
+    [Description( "Build an effect from a description file (JSON + glTF meshes, see blender/README.md): meshes with textures, colours, movement and timing. Opens the result and puts it in place of the path it replaces / 从特效描述文件生成特效" )]
+    public string ImportSpec( string path ) => Out( session.ImportSpec( path ) );
+
+    [McpServerTool( Name = "vfx_find_skills", ReadOnly = true, Idempotent = true, OpenWorld = false )]
+    [Description( "Find skills by name, job or path; gives the timelines they play / 按名称或职业查找技能" )]
+    public string FindSkills( string query, int limit = 30 ) => Out( session.FindSkills( query, limit ) );
+
+    [McpServerTool( Name = "vfx_replace_skill", Destructive = false, Idempotent = true, OpenWorld = false )]
+    [Description( "Make a skill look like another one: its animation, its effects and sounds, or both. Renders then show it (vfx_render_skill on the target's timeline) and vfx_export_mod includes it. Without a target, lists the replacements / 把一个技能的动作、特效换成另一个技能的" )]
+    public string ReplaceSkill(
+        [Description( "The skill that changes: name, id or chara/action/….tmb" )] string target = "",
+        [Description( "The skill it will look like" )] string source = "",
+        [Description( "all, motion or effects" )] string part = "all",
+        [Description( "Undo the replacement of target, or every one without a target" )] bool remove = false ) =>
+        Out( session.ReplaceSkill( target, source, part, remove ) );
+
     [McpServerTool( Name = "vfx_skill", ReadOnly = true, Idempotent = true, OpenWorld = false )]
     [Description( "What a whole skill plays: its animations and every effect with its start frame (30 per second). The path is an action timeline, chara/action/….tmb / 列出一个技能的动作和全部特效" )]
     public string Skill( string path ) => Out( session.Skill( path ) );
@@ -122,6 +198,39 @@ public sealed class McpTools( EditorSession session ) {
         [Description( "Camera preset: side, front, back, top, caster, target" )] string view = "side",
         float? distance = null, float targetDistance = 6 ) =>
         Image( () => session.RenderSkill( path, start, end, count, new EditorSession.RenderRequest { Width = cellWidth, Height = cellHeight, View = view, Distance = distance, TargetDistance = targetDistance } ) );
+
+    [McpServerTool( Name = "vfx_export_mod", Destructive = true, OpenWorld = false )]
+    [Description( "Write edited documents as a Penumbra mod (.pmp): a new mod, or (intoOpenMod) a copy of the mod opened with vfx_mod with those files replaced. Files are checked first (read back, references, settings that crash the game) and nothing is written if a check fails; custom textures from the open mod are taken along. The open mod itself is never changed / 导出为 Penumbra 模组，导出前自动检查" )]
+    public string ExportMod(
+        [Description( "Path of the .pmp to write" )] string output,
+        [Description( "Mod name (kept from the open mod when empty and intoOpenMod)" )] string name = "",
+        string author = "", string version = "", string description = "",
+        [Description( "Documents to include: \"id\", or \"id=game path\" to replace another path; add @group/option to make it a choice in Penumbra. Default: every edited one" )] string[]? documents = null,
+        [Description( "Other files to include, as \"game path=local file\", also with @group/option" )] string[]? files = null,
+        bool intoOpenMod = false,
+        [Description( "Replace an existing output file" )] bool overwrite = false,
+        [Description( "Only run the checks" )] bool checkOnly = false ) =>
+        Out( session.ExportMod( output, new ModExport.Info( name, author, version, description ), documents, files, intoOpenMod, overwrite, checkOnly ) );
+
+    [McpServerTool( Name = "vfx_outdated_mods", ReadOnly = true, Idempotent = true, OpenWorld = false )]
+    [Description( "Mods exported earlier that replace files a game update has changed since / 游戏更新后可能失效的已导出模组" )]
+    public string OutdatedMods() => Out( session.OutdatedMods() );
+
+    [McpServerTool( Name = "vfx_save_project", Destructive = true, OpenWorld = false )]
+    [Description( "Save everything being worked on as a project file (.vfxproj): edited documents, skill replacements, imported animations and textures / 保存工程" )]
+    public string SaveProject( string path, bool overwrite = false ) => Out( session.SaveProject( path, overwrite ) );
+
+    [McpServerTool( Name = "vfx_open_project", Destructive = true, OpenWorld = false )]
+    [Description( "Close what is open and carry on with a project file. Unsaved work in open documents is lost, so save first / 打开工程" )]
+    public string OpenProject( string path ) => Out( session.OpenProject( path ) );
+
+    [McpServerTool( Name = "vfx_push_to_game", Destructive = false, OpenWorld = false )]
+    [Description( "Show the edits in the running game at once, as a temporary Penumbra mod (needs the bridge plugin); clear takes them back / 把改动推送到正在运行的游戏" )]
+    public string PushToGame( [Description( "As for vfx_export_mod; default: everything edited" )] string[]? documents = null, bool clear = false ) => Out( session.PushToGame( documents, clear ) );
+
+    [McpServerTool( Name = "vfx_game_files", ReadOnly = true, OpenWorld = false )]
+    [Description( "Effects, timelines, animations and sounds the running game loaded most recently (needs the bridge plugin): use a skill, then look here for its files / 游戏刚加载的特效和动作文件" )]
+    public string GameFiles() => Out( session.GameFiles() );
 
     [McpServerTool( Name = "vfx_mod", Destructive = false, Idempotent = true, OpenWorld = false )]
     [Description( "Open a Penumbra mod to work on: its files then stand in for the game's in vfx_open and renders (textures included). Lists the files; call without a path to list the open mod again, 'none' to close / 打开特效模组，其文件优先于游戏原版" )]

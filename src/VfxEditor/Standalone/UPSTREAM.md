@@ -26,6 +26,15 @@ Each patch is one line, marked with a `standalone:` comment.
 | Formats/AvfxFormat/Nodes/UiNodeGraphView.cs | `unsafe { }` around `drawList.AddText(font, …)` | Hexa overload takes `ImFont*` |
 | Formats/AvfxFormat/Views/Sequencer/ImGuiSequencer.cs | same as above | same |
 | Formats/TextureFormat/Ui/TextureView.cs | same as above | same |
+| Formats/AvfxFormat/Curve/Lines/LineEditorGroup.cs | `partial`, one call to `StandaloneInput()` | box select and keys (`Standalone/Editor/CurveKeys.cs`) |
+| Formats/AvfxFormat/Views/Sequencer/ImGuiSequencer.cs | `partial`, four calls | selecting several rows (`Standalone/Editor/TimelineKeys.cs`) |
+| Formats/AvfxFormat/Timeline/… (AvfxTimelineItem, UiTimelineItemSequencer) | `Copy`, `CopyCommand` | Shift+D on the timeline |
+| Formats/AvfxFormat/Assign/AvfxAssignCommand.cs | uses a texture layer's own node selects | new ones reset its texture later |
+| FileManager/FileManager.cs | no shortcuts while a text box is active | keys belong to the text |
+| Formats/PapFormat (PapFile, PapAnimation, PapAnimationDropdown) | keeps Havok data in memory; movement, add and delete go to `Standalone/Editor/PapMotionPanel.cs` | upstream edits the game's Havok objects |
+| Formats/SklbFormat/SklbFile.cs | writes through `HavokBones.HavokBytes`; no Mappings tab | same |
+| Interop/Havok/HavokBones.cs | reads and writes through `Standalone/Core/SkeletonEdit.cs` | same |
+| Utils/Gltf/GltfModel.cs | emitter vertices are numbered across meshes | numbers repeated with several meshes |
 | Formats/PbdFormat/PbdFile.cs | `unsafe { }` around `SetDragDropPayload(…, null, 0)` | Hexa overload takes `void*` |
 | Formats/TmbFormat/TmbFile.cs | same | same |
 | Library/LibraryManager.cs | same | same |

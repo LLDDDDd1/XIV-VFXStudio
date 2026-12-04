@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Reflection;
+using System.Text.Json.Nodes;
 using Hexa.NET.ImGui;
 using VfxEditor.AvfxFormat;
 using VfxEditor.FileManager;
@@ -29,16 +30,46 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     private int LoopLength = 300;         // frames before restarting an effect that never ends
     private double Accumulator;
     private int SeekTarget = -1;
+    private readonly PreviewSound Sound = new();
+    private bool SoundOn = !Environment.GetCommandLineArgs().Contains( "--capture" ); // self-tests stay quiet
+
+    private void Hear( string path, int index ) {
+        if( SoundOn && Playing && SeekTarget < 0 ) Sound.Play( path, index );
+    }
 
     private readonly CharacterPanel Characters;
+    public readonly EffectSelection Selection = new();
+    private readonly ViewportTools Tools;
+    private int SeenVersion;
+    public Action ToggleOutliner, OpenGraph;
 
     public PreviewWindow( Device device, nint hwnd ) {
         Renderer = new PreviewRenderer( device );
         Characters = new CharacterPanel( hwnd );
+        Tools = new ViewportTools( Selection, Camera );
     }
 
     public nint Output => Renderer.Output;
     public PreviewRenderer RendererForCapture => Renderer;
+
+    /// <summary>What is being looked at, for projects.</summary>
+    public JsonObject View {
+        get => new() {
+            ["camera"] = new JsonArray( Camera.Target.X, Camera.Target.Y, Camera.Target.Z, Camera.Yaw, Camera.Pitch, Camera.Distance ),
+            ["skill"] = Skill == null || !SkillPath.EndsWith( ".tmb", StringComparison.OrdinalIgnoreCase ) ? null : SkillPath, ["speed"] = Speed, ["loop"] = Loop, ["physics"] = PhysicsSway.Enabled,
+        };
+        set {
+            if( value["camera"] is JsonArray { Count: 6 } c ) {
+                float At( int i ) => c[i]!.GetValue<float>();
+                (Camera.Target, Camera.Yaw, Camera.Pitch, Camera.Distance) = (new Vector3( At( 0 ), At( 1 ), At( 2 ) ), At( 3 ), At( 4 ), At( 5 ));
+            }
+            Speed = value["speed"]?.GetValue<float>() ?? 1;
+            Loop = value["loop"]?.GetValue<bool>() ?? true;
+            PhysicsSway.Enabled = value["physics"]?.GetValue<bool>() ?? true;
+            if( value["skill"]?.ToString() is { Length: > 0 } skill ) PlaySkill( skill );
+            else Skill = null;
+        }
+    }
 
     private static AvfxFile ActiveFile() {
         var group = Plugin.AvfxManager;
@@ -50,6 +81,8 @@ internal sealed unsafe class PreviewWindow : IDisposable {
 
     /// <summary>Advances the simulation by real time and renders the frame (called once per UI frame).</summary>
     public void Update( float deltaSeconds ) {
+        Selection.Follow( ActiveFile() );
+        if( !Playing || !SoundOn ) Sound.Stop();
         if( Skill != null ) {
             UpdateSkill( deltaSeconds );
             return;
@@ -57,10 +90,14 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         var file = ActiveFile();
         if( file != CurrentFile ) {
             CurrentFile = file;
-            Runtime = file == null ? null : new AvfxRuntime( file );
+            Runtime = file == null ? null : new AvfxRuntime( file ) { Heard = Hear };
+            Sound.Refresh();
             Accumulator = 0;
         }
         if( Runtime == null ) return;
+        // Edits made with the tools show in a paused preview too.
+        if( SeenVersion != Selection.Version && !Playing && SeekTarget < 0 ) SeekTarget = ( int )Runtime.Time;
+        SeenVersion = Selection.Version;
 
         if( SeekTarget >= 0 ) {
             Runtime.Reset();
@@ -74,7 +111,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             Accumulator -= ( int )Accumulator;
             for( var i = 0; i < steps; i++ ) {
                 Runtime.Step();
-                if( Loop && ( Runtime.Finished || Runtime.Time >= LoopLength ) ) Runtime.Reset();
+                if( Loop && ( Runtime.Finished || Runtime.Time >= LoopLength ) ) { Runtime.Reset(); Sound.Stop(); }
             }
         }
     }
@@ -103,6 +140,10 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         ImGui.SetCursorScreenPos( imagePos );
         ImGui.InvisibleButton( "##viewport", size, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight | ImGuiButtonFlags.MouseButtonMiddle );
         HandleCameraInput( imagePos, size );
+        var hovered = ImGui.IsItemHovered();
+        var focused = ImGui.IsWindowFocused( ImGuiFocusedFlags.RootAndChildWindows );
+        if( focused && !Tools.Busy && !ImGui.GetIO().WantTextInput ) HandleKeys();
+        if( Skill == null && Runtime != null ) Tools.Update( Runtime, imagePos, size, hovered, focused );
 
         if( CurrentFile == null && Skill == null ) {
             var text = "在特效编辑器中打开一个 .avfx 文件 / Open an .avfx file in the VFX editor";
@@ -131,11 +172,21 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         ImGui.SameLine();
         DrawSkillButton();
         // Second row: scene display options.
-        ImGui.Checkbox( "网格 Grid", ref Renderer.ShowGrid );
+        ImGui.Checkbox( "声音 Sound", ref SoundOn );
         ImGui.SameLine();
-        ImGui.Checkbox( "角色 Actors", ref Renderer.ShowCharacters );
-        ImGui.SameLine();
-        ImGui.Checkbox( "绑定点 Bind points", ref Renderer.ShowBindPoints );
+        if( ImGui.Button( "显示 Show…" ) ) ImGui.OpenPopup( "##show" );
+        if( ImGui.BeginPopup( "##show" ) ) {
+            ImGui.Checkbox( "网格 Grid", ref Renderer.ShowGrid );
+            ImGui.Checkbox( "角色 Actors", ref Renderer.ShowCharacters );
+            ImGui.Checkbox( "绑定点 Bind points", ref Renderer.ShowBindPoints );
+            ImGui.Checkbox( "镜头震动和模糊 Camera shake and blur", ref Renderer.ShowCamera );
+            ImGui.EndPopup();
+        }
+        if( Skill == null && Runtime != null ) foreach( var trigger in Runtime.Triggers.Take( 4 ) ) {
+            ImGui.SameLine();
+            if( ImGui.Button( $"触发 {trigger}" ) ) { Runtime.Fire( trigger ); Playing = true; }
+            if( ImGui.IsItemHovered() ) ImGui.SetTooltip( trigger == 0 ? "游戏让特效结束时的触发：看它怎么收尾\nPulled when the game stops the effect: shows how it ends" : "特效里定义的触发 A trigger the effect defines" );
+        }
         if( ( Skill?.Scene ?? Runtime?.Scene ) is { } scene ) {
             ImGui.SameLine();
             ImGui.SetNextItemWidth( 110 * ImGuiHelpers.GlobalScale );
@@ -199,9 +250,29 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     private void HandleCameraInput( Vector2 pos, Vector2 size ) {
         var io = ImGui.GetIO();
         if( ImGui.IsItemHovered() && io.MouseWheel != 0 ) Camera.Zoom( io.MouseWheel );
-        if( !ImGui.IsItemActive() ) return;
-        if( ImGui.IsMouseDragging( ImGuiMouseButton.Left ) ) Camera.Orbit( io.MouseDelta.X, io.MouseDelta.Y );
-        if( ImGui.IsMouseDragging( ImGuiMouseButton.Right ) || ImGui.IsMouseDragging( ImGuiMouseButton.Middle ) ) Camera.Pan( io.MouseDelta.X, io.MouseDelta.Y );
+        if( !ImGui.IsItemActive() || Tools.Busy ) return;
+        var middle = ImGui.IsMouseDragging( ImGuiMouseButton.Middle );
+        if( middle && io.KeyCtrl ) Camera.Zoom( -io.MouseDelta.Y * 0.05f );
+        else if( middle && io.KeyShift || ImGui.IsMouseDragging( ImGuiMouseButton.Right ) ) Camera.Pan( io.MouseDelta.X, io.MouseDelta.Y );
+        else if( middle || ImGui.IsMouseDragging( ImGuiMouseButton.Left, 4 ) ) Camera.Orbit( io.MouseDelta.X, io.MouseDelta.Y );
+    }
+
+    private void HandleKeys() {
+        static bool Key( ImGuiKey key, bool ctrl = false, bool shift = false ) => EffectSelection.Key( key, ctrl, shift );
+        var last = Skill == null ? LoopLength : ( int )Skill.Skill.Length;
+        var now = ( int )( Skill?.Time ?? Runtime?.Time ?? 0 );
+        void Seek( int frame ) { SeekTarget = Math.Clamp( frame, 0, last ); Playing = false; }
+        if( Key( ImGuiKey.Space ) ) Playing = !Playing;
+        else if( Key( ImGuiKey.LeftArrow ) ) Seek( now - 1 );
+        else if( Key( ImGuiKey.RightArrow ) ) Seek( now + 1 );
+        else if( Key( ImGuiKey.LeftArrow, shift: true ) ) Seek( 0 );
+        else if( Key( ImGuiKey.RightArrow, shift: true ) ) Seek( last );
+        else if( Key( ImGuiKey.Home ) ) Camera.Reset();
+        else if( Key( ImGuiKey.N ) ) ToggleOutliner?.Invoke();
+        else if( Key( ImGuiKey.Tab ) ) OpenGraph?.Invoke();
+        // The numeric keypad's views, also on the number row: from the front, the side and above; Ctrl from the other way.
+        foreach( var back in new[] { false, true } ) foreach( var (a, b, yaw, pitch) in new[] { (ImGuiKey.Keypad1, ImGuiKey.Key1, 0f, 0f), (ImGuiKey.Keypad3, ImGuiKey.Key3, MathF.PI / 2, 0f), (ImGuiKey.Keypad7, ImGuiKey.Key7, 0f, 1.5f) } )
+            if( Key( a, ctrl: back ) || Key( b, ctrl: back ) ) (Camera.Yaw, Camera.Pitch) = back ? pitch > 0 ? (yaw, -pitch) : (yaw + MathF.PI, pitch) : (yaw, pitch);
     }
 
     // ===== Whole skills =====
@@ -214,11 +285,21 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     private List<(string Path, string Label)> SkillChoices = [];
 
     /// <summary>Plays an action timeline (chara/action/….tmb): its animations and all its effects.</summary>
-    public void PlaySkill( string path ) {
+    public void PlaySkill( string path ) => Play( path, () => SkillTimeline.Load( path, CharacterSetup.Current.Race ) );
+
+    /// <summary>Plays one animation of a .pap with its embedded timeline.</summary>
+    public void PlayClip( byte[] pap, int clip, string name ) => Play( name, () => SkillTimeline.OfClip( pap, clip, CharacterSetup.Current.Race, name ) );
+
+    private Action Again = () => { };
+
+    private void Play( string path, Func<SkillTimeline> load ) {
         try {
+            Again = () => Play( path, load );
             var distance = ( Skill?.Scene ?? Runtime?.Scene )?.TargetDistance ?? 6;
             SkillRace = CharacterSetup.Current.Race;
-            Skill = new SkillPlayer( SkillTimeline.Load( path, SkillRace ), distance ) { OpenFile = OpenEffect };
+            PhysicsSway.OpenFile = OpenPhysics;
+            Skill = new SkillPlayer( load(), distance ) { OpenFile = OpenEffect, Heard = Hear };
+            Sound.Refresh();
             SkillPath = path;
             SkillError = "";
             Playing = true;
@@ -226,6 +307,15 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             Accumulator = 0;
         }
         catch( Exception e ) { SkillError = e.Message; }
+    }
+
+    /// <summary>The physics file open in the editor for a path: the game's own, or a local file of the same name.</summary>
+    private static VfxEditor.PhybFormat.PhybFile OpenPhysics( string path ) {
+        foreach( var manager in Plugin.PhybManager.Managers ) foreach( var doc in manager.Documents ) {
+            var source = doc.AutomationSummary()["source"]?.ToString();
+            if( doc.File != null && source != null && System.IO.Path.GetFileName( source ).Equals( System.IO.Path.GetFileName( path ), StringComparison.OrdinalIgnoreCase ) ) return doc.File;
+        }
+        return null;
     }
 
     /// <summary>The editor's copy of an effect, so edits to it show the next time the skill reaches it.</summary>
@@ -239,7 +329,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     }
 
     private void UpdateSkill( float deltaSeconds ) {
-        if( SkillRace != CharacterSetup.Current.Race ) PlaySkill( SkillPath );
+        if( SkillRace != CharacterSetup.Current.Race ) Again();
         if( SeekTarget >= 0 ) {
             Skill.Reset();
             while( Skill.Time < SeekTarget ) Skill.Step();
@@ -271,6 +361,14 @@ internal sealed unsafe class PreviewWindow : IDisposable {
                 Skill = null;
                 CharacterSetup.HoldWeapon( null );
             }
+            ImGui.Checkbox( "摇摆 Physics", ref PhysicsSway.Enabled );
+            if( ImGui.IsItemHovered() ) ImGui.SetTooltip( "头发和衣物按物理文件摆动（近似）。打开角色的 .phyb 编辑，这里立即生效\nHair and clothes sway by the .phyb files; one open in the editor is used live" );
+            if( PhysicsSway.Enabled ) {
+                ImGui.SameLine();
+                ImGui.SetNextItemWidth( 140 * ImGuiHelpers.GlobalScale );
+                var wind = MathF.Abs( PhysicsSway.Wind.Z );
+                if( ImGui.SliderFloat( "##wind", ref wind, 0, 20, "风 wind %.0f" ) ) PhysicsSway.Wind = new Vector3( 0, 0, -wind );
+            }
         }
         ImGui.SetNextWindowSize( new Vector2( 620, 460 ) * ImGuiHelpers.GlobalScale );
         if( !ImGui.BeginPopup( "##skills" ) ) return;
@@ -293,9 +391,10 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         bool Match( string text ) => words.All( w => text.Contains( w, StringComparison.OrdinalIgnoreCase ) );
         SkillChoices = [.. global::VfxEditor.Standalone.Core.EffectMod.Files( "tmb" ).Where( e => SkillTimeline.IsSkill( e.GamePath ) )
             .Select( e => (e.GamePath, $"{e.Option}   {e.GamePath[13..]}") ).Where( x => Match( x.Item2 ) )];
+        if( words.Length > 0 ) SkillChoices.AddRange( global::VfxEditor.Standalone.Core.SkillCatalog.Search( SkillQuery ).Take( 100 ).Select( s => (s.Timeline, $"{s.Name}  {s.Job}{( s.Pvp ? " PvP" : "" )}##{s.Id}") ) );
         SkillChoices.AddRange( global::VfxEditor.Standalone.Core.PathIndex.Search( SkillQuery.Length > 0 ? SkillQuery : "chara/action", "tmb" ).Where( SkillTimeline.IsSkill ).Take( 300 ).Select( p => (p, p[13..]) ) );
         if( SkillTimeline.IsSkill( SkillQuery ) ) SkillChoices.Insert( 0, (SkillQuery.Trim(), SkillQuery) );
     }
 
-    public void Dispose() => Renderer.Dispose();
+    public void Dispose() { Sound.Dispose(); Renderer.Dispose(); }
 }

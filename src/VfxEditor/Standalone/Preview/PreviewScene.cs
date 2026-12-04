@@ -177,6 +177,8 @@ namespace VfxEditor.Standalone.Preview {
 
     /// <summary>Caster at the origin facing +Z, target in front of it facing back; binders resolve against both.</summary>
     public sealed class PreviewScene {
+        /// <summary>Other meshes around the caster, with where each of their bones is.</summary>
+        public readonly List<(CharacterModel Model, Matrix4x4[] Bones)> Props = [];
         /// <summary>Character model shared by every preview (desktop and offscreen); null = built-in stick figure.</summary>
         public static CharacterModel ActorModel { get; set; }
         /// <summary>The character's real skeleton and its current model-space pose; null = built-in bone table.</summary>

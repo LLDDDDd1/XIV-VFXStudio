@@ -22,7 +22,7 @@ namespace VfxEditor.Standalone.Preview {
         public Vector3 RandomUnits;  // per-particle randoms in [-1, 1] for "First*" random curves
         public float RandomUnit;
         public int Seed;
-        public bool Dead;
+        public bool Dead, Free;
 
         // Evaluated each frame for the renderer.
         public Vector3 Position;
@@ -31,8 +31,17 @@ namespace VfxEditor.Standalone.Preview {
         public Vector4 Color;
         public Vector4 UvRect;       // u0, v0, u1, v1
         public readonly TextureLayer[] Layers = new TextureLayer[4];
-        public readonly UvTransform[] UvSets = [UvTransform.Identity, UvTransform.Identity, UvTransform.Identity, UvTransform.Identity];
-        public readonly int[] UvIndex = new int[4];  // which of a model's UV channels each layer reads
+        public readonly UvTransform[] UvSets = [UvTransform.Identity, UvTransform.Identity, UvTransform.Identity, UvTransform.Identity, UvTransform.Identity, UvTransform.Identity]; // the last two are the distortion's and the normal map's
+        public TextureLayer Distortion;  // bends the other layers' coordinates
+        public float DistortPower;
+        public TextureLayer Normal, Reflection, Palette;
+        public float NormalPower, ReflectionRate, PaletteOffset;
+        public bool PixelUv;             // some of its coordinates come from where it is on screen
+        /// <summary>Uses something the renderer sets up for one particle at a time.</summary>
+        public bool Special => PixelUv || Normal.On || Reflection.On || Palette.On || Layers.Any( l => l.On && l.ScreenCopy );
+        public Vector4 Distorted;        // which layers, 0 or 1
+        public float SoftRange;          // metres over which it fades into what is behind it; 0 = hard
+        public readonly int[] UvIndex = new int[6];  // which of a model's UV channels each layer reads
         public DrawMode Mode;
         public int Priority;
         public bool DepthTest = true;
@@ -50,6 +59,7 @@ namespace VfxEditor.Standalone.Preview {
         public float Length = 1, WidthBegin, WidthCenter, WidthEnd;         // Line / Laser / Polyline
         public Vector4 ColorBegin = Vector4.One, ColorCenter = Vector4.One, ColorEnd = Vector4.One;
         public Vector3 Axis = Vector3.UnitY;
+        public List<Vector3> Trail;                                         // Polyline along where it has been, newest first
         public Vector3? ConnectTo;                                          // Polyline connected to the target
         public int PolygonSides = 6;
 
@@ -61,6 +71,8 @@ namespace VfxEditor.Standalone.Preview {
     public sealed class EmitterState {
         public AvfxEmitter Node;
         public float Age;
+        public bool Free;             // its loop was let go
+        public int Batch;             // triggers pulled before its timeline started
         public float Life;            // frames; < 0 = infinite until its timeline item ends
         public float StopEmittingAt = float.MaxValue;
         public float Remaining;       // frames to the next creation
@@ -104,7 +116,9 @@ namespace VfxEditor.Standalone.Preview {
             public float Age;
             public readonly HashSet<int> StartedItems = [];
             public readonly Dictionary<int, EmitterState> ItemEmitters = [];
-            public bool Done;
+            public bool Done, Free;
+            public int Batch;
+            public readonly HashSet<int> FiredClips = [];
             public AvfxBinder Binder;
         }
 
@@ -117,6 +131,8 @@ namespace VfxEditor.Standalone.Preview {
         }
 
         public PreviewScene Scene { get; }
+        /// <summary>Called with the file and number of every sound an emitter starts.</summary>
+        public Action<string, int> Heard;
         /// <summary>Colour a skill's timeline gives the whole effect.</summary>
         public Vector4 Tint = Vector4.One;
 
@@ -136,6 +152,9 @@ namespace VfxEditor.Standalone.Preview {
             Rng = new Random( Seed );
             SeedCounter = 0;
             Warning = null;
+            Fades.Clear();
+            Batch = 0;
+            Ended = false;
         }
 
         public bool Finished => Time > 1 && Timelines.Count > 0 && Timelines.All( x => x.Done ) && Emitters.Count == 0 && Particles.Count == 0;
@@ -147,7 +166,8 @@ namespace VfxEditor.Standalone.Preview {
             if( main == null ) return;
 
             UpdateSchedulers( main );
-            foreach( var timeline in Timelines ) UpdateTimeline( main, timeline );
+            for( var i = 0; i < Timelines.Count; i++ ) UpdateTimeline( main, Timelines[i] ); // triggers add to them
+            UpdateEvents();
 
             for( var i = 0; i < Emitters.Count; i++ ) UpdateEmitter( main, Emitters[i] );
             Emitters.RemoveAll( x => x.Dead );
@@ -167,13 +187,16 @@ namespace VfxEditor.Standalone.Preview {
                     var item = items[i];
                     if( item.Enabled.IsAssigned() && item.Enabled.Value == false ) continue;
                     if( Time < item.StartTime.Value || !StartedScheduleItems.Add( (s, i) ) ) continue;
-                    var idx = item.TimelineIdx.Value;
-                    if( idx < 0 || idx >= main.Timelines.Count ) continue;
-                    var timelineNode = main.Timelines[idx];
-                    var binderIdx = timelineNode.BinderIdx.IsAssigned() ? timelineNode.BinderIdx.Value : -1;
-                    Timelines.Add( new TimelineState { Node = timelineNode, Binder = binderIdx >= 0 && binderIdx < main.Binders.Count ? main.Binders[binderIdx] : null } );
+                    StartTimeline( main, item.TimelineIdx.Value );
                 }
             }
+        }
+
+        private void StartTimeline( AvfxMain main, int idx ) {
+            if( idx < 0 || idx >= main.Timelines.Count || Timelines.Count > 500 ) return;
+            var timelineNode = main.Timelines[idx];
+            var binderIdx = timelineNode.BinderIdx.IsAssigned() ? timelineNode.BinderIdx.Value : -1;
+            Timelines.Add( new TimelineState { Node = timelineNode, Batch = Batch, Binder = binderIdx >= 0 && binderIdx < main.Binders.Count ? main.Binders[binderIdx] : null } );
         }
 
         private void UpdateTimeline( AvfxMain main, TimelineState timeline ) {
@@ -188,13 +211,14 @@ namespace VfxEditor.Standalone.Preview {
                 var start = item.StartTime.Value;
                 var end = item.EndTime.Value;
                 lastEnd = Math.Max( lastEnd, end );
+                if( timeline.Age >= start && item.ClipIdx.IsAssigned() && item.ClipIdx.Value is var clip and >= 0 && clip < node.Clips.Count && timeline.FiredClips.Add( i ) ) Run( node.Clips[clip], timeline.Batch );
                 var emitterIdx = item.EmitterIdx.Value;
                 if( emitterIdx < 0 || emitterIdx >= main.Emitters.Count ) continue;
 
                 if( timeline.Age >= start && timeline.StartedItems.Add( i ) ) {
                     var itemBinder = item.BinderIdx.IsAssigned() && item.BinderIdx.Value >= 0 && item.BinderIdx.Value < main.Binders.Count ? main.Binders[item.BinderIdx.Value] : timeline.Binder;
                     var emitter = SpawnEmitter( main.Emitters[emitterIdx], itemBinder, null );
-                    if( emitter != null ) timeline.ItemEmitters[i] = emitter;
+                    if( emitter != null ) ( timeline.ItemEmitters[i] = emitter ).Batch = timeline.Batch;
                 }
                 if( end > 0 && timeline.Age >= end && timeline.ItemEmitters.TryGetValue( i, out var running ) ) {
                     running.StopEmittingAt = Math.Min( running.StopEmittingAt, running.Age );
@@ -205,7 +229,7 @@ namespace VfxEditor.Standalone.Preview {
             timeline.Age += 1;
             var loopStart = node.LoopStart.IsAssigned() ? node.LoopStart.Value : 0;
             var loopEnd = node.LoopEnd.IsAssigned() ? node.LoopEnd.Value : 0;
-            if( loopEnd > 0 && loopEnd > loopStart && timeline.Age >= loopEnd ) {
+            if( !timeline.Free && loopEnd > 0 && loopEnd > loopStart && timeline.Age >= loopEnd ) {
                 timeline.Age = loopStart;
                 timeline.StartedItems.RemoveWhere( i => items.Count > i && items[i].StartTime.Value >= loopStart );
             }
@@ -271,6 +295,12 @@ namespace VfxEditor.Standalone.Preview {
                     p.ColorEnd = EvalColor( poly.ColorEnd, t );
                     p.Axis = Vector3.Transform( Vector3.UnitY, p.Orientation );
                     p.ConnectTo = null;
+                    if( poly.CreateLineType.Value == LineCreateType.PositionHistory ) {
+                        p.Trail ??= [];
+                        p.Trail.Insert( 0, p.Position );
+                        var most = Math.Clamp( Int( poly.PointCount, 2 ), 2, 256 );
+                        if( p.Trail.Count > most ) p.Trail.RemoveRange( most, p.Trail.Count - most );
+                    }
                     if( poly.ConnectTarget.On() ) {
                         var target = Scene.Goal( RootBinder( p.Owner ), p.Age );
                         p.ConnectTo = poly.ConnectTargetReverse.On() ? p.Position : target;
@@ -308,6 +338,7 @@ namespace VfxEditor.Standalone.Preview {
             var bright = CurveEval.Eval( color?.Bri, t, 1 );
             var sc = new Vector4( CurveEval.Eval( color?.SclR, t, 1 ), CurveEval.Eval( color?.SclG, t, 1 ), CurveEval.Eval( color?.SclB, t, 1 ), CurveEval.Eval( color?.SclA, t, 1 ) );
             p.Color = new Vector4( rgb * bright, alpha ) * sc * Tint * ParentColor( p.Link );
+            if( Faded( owner ) is < 1 and var left ) p.Color.W *= left;
 
             p.UvRect = new Vector4( 0, 0, 1, 1 );
             if( p.Kind is ParticleType.Powder or ParticleType.Line && node.SimpleAnimEnable.On() && node.Simple != null ) {

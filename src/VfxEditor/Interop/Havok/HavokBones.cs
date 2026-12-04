@@ -19,6 +19,31 @@ namespace VfxEditor.Interop.Havok {
 
         public HavokBones( string havokPath, bool init ) : base( havokPath, init ) { }
 
+        /// <summary>The Havok data with the bones as they are now.</summary>
+        public byte[] HavokBytes() => Editor == null ? System.IO.File.ReadAllBytes( Path ) : Editor.Write( Bones ); // standalone
+        private Standalone.Core.SkeletonEdit Editor;
+
+        // standalone: reads the file itself instead of through the game's Havok runtime
+        public override void Init() {
+            try {
+                Editor = new( System.IO.File.ReadAllBytes( Path ) );
+                var skeleton = Editor.Skeleton;
+                for( var i = 0; i < skeleton.Count; i++ ) {
+                    var pose = skeleton.ReferencePose[i];
+                    var bone = new SklbBone( BONE_ID++ );
+                    bone.Name.Value = skeleton.Names[i];
+                    bone.Position.Value = new( pose.Translation, 0 );
+                    bone.Rotation.Quaternion = pose.Rotation;
+                    bone.Scale.Value = new( pose.Scale, 0 );
+                    if( skeleton.Parents[i] >= 0 ) bone.Parent = Bones[skeleton.Parents[i]];
+                    Bones.Add( bone );
+                }
+                Editor.Loaded( Bones );
+                UpdateBones();
+            }
+            catch( System.Exception e ) { Dalamud.Error( e, $"Could not read file: {Path}" ); }
+        }
+
         protected override void OnHavokLoad() {
             Skeleton = AnimationContainer->Skeletons[0].ptr;
 
@@ -38,7 +63,7 @@ namespace VfxEditor.Interop.Havok {
         public virtual void UpdateBones() {
             BoneMatrixes = [];
             BoneList = [];
-            if( Resource == null || Skeleton == null ) return;
+            if( Bones.Count == 0 ) return; // standalone
 
             var parents = new List<int>();
             var refPoses = new List<Matrix4x4>();

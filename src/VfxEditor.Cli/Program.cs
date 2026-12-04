@@ -41,6 +41,15 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
           vfx mcp                             run the MCP server on stdio (for AI clients)
 
           vfx skill <action .tmb> [--out x.png --frames 0:0:9 --view caster]   list or render everything a skill plays
+          vfx export --out <pmp> --name <name> <game path=file>...   write a mod (--into-mod with --use-mod: copy that mod with files replaced)
+          vfx animation <pap> [--clip name] [--out x.glb]   list animations, or take one to Blender
+          vfx animation <pap> --from x.glb --out new.pap    and back; .sklb skeletons work the same way
+          vfx spec <json> [--out x.pmp|x.avfx] [--render x.png]   build an effect described by Blender
+          vfx spec <effect.avfx> --out x.json   take an effect's meshes and their movement to Blender
+          vfx project <vfxproj> [--out x.pmp]   show a project, or make a mod from it
+          vfx skills <name>                   find skills by name or job
+          vfx replace <skill>=<other>[:motion|:effects]... [--out <pmp> --name <name>]   make a skill look like another
+          vfx check <path>...                 the checks an export runs
           vfx mod <pmp> [text] [--ext avfx]   list a mod's files by option
           vfx mod <pmp> --check               parse + write back every supported file of a mod
 
@@ -65,6 +74,17 @@ var rest = argList.Skip( 1 ).ToList();
 
 switch( command ) {
     case "mcp": {
+        // When the desktop editor is running, the client works on what is open there.
+        if( !Flag( "--headless" ) ) {
+            using var editor = new System.IO.Pipes.NamedPipeClientStream( ".", "ffxiv-vfx-editor", System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous | System.IO.Pipes.PipeOptions.CurrentUserOnly );
+            try { editor.Connect( 300 ); }
+            catch( Exception e ) when( e is TimeoutException or IOException ) { }
+            if( editor.IsConnected ) {
+                using Stream input = Console.OpenStandardInput(), output = Console.OpenStandardOutput();
+                await Task.WhenAny( input.CopyToAsync( editor ), editor.CopyToAsync( output ) );
+                return 0;
+            }
+        }
         // stdout carries the MCP protocol; diagnostics go to stderr.
         var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
         builder.Logging.ClearProviders();
@@ -298,6 +318,105 @@ switch( command ) {
         var result = session.Inspect( id, rest.Count > 1 ? rest[1] : "", depth, 30 );
         Console.WriteLine( result["data"]?["snapshot"]?.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) ?? result.ToJsonString() );
         return 0;
+    }
+    case "animation": {
+        // vfx animation <pap> [--clip name] [--out x.glb]   |   vfx animation <pap> --from x.glb [--clip name] --out new.pap
+        var (clipName, motionOut, motionFrom, motionOver) = (Option( "--clip" ) ?? "", Option( "--out" ), Option( "--from" ), Flag( "--overwrite" ));
+        var motions = new EditorSession();
+        var motionPath = argList[1];
+        var motionResult = motionPath.EndsWith( ".sklb" ) ? motionFrom != null ? motions.ImportSkeleton( motionPath, motionFrom, motionOut ?? "", motionOver ) : motions.ExportSkeleton( motionPath, motionOut ?? throw new ArgumentException( "--out" ), motionOver )
+            : motionFrom != null ? motions.ImportAnimation( motionPath, clipName, motionFrom, "", motionOut ?? "", true, motionOver )
+            : motionOut != null ? motions.ExportAnimation( motionPath, clipName, motionOut, motionOver ) : motions.Animations( motionPath );
+        Console.WriteLine( motionResult.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
+        return motionResult["ok"]!.GetValue<bool>() ? 0 : 2;
+    }
+    case "spec": {
+        // vfx spec <x.json> [--out x.pmp|x.avfx] [--render x.png]: builds an effect from a description
+        var (specOut, specRender, specOver) = (Option( "--out" ), Option( "--render" ), Flag( "--overwrite" ));
+        var building = new EditorSession();
+        if( argList[1].EndsWith( ".avfx" ) ) {
+            // vfx spec <effect.avfx> --out x.json [--frames N]: takes an effect apart for Blender
+            var apart = building.ExportSpec( argList[1], specOut ?? throw new ArgumentException( "--out x.json" ), int.TryParse( Option( "--frames" ), out var span ) ? span : 300, specOver );
+            Console.WriteLine( apart.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
+            return apart["ok"]!.GetValue<bool>() ? 0 : 2;
+        }
+        var built = building.ImportSpec( argList[1] );
+        Console.WriteLine( built.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
+        if( !built["ok"]!.GetValue<bool>() ) return 2;
+        var builtId = built["data"]!["document"]!["id"]!.GetValue<string>();
+        if( specRender != null ) File.WriteAllBytes( specRender, building.RenderSequence( builtId, 0, 60, 9, 320, 240, new EditorSession.RenderRequest() ).Png );
+        if( specOut == null ) return 0;
+        var delivered = specOut.EndsWith( ".avfx" ) ? building.Save( builtId, specOut, specOver )
+            : building.ExportMod( specOut, new ModExport.Info( Path.GetFileNameWithoutExtension( specOut ) ), null, null, false, specOver, false );
+        Console.WriteLine( delivered.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
+        return delivered["ok"]!.GetValue<bool>() ? 0 : 2;
+    }
+    case "project": {
+        // vfx project <x.vfxproj> [--out x.pmp]: what is in a project, or a mod made from it
+        var (projectOut, projectOver) = (Option( "--out" ), Flag( "--overwrite" ));
+        var projectText = new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        var projects = new EditorSession();
+        var loaded = projects.OpenProject( argList[1] );
+        Console.WriteLine( loaded.ToJsonString( projectText ) );
+        if( !loaded["ok"]!.GetValue<bool>() ) return 2;
+        if( projectOut == null ) return 0;
+        var made = projects.ExportMod( projectOut, new ModExport.Info( Path.GetFileNameWithoutExtension( projectOut ) ), null, null, false, projectOver, false );
+        Console.WriteLine( made.ToJsonString( projectText ) );
+        return made["ok"]!.GetValue<bool>() ? 0 : 2;
+    }
+    case "skills": {
+        // vfx skills <name or job>
+        foreach( var s in SkillCatalog.Search( string.Join( ' ', rest ) ).Take( limit == int.MaxValue ? 60 : limit ) ) Console.WriteLine( $"{s.Id,6} {s.Name}  {s.Job}{( s.Pvp ? " PvP" : "" )}  {s.Timeline}  hit {s.Hit ?? "-"}" );
+        return 0;
+    }
+    case "replace": {
+        // vfx replace <target=source[:motion|effects]>… [--out x.pmp --name N] [--render x.png]
+        var (replaceOut, replaceName, renderTo, replaceOver, replaceInto) = (Option( "--out" ), Option( "--name" ) ?? "", Option( "--render" ), Flag( "--overwrite" ), Flag( "--into-mod" ));
+        var replaceJson = new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        var replacing = new EditorSession();
+        JsonObject outcome = null!;
+        foreach( var pair in argList.Skip( 1 ) ) {
+            var sides = pair.Split( '=', 2 );
+            var part = new[] { "motion", "effects", "all" }.FirstOrDefault( p => pair.EndsWith( ":" + p ) );
+            outcome = replacing.ReplaceSkill( sides[0], part == null ? sides.ElementAtOrDefault( 1 ) : sides[1][..^( part.Length + 1 )], part ?? "all", false );
+            if( outcome["ok"]!.GetValue<bool>() ) continue;
+            Console.WriteLine( outcome.ToJsonString( replaceJson ) );
+            return 2;
+        }
+        Console.WriteLine( outcome?.ToJsonString( replaceJson ) );
+        if( renderTo != null ) {
+            var shot = replacing.RenderSkill( SkillReplace.Changes[0].Target.Timeline, 0, 0, 9, new EditorSession.RenderRequest { Width = 320, Height = 240, View = "caster" } );
+            File.WriteAllBytes( renderTo, shot.Png );
+        }
+        if( replaceOut == null ) return 0;
+        var packed = replacing.ExportMod( replaceOut, new ModExport.Info( replaceName ), null, null, replaceInto, replaceOver, false );
+        Console.WriteLine( packed.ToJsonString( replaceJson ) );
+        return packed["ok"]!.GetValue<bool>() ? 0 : 2;
+    }
+    case "export": {
+        // vfx export --out x.pmp --name N [--author A] [--into-mod] [--overwrite] [--check] <game path=local file>…
+        var (exportTo, modInfo) = (Option( "--out" ) ?? "", new ModExport.Info( Option( "--name" ) ?? "", Option( "--author" ) ?? "", Option( "--version" ) ?? "" ));
+        var (intoMod, replace, onlyCheck) = (Flag( "--into-mod" ), Flag( "--overwrite" ), Flag( "--check" ));
+        var exported = new EditorSession().ExportMod( exportTo, modInfo, null, argList.Skip( 1 ).ToArray(), intoMod, replace, onlyCheck );
+        Console.WriteLine( exported.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
+        return exported["ok"]!.GetValue<bool>() ? 0 : 2;
+    }
+    case "check": {
+        // vfx check <path>… | --list <file>: the checks an export runs
+        var paths = listFile != null ? File.ReadAllLines( listFile ).Select( x => x.Trim() ).Where( x => x.Length > 0 && !x.StartsWith( '#' ) ) : rest;
+        int files = 0, errors = 0, warnings = 0;
+        foreach( var path in paths.Take( limit ) ) {
+            byte[] data;
+            try { data = FormatRegistry.ReadBytes( path, out _ ); }
+            catch( FileNotFoundException ) { continue; }
+            files++;
+            foreach( var issue in ModChecks.Check( path, data, p => EffectMod.Resolve( p ) != null || VfxEditor.Dalamud.GameFileExists( p ) ) ) {
+                if( issue.Error ) errors++; else warnings++;
+                if( issue.Error || !Flag( "--errors" ) ) Console.WriteLine( $"{( issue.Error ? "ERROR" : "warn " )} {issue.Path}: {issue.Message}" );
+            }
+        }
+        Console.WriteLine( $"{files} files, {errors} errors, {warnings} warnings" );
+        return errors == 0 ? 0 : 2;
     }
     case "skill": {
         // vfx skill <chara/action/….tmb>: everything the skill plays, on one timeline; --out x.png renders it ([--frames start:end:count])

@@ -25,6 +25,7 @@ namespace VfxEditor.PapFormat {
         public readonly ModelInstance BoneInstance = new();
 
         public readonly string HkxTempLocation;
+        public byte[] Havok = []; // standalone: kept here instead of in HkxTempLocation
         public readonly string SourcePath;
         public bool IsMaterial => SourcePath?.Contains( "material.pap" ) == true || Animations.Any( x => x.GetPapType() == 22 );
 
@@ -68,7 +69,7 @@ namespace VfxEditor.PapFormat {
             var havokDataSize = footerPosition - havokPosition;
             reader.BaseStream.Position = havokPosition;
             var havokData = reader.ReadBytes( havokDataSize );
-            File.WriteAllBytes( HkxTempLocation, havokData );
+            Havok = havokData; // standalone
 
             ModdedPapMod4 = ( int )( reader.BaseStream.Position % 4 );
 
@@ -81,7 +82,7 @@ namespace VfxEditor.PapFormat {
             }
 
             if( havokData.Length > 8 ) {
-                MotionData = new( this, HkxTempLocation, init );
+                // standalone: no Havok runtime; Standalone/Editor/PapMotionPanel.cs does its work
             }
             else {
                 EmptyHavok = true;
@@ -117,8 +118,7 @@ namespace VfxEditor.PapFormat {
 
             var havokPos = writer.BaseStream.Position;
 
-            var havokData = File.ReadAllBytes( HkxTempLocation );
-            writer.Write( havokData );
+            writer.Write( Havok ); // standalone
 
             FileUtils.PadTo( writer, writer.BaseStream.Position, 4, ModdedPapMod4 );
 
@@ -159,7 +159,7 @@ namespace VfxEditor.PapFormat {
 
             if( ImGui.Button( UiText.Label( $"Export Havok" ) ) ) {
                 FileBrowserManager.SaveFileDialog( "Select a Save Location", ".hkx", "", "hkx", ( ok, res ) => {
-                    if( ok ) File.Copy( HkxTempLocation, res, true );
+                    if( ok ) File.WriteAllBytes( res, Havok ); // standalone
                 } );
             }
 

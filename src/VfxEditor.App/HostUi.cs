@@ -2,6 +2,7 @@ using ImGuiHelpers = global::Dalamud.Interface.Utility.ImGuiHelpers;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
 using Hexa.NET.ImGui;
 using VfxEditor.FileManager;
 using VfxEditor.FileManager.Interfaces;
@@ -34,6 +35,10 @@ internal sealed unsafe class HostUi {
     public HostUi( string gamePath, nint hwnd, bool firstRun, PreviewWindow preview ) {
         FirstRun = firstRun;
         Preview = preview;
+        global::VfxEditor.Standalone.Editor.PapMotionPanel.Preview = preview.PlayClip;
+        Shared = new SharedSession( this );
+        Projects = new Projects( Shared.Session, hwnd, Notify );
+        if( preview != null ) (preview.ToggleOutliner, preview.OpenGraph) = (ToggleOutliner, OpenGraph);
         GamePath = gamePath;
         Hwnd = hwnd;
         GameVersion = gamePath == null ? null : GameLocator.GameVersion( gamePath );
@@ -86,13 +91,98 @@ internal sealed unsafe class HostUi {
             Preview.Draw();
         }
         Mods?.Draw();
+        Exports?.Draw();
+        Replacing?.Draw();
+        Motions?.Draw();
+        WatchSpec();
+        Projects.Draw();
+        Outliner?.Draw();
+        Graph?.Draw();
+        ShortcutWindow.Draw();
         DrawOpenGameDialog();
         DrawStatusBar();
     }
 
     private ModWindow Mods;
+    private ExportWindow Exports;
+    // ===== Projects =====
 
-    public void OpenMod( string path ) => ( Mods ??= new( OpenLocalFile, path => Preview?.PlaySkill( path ) ) ).Open( path );
+    public JsonNode GraphLayout( FileManagerFile file ) => file is AvfxFormat.AvfxFile effect ? Graph?.Save( effect ) : null;
+    public void SetGraphLayout( FileManagerFile file, JsonNode layout ) {
+        if( file is AvfxFormat.AvfxFile effect ) ( Graph ??= new( Preview.Selection ) ).Load( effect, layout );
+    }
+
+    public JsonObject View {
+        get => new() { ["preview"] = Preview?.View, ["graph"] = Graph?.IsOpen == true, ["outliner"] = Outliner?.IsOpen == true, ["description"] = SpecPath };
+        set {
+            if( value["preview"] is JsonObject preview && Preview != null ) Preview.View = preview;
+            if( value["graph"]?.GetValue<bool>() == true ) OpenGraph();
+            if( value["outliner"]?.GetValue<bool>() == true && Outliner?.IsOpen != true ) ToggleOutliner();
+            SpecPath = value["description"]?.ToString() is { Length: > 0 } spec && File.Exists( spec ) ? spec : "";
+            if( SpecPath.Length > 0 ) SpecTime = File.GetLastWriteTimeUtc( SpecPath );
+        }
+    }
+
+    public Projects Projects { get; private set; }
+
+    private SkillReplaceWindow Replacing;
+    private MotionWindow Motions;
+    private OutlinerWindow Outliner;
+    private NodeGraphWindow Graph;
+
+    public void OpenGraph() => ( Graph ??= new( Preview.Selection ) ).IsOpen = true;
+
+    /// <summary>An effect with nothing in it but its scheduler.</summary>
+    private void NewEffect() {
+        OpenLocalFile( Path.Combine( Plugin.RootLocation, "Files", "default_vfx.avfx" ) );
+        OpenGraph();
+    }
+
+    public void ToggleOutliner() {
+        Outliner ??= new( Preview.Selection );
+        Outliner.IsOpen = !Outliner.IsOpen;
+    }
+    public readonly SharedSession Shared;
+    private EditorSession Session => Shared.Session;
+
+    /// <summary>Edits made from outside show in a paused preview too.</summary>
+    public void Touch() => Preview?.Selection.Touch();
+
+    public void OpenMotions( string path = "" ) => ( Motions ??= new( Hwnd, Session ) ).Open( path );
+
+    // ===== Effects described by Blender =====
+
+    private string SpecPath = "", SpecDocument = "";
+    private DateTime SpecTime;
+    private double SpecChecked;
+
+    /// <summary>Builds the effect and keeps following the file: every export from Blender shows at once.</summary>
+    public void OpenSpec( string path ) {
+        SpecPath = path;
+        SpecTime = File.GetLastWriteTimeUtc( path );
+        var result = Session.ImportSpec( path );
+        if( result["ok"]!.GetValue<bool>() ) {
+            // The new version takes the place of the one before.
+            if( SpecDocument.Length > 0 ) Session.Close( SpecDocument );
+            SpecDocument = result["data"]!["document"]!["id"]!.ToString();
+        }
+        else Notify( result["error"]!["message"]!.ToString() );
+    }
+
+    private void WatchSpec() {
+        if( SpecPath.Length == 0 || ImGui.GetTime() - SpecChecked < 0.5 ) return;
+        SpecChecked = ImGui.GetTime();
+        if( File.Exists( SpecPath ) && File.GetLastWriteTimeUtc( SpecPath ) != SpecTime ) OpenSpec( SpecPath );
+    }
+
+    public void OpenReplace( string pair = null ) => ( Replacing ??= new( Preview.PlaySkill, () => OpenExport() ) ).Open( pair );
+
+    /// <summary>Reminds of exported mods a game update has overtaken.</summary>
+    public void WatchMods() => ( Exports ??= new( Hwnd ) ).Watch();
+
+    public void OpenExport( string output = null ) => ( Exports ??= new( Hwnd ) ).Open( output );
+
+    public void OpenMod( string path ) => ( Mods ??= new( file => OpenLocalFile( file ), path => Preview?.PlaySkill( path ) ) ).Open( path );
 
     // ===== Menu =====
 
@@ -100,18 +190,20 @@ internal sealed unsafe class HostUi {
         if( !ImGui.BeginMainMenuBar() ) return;
 
         if( ImGui.BeginMenu( "文件 File" ) ) {
+            if( Preview != null && ImGui.MenuItem( "新建特效 New effect" ) ) NewEffect();
             if( ImGui.MenuItem( "打开本地文件… Open local file", "Ctrl+O" ) ) OpenLocalFileDialog();
             if( ImGui.MenuItem( "打开游戏文件… Open game file", "Ctrl+G", false, GamePath != null ) ) OpenGameDialog = true;
             if( ImGui.MenuItem( "打开特效模组… Open effect mod" ) && NativeDialogs.OpenFile( Hwnd, "Penumbra 模组 / Penumbra mod", "*.pmp" ) is { } modPath ) {
                 try { OpenMod( modPath ); }
                 catch( Exception e ) { Notify( e.Message ); }
             }
+            if( ImGui.MenuItem( "打开特效描述（Blender）… Open effect description", "", false, GamePath != null ) && NativeDialogs.OpenFile( Hwnd, "特效描述 / Effect description", "*.json" ) is { } specPath ) OpenSpec( specPath );
             ImGui.Separator();
-            if( ImGui.MenuItem( "打开工作区 Open workspace" ) ) Plugin.HostOpenWorkspace();
-            if( ImGui.MenuItem( "保存工作区 Save workspace" ) ) Plugin.HostSaveWorkspace();
+            Projects.DrawMenu();
             if( ImGui.MenuItem( "工作区另存为 Save workspace as" ) ) Plugin.HostSaveAsWorkspace();
             ImGui.Separator();
-            if( ImGui.MenuItem( "导出 Penumbra 模组 Export Penumbra mod" ) ) Plugin.PenumbraExportDialog?.Show();
+            if( ImGui.MenuItem( "导出模组… Export mod", "Ctrl+E" ) ) OpenExport();
+            if( ImGui.MenuItem( "导出（旧版，可分组）Export with groups" ) ) Plugin.PenumbraExportDialog?.Show();
             ImGui.Separator();
             if( ImGui.MenuItem( "退出 Exit" ) ) QuitRequested = true;
             ImGui.EndMenu();
@@ -123,12 +215,17 @@ internal sealed unsafe class HostUi {
                 if( ImGui.MenuItem( group.GetName(), "", group.AnyWindowsOpen() ) ) group.Show();
             }
             ImGui.Separator();
+            if( Preview != null && ImGui.MenuItem( "节点图 Node graph", "Tab" ) ) OpenGraph();
+            if( Preview != null && ImGui.MenuItem( "节点大纲 Outliner", "N", Outliner?.IsOpen == true ) ) ToggleOutliner();
+            if( GamePath != null && ImGui.MenuItem( "角色动作 Animations" ) ) OpenMotions();
+            if( GamePath != null && ImGui.MenuItem( "技能替换 Replace skill" ) ) OpenReplace();
             if( ImGui.MenuItem( "节点库 Library" ) ) Plugin.LibraryManager?.Show();
             if( Preview != null && ImGui.MenuItem( "实时预览 Live preview", "", Preview.IsOpen ) ) Preview.IsOpen = !Preview.IsOpen;
             ImGui.EndMenu();
         }
 
         if( ImGui.BeginMenu( "帮助 Help" ) ) {
+            if( ImGui.MenuItem( "快捷键 Shortcuts", "F1" ) ) ShortcutWindow.IsOpen = true;
             ImGui.TextDisabled( "格式代码来自 VFXEditor (MIT) / format code from VFXEditor (MIT)" );
             ImGui.TextDisabled( $"游戏目录 Game: {GamePath ?? "-"}" );
             ImGui.TextDisabled( $"配置 Config: {Dalamud.PluginInterface?.ConfigDirectory}" );
@@ -138,6 +235,9 @@ internal sealed unsafe class HostUi {
         ImGui.EndMainMenuBar();
 
         var io = ImGui.GetIO();
+        if( ImGui.IsKeyPressed( ImGuiKey.F1, false ) ) ShortcutWindow.IsOpen = !ShortcutWindow.IsOpen;
+        if( io.KeyCtrl && ImGui.IsKeyPressed( ImGuiKey.S, false ) ) Projects.Save( io.KeyShift );
+        if( io.KeyCtrl && ImGui.IsKeyPressed( ImGuiKey.E ) ) OpenExport();
         if( io.KeyCtrl && ImGui.IsKeyPressed( ImGuiKey.O ) ) OpenLocalFileDialog();
         if( io.KeyCtrl && ImGui.IsKeyPressed( ImGuiKey.G ) && GamePath != null ) OpenGameDialog = true;
     }
@@ -157,6 +257,10 @@ internal sealed unsafe class HostUi {
                 ImGui.SameLine();
                 ImGui.TextUnformatted( "  ·  " + Message );
             }
+            if( Shared.Clients > 0 ) {
+                ImGui.SameLine();
+                ImGui.TextColored( new Vector4( 0.5f, 0.9f, 0.6f, 1 ), "  ·  AI 已连接 AI connected" );
+            }
             var fps = $"{ImGui.GetIO().Framerate:F0} FPS";
             ImGui.SameLine( ImGui.GetWindowWidth() - ImGui.CalcTextSize( fps ).X - 12 );
             ImGui.TextDisabled( fps );
@@ -173,11 +277,18 @@ internal sealed unsafe class HostUi {
     // ===== Opening files =====
 
     /// <summary>Routes a file to the editor group for its extension and loads it into that editor's active document.</summary>
-    public void OpenLocalFile( string path ) => OpenInEditor( path, new SelectResult( SelectResultType.Local, Path.GetFileName( path ), $"[LOCAL] {Path.GetFileName( path )}", path ) );
+    public void OpenLocalFile( string path, bool newTab = false ) {
+        OpenInEditor( path, new SelectResult( SelectResultType.Local, Path.GetFileName( path ), $"[LOCAL] {Path.GetFileName( path )}", path ), newTab );
+    }
 
-    public void OpenGameFile( string gamePath ) => OpenInEditor( gamePath, new SelectResult( SelectResultType.GamePath, gamePath, $"[GAME] {gamePath}", gamePath ) );
+    /// <summary>Opens a game path: the open mod's version of it when there is one.</summary>
+    public void OpenGameFile( string gamePath, bool newTab = false ) {
+        if( EffectMod.Resolve( gamePath ) is { } modFile ) OpenLocalFile( modFile, newTab );
+        else if( !Dalamud.DataManager.FileExists( gamePath ) ) Notify( $"找不到文件 Not found: {gamePath}" );
+        else OpenInEditor( gamePath, new SelectResult( SelectResultType.GamePath, gamePath, $"[GAME] {gamePath}", gamePath ), newTab );
+    }
 
-    private void OpenInEditor( string path, SelectResult result ) {
+    private void OpenInEditor( string path, SelectResult result, bool newTab ) {
         var ext = Path.GetExtension( path ).TrimStart( '.' ).ToLowerInvariant();
         var group = Plugin.Groups.OfType<FileManagerGroupBase>().FirstOrDefault( g => g.Extension?.Split( ',', '|', ' ' ).Any( x => x.Trim().TrimStart( '.' ).Equals( ext, StringComparison.OrdinalIgnoreCase ) ) == true );
         if( group == null ) {
@@ -190,6 +301,7 @@ internal sealed unsafe class HostUi {
             return;
         }
         manager.Show();
+        if( ( ( dynamic )manager ).ActiveDocument == null || newTab && ( ( dynamic )manager ).ActiveFile != null ) ( ( dynamic )manager ).AddDocument();
         manager.SetSource( result );
         Notify( $"已打开 Opened {path}" );
     }
@@ -297,11 +409,20 @@ internal static unsafe class NativeDialogs {
     [DllImport( "comdlg32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetOpenFileNameW" )]
     private static extern bool GetOpenFileName( ref OPENFILENAME ofn );
 
-    public static string OpenFile( nint owner, string description, string patterns ) {
+    [DllImport( "comdlg32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetSaveFileNameW" )]
+    private static extern bool GetSaveFileName( ref OPENFILENAME ofn );
+
+    /// <summary>Asks where to save; Windows confirms before an existing file is chosen.</summary>
+    public static string SaveFile( nint owner, string description, string extension, string name ) => Show( owner, description, "*." + extension, name, extension );
+
+    public static string OpenFile( nint owner, string description, string patterns ) => Show( owner, description, patterns, "", null );
+
+    private static string Show( nint owner, string description, string patterns, string name, string saveAs ) {
         const int size = 4096;
         var buffer = Marshal.AllocHGlobal( size * 2 );
         try {
-            Marshal.WriteInt16( buffer, 0 );
+            foreach( var c in Path.GetInvalidFileNameChars() ) name = name.Replace( c, '_' );
+            Marshal.Copy( ( name + ( char )0 ).ToCharArray(), 0, buffer, name.Length + 1 );
             var ofn = new OPENFILENAME {
                 lStructSize = Marshal.SizeOf<OPENFILENAME>(),
                 hwndOwner = owner,
@@ -309,9 +430,10 @@ internal static unsafe class NativeDialogs {
                 nFilterIndex = 1,
                 lpstrFile = buffer,
                 nMaxFile = size,
-                Flags = 0x00001000 | 0x00000800 | 0x00080000, // FILEMUSTEXIST | PATHMUSTEXIST | EXPLORER
+                lpstrDefExt = saveAs,
+                Flags = 0x00000800 | 0x00080000 | 0x00000008 | ( saveAs == null ? 0x00001000 : 0x00000002 ), // PATHMUSTEXIST | EXPLORER | NOCHANGEDIR, FILEMUSTEXIST or OVERWRITEPROMPT
             };
-            return GetOpenFileName( ref ofn ) ? Marshal.PtrToStringUni( buffer ) : null;
+            return ( saveAs == null ? GetOpenFileName( ref ofn ) : GetSaveFileName( ref ofn ) ) ? Marshal.PtrToStringUni( buffer ) : null;
         }
         finally {
             Marshal.FreeHGlobal( buffer );

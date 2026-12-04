@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Runtime.InteropServices;
 using Hexa.NET.ImGui;
 using Hexa.NET.ImGui.Backends.D3D11;
@@ -55,9 +56,10 @@ internal static unsafe class Program {
         ImGui.SetCurrentContext( context );
         Hexa.NET.ImPlot.ImPlot.SetImGuiContext( context );
         Hexa.NET.ImPlot.ImPlot.CreateContext();
+        Hexa.NET.ImPlot.ImPlot.GetInputMap().Pan = ImGuiMouseButton.Middle; // the left button selects
         Hexa.NET.ImGuizmo.ImGuizmo.SetImGuiContext( context );
 
-        var configDir = Path.Combine( Environment.GetFolderPath( Environment.SpecialFolder.ApplicationData ), "VfxEditorStandalone" );
+        var configDir = GetArg( args, "--config" ) ?? Path.Combine( Environment.GetFolderPath( Environment.SpecialFolder.ApplicationData ), "VfxEditorStandalone" );
         Directory.CreateDirectory( configDir );
         var firstRun = !File.Exists( Path.Combine( configDir, "imgui.ini" ) );
         var io = ImGui.GetIO();
@@ -100,15 +102,25 @@ internal static unsafe class Program {
 
         var preview = new PreviewWindow( Device, Hwnd );
         Ui = new HostUi( gamePath, Hwnd, firstRun, preview );
-        foreach( var file in args.Where( a => !a.StartsWith( "--" ) && File.Exists( a ) ) ) OpenDropped( file );
+        foreach( var file in args.Where( ( a, i ) => !a.StartsWith( "--" ) && ( i == 0 || args[i - 1] is not ("--capture" or "--export") ) && File.Exists( a ) ) ) OpenDropped( file );
         var openGame = GetArg( args, "--open" );
         if( openGame != null ) Ui.OpenGameFile( openGame );
         if( args.Contains( "--show-source" ) ) Ui.ShowSourcePicker();
         // Self-test: --capture out.png [--frames N] renders N frames, saves the window image and exits.
         if( GetArg( args, "--skill" ) is { } skill ) preview.PlaySkill( skill );
+        if( GetArg( args, "--set" )?.Split( '=', 2 ) is [var parameter, var value] && Plugin.AvfxManager.Managers.SelectMany( m => m.Documents ).FirstOrDefault( d => d.File != null )?.File is { } edited )
+            new global::VfxEditor.Automation.EditorParameter( edited, parameter ).Set( edited, new JsonObject { ["value"] = JsonNode.Parse( value ) } );
+        if( GetArg( args, "--replace" ) is { } pair ) Ui.OpenReplace( pair );
+        if( args.Contains( "--export" ) ) Ui.OpenExport( GetArg( args, "--export" ) is { } target && target.EndsWith( ".pmp" ) ? target : null );
         var capturePath = GetArg( args, "--capture" );
         var captureFrames = int.TryParse( GetArg( args, "--frames" ), out var cf ) ? cf : 90;
         var frame = 0;
+        var script = GetArg( args, "--input" ) is { } input ? new InputScript( input ) : null;
+        Scripted = script != null;
+        Ui.WatchMods();
+        if( capturePath == null ) Ui.Projects.StartKeeping();
+        if( args.Contains( "--outliner" ) ) Ui.ToggleOutliner();
+        if( args.Contains( "--graph" ) ) Ui.OpenGraph();
 
         Win32.ShowWindow( Hwnd, Win32.SW_SHOWMAXIMIZED );
         Win32.UpdateWindow( Hwnd );
@@ -120,6 +132,7 @@ internal static unsafe class Program {
                 if( msg.message == Win32.WM_QUIT ) Running = false;
             }
             if( !Running ) break;
+            Ui.Shared.Work();
 
             if( Win32.IsIconic( Hwnd ) ) {
                 Thread.Sleep( 50 );
@@ -132,7 +145,9 @@ internal static unsafe class Program {
 
             ImGuiImplD3D11.NewFrame();
             ImGuiImplWin32.NewFrame();
+            script?.Play( frame );
             ImGui.NewFrame();
+            Win32.UseInputMethod( Hwnd, ImGui.GetIO().WantTextInput );
 
             Dalamud.Framework.Tick();
             if( DroppedFiles.Count > 0 ) {
@@ -155,6 +170,8 @@ internal static unsafe class Program {
             if( Ui.QuitRequested ) Running = false;
         }
 
+        Ui.Projects.Close();
+        Ui.Shared.Dispose();
         Plugin.Shutdown();
         ImGuiImplD3D11.Shutdown();
         ImGuiImplWin32.Shutdown();
@@ -171,6 +188,8 @@ internal static unsafe class Program {
 
     private static void OpenDropped( string path ) {
         if( path.EndsWith( ".pmp", StringComparison.OrdinalIgnoreCase ) ) Ui.OpenMod( path );
+        else if( path.EndsWith( ".vfxproj", StringComparison.OrdinalIgnoreCase ) ) Ui.Projects.Open( path );
+        else if( path.EndsWith( ".json", StringComparison.OrdinalIgnoreCase ) ) Ui.OpenSpec( path );
         else Ui.OpenLocalFile( path );
     }
 
@@ -221,8 +240,10 @@ internal static unsafe class Program {
         CreateBackBufferView();
     }
 
+    private static bool Scripted; // a self-test is at the controls
+
     private static nint WndProc( nint hWnd, uint msg, nuint wParam, nint lParam ) {
-        if( ImGui.GetCurrentContext().Handle != null && ImGuiImplWin32.WndProcHandler( hWnd, msg, wParam, lParam ) != 0 ) return 1;
+        if( !Scripted && ImGui.GetCurrentContext().Handle != null && ImGuiImplWin32.WndProcHandler( hWnd, msg, wParam, lParam ) != 0 ) return 1;
 
         switch( msg ) {
             case Win32.WM_SIZE:

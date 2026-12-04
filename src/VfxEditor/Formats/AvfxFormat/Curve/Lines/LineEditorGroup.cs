@@ -22,7 +22,7 @@ namespace VfxEditor.Formats.AvfxFormat.Curve.Lines {
         All
     }
 
-    public class LineEditorGroup {
+    public partial class LineEditorGroup { // standalone: partial
         public readonly AvfxFile File; // only used for color
 
         public readonly string Name;
@@ -326,6 +326,7 @@ namespace VfxEditor.Formats.AvfxFormat.Curve.Lines {
                         // TODO: box select and right click
                     }
 
+                    StandaloneInput(); // standalone: box select and keys
                     // Inserting point [Ctrl + Left Click]
                     if( ImGui.IsMouseClicked( ImGuiMouseButton.Left ) && ImGui.GetIO().KeyCtrl && IsHovering() && ImGui.IsWindowFocused() ) NewPoint();
                     using( var popup = ImRaii.Popup( UiText.Label( "NewPointPopup" ) ) ) {

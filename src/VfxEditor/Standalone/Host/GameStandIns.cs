@@ -84,7 +84,8 @@ namespace VfxEditor.Interop {
     public class ResourceLoader : IDisposable {
         public void ReloadPath( string path, string localPath, List<string> papIds, List<short> papTypes ) { }
         public void ReRender() { }
-        public void PlaySound( string path, int index ) { }
+        private readonly global::VfxEditor.Standalone.Preview.PreviewSound Sound = new();
+        public void PlaySound( string path, int index ) => Sound.Play( path, index );
 
         // Havok object construction used game function pointers. The standalone Havok layer (phase 3) replaces these.
         public static nint HavokMapperVtbl => throw new NotSupportedException( "Havok editing needs the standalone Havok layer (not implemented yet)" );

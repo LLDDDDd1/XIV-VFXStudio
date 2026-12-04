@@ -79,7 +79,9 @@ namespace VfxEditor.Standalone.Core {
         }
 
         /// <summary>Renders one frame of an open .avfx document.</summary>
-        public RenderResult RenderFrame( string id, RenderRequest request ) {
+        public RenderResult RenderFrame( string id, RenderRequest request ) => On( () => { Follow(); return RenderFrameNow( id, request ); } );
+
+        private RenderResult RenderFrameNow( string id, RenderRequest request ) {
             lock( Lock ) {
                 var doc = Get( id );
                 Validate( request, 1920 * 1080 );
@@ -102,7 +104,9 @@ namespace VfxEditor.Standalone.Core {
         /// Renders several frames into one contact sheet (row-major), so a client sees the whole effect over time in
         /// a single image.
         /// </summary>
-        public RenderResult RenderSequence( string id, int start, int end, int count, int cellWidth, int cellHeight, RenderRequest view ) {
+        public RenderResult RenderSequence( string id, int start, int end, int count, int cellWidth, int cellHeight, RenderRequest view ) => On( () => { Follow(); return RenderSequenceNow( id, start, end, count, cellWidth, cellHeight, view ); } );
+
+        private RenderResult RenderSequenceNow( string id, int start, int end, int count, int cellWidth, int cellHeight, RenderRequest view ) {
             lock( Lock ) {
                 var doc = Get( id );
                 count = Math.Clamp( count, 1, 16 );
@@ -157,7 +161,9 @@ namespace VfxEditor.Standalone.Core {
         /// Plays a whole skill (animation and every effect on its timeline) and returns a contact sheet, or one frame when
         /// count is 1. The path is an action timeline: chara/action/….tmb.
         /// </summary>
-        public RenderResult RenderSkill( string path, int start, int end, int count, RenderRequest view ) {
+        public RenderResult RenderSkill( string path, int start, int end, int count, RenderRequest view ) => On( () => { Follow(); return RenderSkillNow( path, start, end, count, view ); } );
+
+        private RenderResult RenderSkillNow( string path, int start, int end, int count, RenderRequest view ) {
             lock( Lock ) {
                 Validate( view, 1920 * 1080 );
                 var skill = SkillTimeline.Load( path, CharacterSetup.Current.Race );

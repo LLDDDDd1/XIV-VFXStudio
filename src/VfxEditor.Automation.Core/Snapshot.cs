@@ -40,7 +40,7 @@ public sealed class Snapshot {
                 for(var i = 0; i < Math.Min(list.Count, maxItems); i++) items.Add(Read(list[i], depth + 1));
                 return new JsonObject { ["count"] = list.Count, ["items"] = items, ["truncated"] = list.Count > maxItems };
             }
-            if(!(type.Namespace?.StartsWith("VfxEditor", StringComparison.Ordinal) == true || type.Namespace == "System.Numerics"))
+            if(!(type.Namespace?.StartsWith("VfxEditor", StringComparison.OrdinalIgnoreCase) == true || type.Namespace == "System.Numerics"))
                 return new JsonObject { ["$type"] = type.FullName, ["$omitted"] = true };
             var result = new JsonObject { ["$type"] = type.Name };
             if(value is ISnapshotMetadata metadata) result["$metadata"] = metadata.GetSnapshotMetadata();
@@ -75,7 +75,7 @@ public sealed class Snapshot {
             var bracket = segment.IndexOf('[');
             var name = bracket < 0 ? segment : segment[..bracket];
             if(Skip.Contains(name) || name.EndsWith("View", StringComparison.Ordinal)) throw new ArgumentException("Field is excluded / 此字段不开放");
-            if(current.GetType().Namespace?.StartsWith("VfxEditor", StringComparison.Ordinal) != true) throw new ArgumentException("Unsupported object / 对象不开放");
+            if(current.GetType().Namespace?.StartsWith("VfxEditor", StringComparison.OrdinalIgnoreCase) != true) throw new ArgumentException("Unsupported object / 对象不开放");
             if(name is "Value" or "Name" && current.GetType().Namespace?.Contains("Avfx") == true) {
                 var parsed = current.GetType().GetField("Parsed")?.GetValue(current);
                 if(parsed != null) {

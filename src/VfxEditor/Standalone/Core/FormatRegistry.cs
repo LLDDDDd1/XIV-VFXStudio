@@ -21,6 +21,7 @@ using VfxEditor.TmbFormat;
 using VfxEditor.EidFormat;
 using VfxEditor.ScdFormat;
 using VfxEditor.UldFormat;
+using VfxEditor.PapFormat;
 using VfxEditor.PhybFormat;
 
 namespace VfxEditor.Standalone.Core {
@@ -48,10 +49,18 @@ namespace VfxEditor.Standalone.Core {
             new( "shcd", "Shader", ( r, p, v ) => new ShcdFile( r, v ) ),
             new( "mtrl", "Material", ( r, p, v ) => new MtrlFile( r, v ) ),
             new( "mdl", "Model", ( r, p, v ) => new MdlFile( r, v ) ),
-            // .pap / .sklb need the standalone Havok layer (phase 3); upstream parses them through the game's Havok runtime.
+            new( "pap", "Character animation (its timelines; movement goes through glTF)", ( r, p, v ) => new PapFile( r, p, "", true, v ) ),
+            new( "sklb", "Skeleton", ( r, p, v ) => {
+                var temp = Path.GetTempFileName();
+                try {
+                    var skeleton = new VfxEditor.SklbFormat.SklbFile( r, temp, true, v );
+                    return skeleton.Bones != null ? skeleton : throw new InvalidDataException( "不认识这个骨架版本 / unknown skeleton version" );
+                }
+                finally { File.Delete( temp ); }
+            } ),
         ];
 
-        public static readonly IReadOnlyList<string> PendingHavokFormats = ["pap", "sklb"];
+        public static readonly IReadOnlyList<string> PendingHavokFormats = [];
 
         public static Format Get( string path ) {
             var ext = Path.GetExtension( path ).TrimStart( '.' ).ToLowerInvariant();

@@ -11,6 +11,7 @@ namespace VfxEditor.Standalone.Preview {
     public struct UvTransform {
         public Vector2 Scale, Scroll;
         public float Rotation;
+        public bool ByPixel; // starts from the place on screen instead of the mesh's coordinates
         public static readonly UvTransform Identity = new() { Scale = Vector2.One };
 
         /// <summary>Takes coordinates relative to the texture centre (as AVFX models store them).</summary>
@@ -46,6 +47,41 @@ namespace VfxEditor.Standalone.Preview {
                 }
                 i++;
             }
+            var td = node.TD;
+            p.Distortion = default;
+            p.DistortPower = 0;
+            if( p.Kind is not (ParticleType.Powder or ParticleType.Windmill) && td.IsAssigned() && td.Enabled.On() && td.TextureIdx.IsAssigned() && td.TextureIdx.Value >= 0 ) {
+                p.Distortion = new( true, td.TextureIdx.Value, false, false, 0, 0, ( int )td.TextureBorderU.Value, ( int )td.TextureBorderV.Value );
+                p.DistortPower = CurveEval.Eval( td.DPow, t, 0 );
+                p.UvSets[4] = Uv( node, p, td.UvSetIdx, t, rng, out p.UvIndex[4] );
+                // The switches name UV sets; layers follow the set they read.
+                bool[] sets = [td.TargetUv1.On(), td.TargetUv2.On(), td.TargetUv3.On(), td.TargetUv4.On()];
+                p.Distorted = new( sets[p.UvIndex[0]] ? 1 : 0, sets[p.UvIndex[1]] ? 1 : 0, sets[p.UvIndex[2]] ? 1 : 0, sets[p.UvIndex[3]] ? 1 : 0 );
+            }
+            var tn = node.TN;
+            p.Normal = default;
+            if( p.Kind is ParticleType.Model or ParticleType.LightModel && tn.IsAssigned() && tn.Enabled.On() && tn.TextureIdx.Value >= 0 ) {
+                p.Normal = new( true, tn.TextureIdx.Value, false, false, 0, 0, ( int )tn.TextureBorderU.Value, ( int )tn.TextureBorderV.Value );
+                p.NormalPower = CurveEval.Eval( tn.NPow, t, 1 );
+                p.UvSets[5] = Uv( node, p, tn.UvSetIdx, t, rng, out p.UvIndex[5] );
+            }
+            var tr = node.TR;
+            p.Reflection = default;
+            if( p.Kind is ParticleType.Model or ParticleType.LightModel && tr.IsAssigned() && tr.Enabled.On() && tr.TextureIdx.Value >= 0 && !tr.UseScreenCopy.On() ) {
+                p.Reflection = new( true, tr.TextureIdx.Value, false, false, ( int )tr.TextureCalculateColorType.Value, 0, 0, 0 );
+                p.ReflectionRate = CurveEval.Eval( tr.Rate, t, 1 );
+            }
+            var tp = node.TP;
+            p.Palette = default;
+            if( tp.IsAssigned() && tp.Enabled.On() && tp.TextureIdx.Value >= 0 ) {
+                p.Palette = new( true, tp.TextureIdx.Value, false, false, 0, 0, ( int )tp.TextureBorder.Value, 0 );
+                p.PaletteOffset = CurveEval.EvalWithRandom( tp.Offset, tp.OffsetRandom, t, 0, p.RandomUnit, rng );
+            }
+            p.PixelUv = false;
+            for( var n = 0; n < 4; n++ ) p.PixelUv |= p.Layers[n].On && p.UvSets[n].ByPixel;
+            p.PixelUv |= p.Distortion.On && p.UvSets[4].ByPixel || p.Normal.On && p.UvSets[5].ByPixel;
+            var main = node.File.Main;
+            p.SoftRange = node.IsSoftParticle.On() && main.SoftParticleFadeRange.IsAssigned() ? main.SoftParticleFadeRange.Value : 0;
         }
 
         private static UvTransform Uv( AvfxParticle node, ParticleState p, AvfxInt set, float t, Random rng, out int index ) {
@@ -53,6 +89,7 @@ namespace VfxEditor.Standalone.Preview {
             if( index >= node.UvSets.Count || p.Kind is ParticleType.Powder or ParticleType.Windmill ) return UvTransform.Identity; // powder has no UV sets
             var uv = node.UvSets[index];
             return new UvTransform {
+                ByPixel = uv.CalculateUVType.IsAssigned() && uv.CalculateUVType.Value == TextureCalculateUV.ByPixelPosition,
                 // Once a scale is authored, its unassigned axis counts as 0.
                 Scale = CurveEval.Eval2( uv.Scale, t, CurveEval.Has( uv.Scale.X ) || CurveEval.Has( uv.Scale.Y ) ? Vector2.Zero : Vector2.One ),
                 Scroll = CurveEval.Eval2( uv.Scroll, t, Vector2.Zero ),

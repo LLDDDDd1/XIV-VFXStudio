@@ -78,6 +78,10 @@ namespace VfxEditor.Standalone.Preview {
         private static Matrix4x4 Carrier( ChildLink link, Vector3 travel ) =>
             Matrix4x4.CreateTranslation( link.Position + travel ) * link.Injected * ( Follows( link.Item ) ? Inherit( link.Item, link.Parent.World, link.Parent.Bound ) : link.Birth );
 
+        /// <summary>The space a particle's or emitter's own position is measured in.</summary>
+        public Matrix4x4 FrameOf( ParticleState p ) => p.Link == null ? p.Owner?.World ?? Matrix4x4.Identity : Carrier( p.Link, Vector3.Zero );
+        public Matrix4x4 FrameOf( EmitterState e ) => e.Link == null ? e.Bound : Carrier( e.Link, Vector3.Zero );
+
         private static Vector4 ParentColor( ChildLink link ) => ( link.Item.ParentInfluenceColor.IsAssigned() ? link.Item.ParentInfluenceColor.Value : ParentInfluenceColorOptions.Initial ) switch {
             ParentInfluenceColorOptions.None => Vector4.One,
             ParentInfluenceColorOptions.Always => link.Parent.Color,
@@ -120,7 +124,8 @@ namespace VfxEditor.Standalone.Preview {
             if( e.Dead ) return;
             if( e.Link is { Delay: > 0 } ) { e.Link.Delay -= 1; return; }
             var node = e.Node;
-            var t = Wrap( e.Age, Int( node.LoopStart ), Int( node.LoopEnd ) );
+            if( e.Age == 0 && node.Sound.IsAssigned() ) Heard?.Invoke( node.Sound.Value, Math.Max( 0, Int( node.SoundNumber ) ) );
+            var t = e.Free ? e.Age : Wrap( e.Age, Int( node.LoopStart ), Int( node.LoopEnd ) );
 
             if( e.Link == null ) {
                 var (origin, facing) = Scene.Evaluate( e.Binder, e.Age );
@@ -286,7 +291,7 @@ namespace VfxEditor.Standalone.Preview {
         /// <summary>Places a particle for its frame. Returns its time on its own clock.</summary>
         private float MoveParticle( ParticleState p ) {
             var node = p.Node;
-            var t = Wrap( p.Age * p.Rate, Int( node.LoopStart ), Int( node.LoopEnd ) );
+            var t = p.Free ? p.Age * p.Rate : Wrap( p.Age * p.Rate, Int( node.LoopStart ), Int( node.LoopEnd ) );
             p.GravityVelocity += CurveEval.EvalWithRandom( node.Gravity, node.GravityRandom, t, 0, p.RandomUnit, Rng );
             p.Fall += p.GravityVelocity;
             var velocity = p.Link.Velocity;

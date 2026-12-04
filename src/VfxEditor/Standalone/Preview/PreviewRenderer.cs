@@ -59,11 +59,12 @@ namespace VfxEditor.Standalone.Preview {
     /// texture and draw mode. Output is a shader resource view usable as an ImGui texture id.
     /// </summary>
     public sealed class PreviewRenderer : IDisposable {
-        /// <summary>Texture coordinates for the four layers.</summary>
+        /// <summary>Texture coordinates for the four layers and the distortion, and how strong that is.</summary>
         [StructLayout( LayoutKind.Sequential )]
         private struct Uvs {
-            public NVector2 A, B, C, D;
-            public NVector2 this[int i] { set { if( i == 0 ) A = value; else if( i == 1 ) B = value; else if( i == 2 ) C = value; else D = value; } }
+            public NVector2 A, B, C, D, Distortion;
+            public float Power;
+            public NVector2 this[int i] { set { if( i == 0 ) A = value; else if( i == 1 ) B = value; else if( i == 2 ) C = value; else if( i == 3 ) D = value; else Distortion = value; } }
         }
 
         [StructLayout( LayoutKind.Sequential )]
@@ -71,6 +72,8 @@ namespace VfxEditor.Standalone.Preview {
             public NVector3 Position;
             public Uvs Uv;
             public NVector4 Color;
+            public NVector3 Normal, Tangent; // world space, for particles with normal or reflection textures
+            public NVector2 NormalUv;
             public Vertex( NVector3 p, Uvs uv, NVector4 c ) { Position = p; Uv = uv; Color = c; }
         }
 
@@ -79,18 +82,40 @@ namespace VfxEditor.Standalone.Preview {
             public NMatrix ViewProjection;
             public NVector4 Flags; // x: soft round sprite, y: premultiply alpha (screen), z: fade to white by alpha (multiply)
             public NVector4 Layer1, Layer2, Layer3, Layer4; // x: on, y: colour mode, z: alpha mode, w: colour to alpha
+            public NVector4 Distorted; // which layers the distortion texture bends
+            public NVector4 Soft;      // x: fade range in metres, yz: viewport size
+            public NMatrix Unproject;
+            // One particle's own (Special)
+            public NVector4 Pixel1, Pixel2; // which of the layers, the distortion and the normal map take their coordinates from the screen
+            public NVector4 Move1, Move2, Move3, Move4, Move5, Move6; // their scale and scroll
+            public NVector4 Turn1, Turn2, Turn3, Turn4, Turn5, Turn6; // cosine, sine
+            public NVector4 Surface;        // normal power (0 = none), reflection rate, reflection mode (-1 = none), palette offset
+            public NVector4 Eye;            // w: 1 = look up the palette
+            public NVector4 Fresnel;        // axis, w: power
+            public NVector4 FresnelBegin, FresnelEnd;
+            public NVector4 FresnelOn;      // x: 1 by the view direction, 2 by the axis
         }
 
         // Layer arithmetic as in the game's apricot pixel shaders. The first layer only has switches: colour / alpha mode 0
         // leaves that part of the texture out, anything else multiplies it in. The others combine with the layers before.
         // "Colour to alpha" turns the texture's brightness into alpha and drops its colour. Colours may exceed 1.
         private const string Shader = @"
-cbuffer C : register(b0) { row_major float4x4 ViewProj; float4 Flags; float4 L[4]; };
-struct VSIn { float3 pos : POSITION; float4 uv : TEXCOORD0; float4 uv2 : TEXCOORD1; float4 col : COLOR0; };
-struct PSIn { float4 pos : SV_POSITION; float4 uv : TEXCOORD0; float4 uv2 : TEXCOORD1; float4 col : COLOR0; };
+cbuffer C : register(b0) { row_major float4x4 ViewProj; float4 Flags; float4 L[4]; float4 Distorted; float4 Soft; row_major float4x4 Unproject;
+    float4 Pixel[2]; float4 Move[6]; float4 Turn[6]; float4 Surface; float4 Eye; float4 Fresnel; float4 FresnelBegin; float4 FresnelEnd; float4 FresnelOn; };
+struct VSIn { float3 pos : POSITION; float4 uv : TEXCOORD0; float4 uv2 : TEXCOORD1; float3 bend : TEXCOORD2; float4 col : COLOR0; float3 normal : NORMAL; float3 tangent : TANGENT; float2 nuv : TEXCOORD3; };
+struct PSIn { float4 pos : SV_POSITION; float4 uv : TEXCOORD0; float4 uv2 : TEXCOORD1; float3 bend : TEXCOORD2; float4 col : COLOR0; float3 normal : NORMAL; float3 tangent : TANGENT; float2 nuv : TEXCOORD3; };
+Texture2D Bend : register(t4); SamplerState BendS : register(s4); Texture2D<float> Depth : register(t5);
+Texture2D Bumps : register(t6); SamplerState BumpsS : register(s6); TextureCube Around : register(t7); SamplerState AroundS : register(s7);
+Texture2D Palette : register(t8); SamplerState PaletteS : register(s8); Texture2D Behind : register(t9); SamplerState BehindS : register(s9);
+float2 OnScreen(float2 pixel, int k) {
+    float2 p = pixel / Soft.yz - 0.5;
+    return Move[k].xy * float2(Turn[k].x * p.x - Turn[k].y * p.y, Turn[k].y * p.x + Turn[k].x * p.y) + Move[k].zw + 0.5;
+}
+float3 World(float2 pixel, float z) { float2 c = pixel / Soft.yz * float2(2, -2) + float2(-1, 1); float4 p = mul(float4(c, z, 1), Unproject); return p.xyz / p.w; }
 Texture2D T0 : register(t0); Texture2D T1 : register(t1); Texture2D T2 : register(t2); Texture2D T3 : register(t3);
 SamplerState S0 : register(s0); SamplerState S1 : register(s1); SamplerState S2 : register(s2); SamplerState S3 : register(s3);
-PSIn VS(VSIn i) { PSIn o; o.pos = mul(float4(i.pos, 1), ViewProj); o.uv = i.uv; o.uv2 = i.uv2; o.col = i.col; return o; }
+PSIn VS(VSIn i) { PSIn o; o.pos = mul(float4(i.pos, 1), ViewProj); o.uv = i.uv; o.uv2 = i.uv2; o.bend = i.bend; o.col = i.col; o.normal = i.normal; o.tangent = i.tangent; o.nuv = i.nuv; return o; }
+float4 Layer(Texture2D t, SamplerState s, float2 uv, float4 l) { return l.x > 1.5 ? float4(Behind.Sample(BehindS, uv).rgb, 1) : t.Sample(s, uv); }
 float Lum(float3 c) { return dot(c, float3(0.298912, 0.586611, 0.114478)); }
 float4 Combine(float4 a, float4 t, float4 l) {
     int cc = (int)l.y; int ac = (int)l.z;
@@ -101,18 +126,53 @@ float4 Combine(float4 a, float4 t, float4 l) {
 }
 float4 PS(PSIn i) : SV_TARGET {
     float4 a = 1;
+    if (Pixel[0].x > 0.5) i.uv.xy = OnScreen(i.pos.xy, 0);
+    if (Pixel[0].y > 0.5) i.uv.zw = OnScreen(i.pos.xy, 1);
+    if (Pixel[0].z > 0.5) i.uv2.xy = OnScreen(i.pos.xy, 2);
+    if (Pixel[0].w > 0.5) i.uv2.zw = OnScreen(i.pos.xy, 3);
+    if (Pixel[1].x > 0.5) i.bend.xy = OnScreen(i.pos.xy, 4);
+    if (Pixel[1].y > 0.5) i.nuv = OnScreen(i.pos.xy, 5);
+    if (any(Distorted > 0.5)) {
+        float2 by = (Bend.Sample(BendS, i.bend.xy).xy - 0.5) * i.bend.z; // as the game's shaders do
+        i.uv += by.xyxy * Distorted.xxyy;
+        i.uv2 += by.xyxy * Distorted.zzww;
+    }
     if (L[0].x > 0.5) {
-        a = T0.Sample(S0, i.uv.xy);
+        a = Layer(T0, S0, i.uv.xy, L[0]);
         if (L[0].w > 0.5) a = float4(1, 1, 1, Lum(a.rgb));
         if (L[0].y < 0.5) a.rgb = 1;
         if (L[0].z < 0.5) a.a = 1;
     }
-    if (L[1].x > 0.5) a = Combine(a, T1.Sample(S1, i.uv.zw), L[1]);
-    if (L[2].x > 0.5) a = Combine(a, T2.Sample(S2, i.uv2.xy), L[2]);
-    if (L[3].x > 0.5) a = Combine(a, T3.Sample(S3, i.uv2.zw), L[3]);
+    if (Eye.w > 0.5) {
+        float4 at = a + Surface.w;
+        a = float4(Palette.Sample(PaletteS, at.xx).x, Palette.Sample(PaletteS, at.yy).y, Palette.Sample(PaletteS, at.zz).z, Palette.Sample(PaletteS, at.ww).w);
+    }
+    if (L[1].x > 0.5) a = Combine(a, Layer(T1, S1, i.uv.zw, L[1]), L[1]);
+    if (L[2].x > 0.5) a = Combine(a, Layer(T2, S2, i.uv2.xy, L[2]), L[2]);
+    if (L[3].x > 0.5) a = Combine(a, Layer(T3, S3, i.uv2.zw, L[3]), L[3]);
+    if (FresnelOn.x > 0 || Surface.z >= 0 && Surface.y != 0) {
+        float3 n = normalize(i.normal + 1e-6), place = World(i.pos.xy, i.pos.z);
+        if (Surface.x != 0) {
+            float3 b = (Bumps.Sample(BumpsS, i.nuv).xyz - 0.5) * float3(Surface.xx, 1), t = normalize(i.tangent + 1e-6);
+            n = normalize(b.x * t + b.y * cross(n, t) + b.z * n + 1e-6);
+        }
+        if (Surface.z >= 0) {
+            float3 r = Around.Sample(AroundS, reflect(normalize(place - Eye.xyz), n)).rgb;
+            if (Surface.z < 0.5) a.rgb *= lerp(1, r, Surface.y);
+            else a.rgb = Combine(a, float4(r * Surface.y, 1), float4(1, Surface.z, 3, 0)).rgb;
+        }
+        if (FresnelOn.x > 0) {
+            float facing = abs(dot(normalize(FresnelOn.x < 1.5 ? Eye.xyz - place : Fresnel.xyz), n));
+            a *= lerp(FresnelBegin, FresnelEnd, pow(max(facing, 1e-5), Fresnel.w));
+        }
+    }
     float4 c = max(a * i.col, 0);
     c.a = min(c.a, 1);
     if (Flags.x > 0.5) { float2 d = i.uv.xy * 2 - 1; c.a *= saturate(1 - dot(d, d)); }
+    if (Soft.x > 0) {
+        float behind = min(distance(World(i.pos.xy, Depth.Load(int3(i.pos.xy, 0))), World(i.pos.xy, i.pos.z)) / Soft.x, 1);
+        c.a *= behind * behind;
+    }
     if (c.a < 1.0 / 255) discard;
     if (Flags.y > 0.5) c.rgb *= c.a;
     if (Flags.z > 0.5) c.rgb = lerp(float3(1, 1, 1), c.rgb, c.a);
@@ -125,7 +185,8 @@ cbuffer C : register(b0) { row_major float4x4 ViewProj; };
 struct Bone { row_major float4x4 m; };
 StructuredBuffer<Bone> Bones : register(t0);
 struct VSIn { float3 pos : POSITION; float3 normal : NORMAL; uint4 b0 : BLENDINDICES0; uint4 b1 : BLENDINDICES1; float4 w0 : BLENDWEIGHT0; float4 w1 : BLENDWEIGHT1; };
-struct PSIn { float4 pos : SV_POSITION; float shade : COLOR0; };
+cbuffer Lights : register(b1) { row_major float4x4 World; float4 At[8]; float4 Glow[8]; int Count; };
+struct PSIn { float4 pos : SV_POSITION; float shade : COLOR0; float3 place : TEXCOORD0; float3 normal : TEXCOORD1; };
 PSIn VS(VSIn i) {
     float4x4 m = 0;
     [unroll] for (int k = 0; k < 4; k++) m += Bones[i.b0[k]].m * i.w0[k] + Bones[i.b1[k]].m * i.w1[k];
@@ -134,9 +195,28 @@ PSIn VS(VSIn i) {
     PSIn o;
     o.pos = mul(float4(p.xyz, 1), ViewProj);
     o.shade = 0.35 + 0.65 * max(0, dot(n, normalize(float3(0.4, 0.8, 0.45))));
+    o.place = mul(float4(p.xyz, 1), World).xyz;
+    o.normal = mul(n, (float3x3)World);
     return o;
 }
-float4 PS(PSIn i) : SV_TARGET { return float4(float3(0.74, 0.76, 0.80) * i.shade, 1); }";
+float4 PS(PSIn i) : SV_TARGET {
+    float3 light = i.shade, n = normalize(i.normal);
+    for (int k = 0; k < Count; k++) {
+        float3 to = At[k].xyz - (At[k].w > 0 ? i.place : 0);
+        float near = At[k].w > 0 ? saturate(1 - length(to) / At[k].w) : 1;
+        light += Glow[k].rgb * pow(near, Glow[k].w) * saturate(dot(n, normalize(to + 1e-5)));
+    }
+    return float4(float3(0.74, 0.76, 0.80) * light, 1);
+}";
+
+        private const int MaxLights = 8;
+
+        [StructLayout( LayoutKind.Sequential )]
+        private unsafe struct LightConstants {
+            public NMatrix World;
+            public fixed float At[MaxLights * 4], Glow[MaxLights * 4];
+            public int Count, A, B, C;
+        }
 
         [StructLayout( LayoutKind.Sequential )]
         private unsafe struct SkinVertex {
@@ -147,10 +227,18 @@ float4 PS(PSIn i) : SV_TARGET { return float4(float3(0.74, 0.76, 0.80) * i.shade
 
         // Final pass: colours up to 0.7 as they are, brighter ones compressed towards 1 so overlapping glows keep their hue.
         private const string ResolveShader = @"
-Texture2D Scene : register(t0);
+Texture2D Scene : register(t0); SamplerState Edge : register(s0);
+cbuffer B : register(b0) { float4 Blur; float4 Size; }; // centre in uv, length, strength; inner and outer radius, image size
 float4 VS(uint id : SV_VertexID) : SV_POSITION { return float4(id == 1 ? 3 : -1, id == 2 ? 3 : -1, 0, 1); }
 float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
     float3 c = max(Scene.Load(int3(pos.xy, 0)).rgb, 0);
+    if (Blur.w > 0) {
+        float2 uv = pos.xy / Size.zw, out_ = uv - Blur.xy;
+        float there = smoothstep(Size.x, max(Size.y, Size.x + 0.01), length(out_ * float2(Size.z / Size.w, 1)) * 2);
+        float3 sum = 0;
+        for (int k = 0; k < 16; k++) sum += max(Scene.SampleLevel(Edge, uv - out_ * Blur.z * there * k / 15.0, 0).rgb, 0);
+        c = lerp(c, sum / 16, saturate(Blur.w));
+    }
     float3 over = max(c - 0.7, 0) / 0.3;
     return float4(min(c, 0.7) + 0.3 * over / (1 + over), 1);
 }";
@@ -160,7 +248,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
         private readonly VertexShader Vs;
         private readonly PixelShader Ps;
         private readonly InputLayout Layout;
-        private readonly Buffer ConstantBuffer;
+        private readonly Buffer ConstantBuffer, LightBuffer, BlurBuffer;
         private Buffer VertexBuffer;
         private int VertexCapacity;
         private readonly SamplerState[] Samplers = new SamplerState[9]; // by U, V border type: wrap, clamp, mirror
@@ -177,13 +265,15 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
         private readonly BlendState Opaque;
 
         // Drawn in floating point (glows exceed 1), then resolved into ColorTexture.
-        private Texture2D HdrTexture;
+        private Texture2D HdrTexture, BehindTexture; // the second: the picture before the effects
         private RenderTargetView HdrView;
-        private ShaderResourceView HdrSrv;
+        private ShaderResourceView HdrSrv, BehindSrv;
+        private readonly CubeTextures Cubes;
         private Texture2D ColorTexture, DepthTexture;
         private RenderTargetView ColorView;
         private ShaderResourceView ColorSrv;
-        private DepthStencilView DepthView;
+        private DepthStencilView DepthView, DepthReadView;
+        private ShaderResourceView DepthSrv;
         public int Width { get; private set; }
         public int Height { get; private set; }
         public nint Output => ColorSrv?.NativePointer ?? 0;
@@ -191,6 +281,8 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
         public System.Numerics.Vector4 Background = new( 0.11f, 0.115f, 0.13f, 1f );
         public bool ShowGrid = true;
         public bool ShowCharacters = true;
+        /// <summary>Lets effects shake the camera and blur the picture.</summary>
+        public bool ShowCamera = true;
         public bool ShowBindPoints = false;
         public int DrawnParticles { get; private set; }
 
@@ -208,8 +300,15 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 new InputElement( "POSITION", 0, Format.R32G32B32_Float, 0, 0 ),
                 new InputElement( "TEXCOORD", 0, Format.R32G32B32A32_Float, 12, 0 ),
                 new InputElement( "TEXCOORD", 1, Format.R32G32B32A32_Float, 28, 0 ),
-                new InputElement( "COLOR", 0, Format.R32G32B32A32_Float, 44, 0 ),
+                new InputElement( "TEXCOORD", 2, Format.R32G32B32_Float, 44, 0 ),
+                new InputElement( "COLOR", 0, Format.R32G32B32A32_Float, 56, 0 ),
+                new InputElement( "NORMAL", 0, Format.R32G32B32_Float, 72, 0 ),
+                new InputElement( "TANGENT", 0, Format.R32G32B32_Float, 84, 0 ),
+                new InputElement( "TEXCOORD", 3, Format.R32G32_Float, 96, 0 ),
             ] );
+            Cubes = new( device );
+            LightBuffer = new Buffer( device, Utilities.SizeOf<LightConstants>(), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0 );
+            BlurBuffer = new Buffer( device, 32, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0 );
             ConstantBuffer = new Buffer( device, Utilities.SizeOf<Constants>(), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0 );
             var borders = new[] { TextureAddressMode.Wrap, TextureAddressMode.Clamp, TextureAddressMode.Mirror };
             for( var i = 0; i < Samplers.Length; i++ ) Samplers[i] = new SamplerState( device, new SamplerStateDescription {
@@ -281,7 +380,8 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             if( width == Width && height == Height && ColorTexture != null ) return;
             Width = width;
             Height = height;
-            HdrSrv?.Dispose(); HdrView?.Dispose(); HdrTexture?.Dispose(); ColorSrv?.Dispose(); ColorView?.Dispose(); ColorTexture?.Dispose(); DepthView?.Dispose(); DepthTexture?.Dispose();
+            BehindSrv?.Dispose(); BehindTexture?.Dispose();
+            HdrSrv?.Dispose(); HdrView?.Dispose(); HdrTexture?.Dispose(); ColorSrv?.Dispose(); ColorView?.Dispose(); ColorTexture?.Dispose(); DepthSrv?.Dispose(); DepthReadView?.Dispose(); DepthView?.Dispose(); DepthTexture?.Dispose();
             ColorTexture = new Texture2D( Device, new Texture2DDescription {
                 Width = width, Height = height, MipLevels = 1, ArraySize = 1, Format = Format.R8G8B8A8_UNorm,
                 SampleDescription = new SampleDescription( 1, 0 ), Usage = ResourceUsage.Default,
@@ -290,13 +390,19 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             HdrTexture = new Texture2D( Device, ColorTexture.Description with { Format = Format.R16G16B16A16_Float } );
             HdrView = new RenderTargetView( Device, HdrTexture );
             HdrSrv = new ShaderResourceView( Device, HdrTexture );
+            BehindTexture = new Texture2D( Device, HdrTexture.Description );
+            BehindSrv = new ShaderResourceView( Device, BehindTexture );
             ColorView = new RenderTargetView( Device, ColorTexture );
             ColorSrv = new ShaderResourceView( Device, ColorTexture );
             DepthTexture = new Texture2D( Device, new Texture2DDescription {
-                Width = width, Height = height, MipLevels = 1, ArraySize = 1, Format = Format.D24_UNorm_S8_UInt,
-                SampleDescription = new SampleDescription( 1, 0 ), Usage = ResourceUsage.Default, BindFlags = BindFlags.DepthStencil,
+                Width = width, Height = height, MipLevels = 1, ArraySize = 1, Format = Format.R24G8_Typeless,
+                SampleDescription = new SampleDescription( 1, 0 ), Usage = ResourceUsage.Default, BindFlags = BindFlags.DepthStencil | BindFlags.ShaderResource,
             } );
-            DepthView = new DepthStencilView( Device, DepthTexture );
+            var depth = new DepthStencilViewDescription { Format = Format.D24_UNorm_S8_UInt, Dimension = DepthStencilViewDimension.Texture2D };
+            DepthView = new DepthStencilView( Device, DepthTexture, depth );
+            // Particles test against depth and read it at once, which is allowed as long as they cannot write it.
+            DepthReadView = new DepthStencilView( Device, DepthTexture, depth with { Flags = DepthStencilViewFlags.ReadOnlyDepth | DepthStencilViewFlags.ReadOnlyStencil } );
+            DepthSrv = new ShaderResourceView( Device, DepthTexture, new ShaderResourceViewDescription { Format = Format.R24_UNorm_X8_Typeless, Dimension = SharpDX.Direct3D.ShaderResourceViewDimension.Texture2D, Texture2D = { MipLevels = 1 } } );
         }
 
         public void Render( AvfxRuntime runtime, OrbitCamera camera ) => Render( runtime == null ? [] : [runtime], runtime?.Scene, camera );
@@ -305,6 +411,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
         public void Render( IReadOnlyList<AvfxRuntime> runtimes, PreviewScene scene, OrbitCamera camera ) {
             if( ColorTexture == null ) Resize( 640, 480 );
             var view = camera.View;
+            if( ShowCamera ) foreach( var runtime in runtimes ) view *= runtime.Shake( camera.Eye );
             var viewProj = view * camera.Projection( Width / ( float )Height );
 
             Ctx.OutputMerger.SetRenderTargets( DepthView, HdrView );
@@ -320,10 +427,17 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
 
             scene?.Refresh();
             if( ShowGrid ) DrawGrid( viewProj );
-            if( ShowCharacters && scene != null ) DrawCharacters( viewProj, scene );
+            if( ShowCharacters && scene != null ) DrawCharacters( viewProj, scene, [.. runtimes.SelectMany( r => r.Lights() ).OrderByDescending( l => l.Color.Length() ).Take( MaxLights )] );
             Skipped.Clear();
             DrawnParticles = 0;
+            Ctx.OutputMerger.SetRenderTargets( DepthReadView, HdrView );
+            Ctx.PixelShader.SetShaderResource( 5, DepthSrv );
+            if( runtimes.Any( r => r.Particles.Any( p => p.Layers.Any( l => l.On && l.ScreenCopy ) ) ) ) Ctx.CopyResource( HdrTexture, BehindTexture );
+            Ctx.PixelShader.SetShaderResource( 9, BehindSrv );
+            Ctx.PixelShader.SetSampler( 9, Samplers[4] );
+            Ctx.PixelShader.SetSampler( 7, Samplers[4] );
             foreach( var runtime in runtimes ) DrawnParticles += DrawParticles( runtime, camera, viewProj );
+            foreach( var slot in new[] { 5, 9 } ) Ctx.PixelShader.SetShaderResource( slot, null );
 
             Ctx.OutputMerger.SetRenderTargets( ColorView );
             Ctx.OutputMerger.SetBlendState( Opaque );
@@ -332,6 +446,12 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             Ctx.VertexShader.Set( ResolveVs );
             Ctx.PixelShader.Set( ResolvePs );
             Ctx.PixelShader.SetShaderResource( 0, HdrSrv );
+            var blur = ShowCamera ? runtimes.SelectMany( r => r.Blurs( camera.Eye ) ).OrderByDescending( b => b.Strength * b.Length ).FirstOrDefault() : default;
+            var at = NVector4.Transform( new NVector4( blur.Center, 1 ), viewProj );
+            NVector4[] blurred = [at.W > 0 ? new( at.X / at.W / 2 + 0.5f, 0.5f - at.Y / at.W / 2, blur.Length, blur.Strength ) : default, new( blur.Inner, blur.Outer, Width, Height )];
+            Ctx.UpdateSubresource( blurred, BlurBuffer );
+            Ctx.PixelShader.SetConstantBuffer( 0, BlurBuffer );
+            Ctx.PixelShader.SetSampler( 0, Samplers[4] );
             Ctx.Draw( 3, 0 );
             Ctx.PixelShader.SetShaderResource( 0, null );
             Ctx.OutputMerger.SetRenderTargets( ( RenderTargetView )null );
@@ -367,8 +487,6 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             var visible = new List<ParticleState>();
             foreach( var p in runtime.Particles ) {
                 if( p.Color.W <= 0.001f ) continue;
-                // Screen-copy layers distort what is behind them, which the preview does not model.
-                if( p.Layers.Any( l => l.On && l.ScreenCopy ) ) continue;
                 if( !IsSupported( p ) ) { Skipped[p.Kind] = Skipped.GetValueOrDefault( p.Kind ) + 1; continue; }
                 visible.Add( p );
             }
@@ -380,7 +498,8 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 var first = visible[batchStart];
                 var batchEnd = batchStart;
                 Vertices.Clear();
-                while( batchEnd < visible.Count && visible[batchEnd].Layers.AsSpan().SequenceEqual( first.Layers ) && visible[batchEnd].Mode == first.Mode
+                while( batchEnd < visible.Count && ( batchEnd == batchStart || !first.Special && !visible[batchEnd].Special ) && visible[batchEnd].Layers.AsSpan().SequenceEqual( first.Layers ) && visible[batchEnd].Distortion == first.Distortion
+                    && visible[batchEnd].Distorted == first.Distorted && visible[batchEnd].SoftRange == first.SoftRange && visible[batchEnd].Mode == first.Mode
                     && visible[batchEnd].DepthTest == first.DepthTest && visible[batchEnd].IsBillboard == first.IsBillboard ) {
                     AddGeometry( visible[batchEnd], right, up, eye, models, runtime.Scene );
                     batchEnd++;
@@ -393,12 +512,27 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                     Ctx.PixelShader.SetShaderResource( i, srv == 0 ? null : new ShaderResourceView( srv ) ); // borrowed, owned by the texture manager
                     Ctx.PixelShader.SetSampler( i, Samplers[Math.Clamp( layer.WrapU, 0, 2 ) * 3 + Math.Clamp( layer.WrapV, 0, 2 )] );
                 }
+                var bend = first.Distortion.On && first.Distortion.Texture < textures.Count ? TextureView( textures[first.Distortion.Texture].Path.Value ) : 0;
+                Ctx.PixelShader.SetShaderResource( 4, bend == 0 ? null : new ShaderResourceView( bend ) );
+                Ctx.PixelShader.SetSampler( 4, Samplers[Math.Clamp( first.Distortion.WrapU, 0, 2 ) * 3 + Math.Clamp( first.Distortion.WrapV, 0, 2 )] );
+                if( first.Special ) {
+                    void Bind( int slot, TextureLayer layer ) {
+                        var srv = layer.On && layer.Texture < textures.Count ? TextureView( textures[layer.Texture].Path.Value ) : 0;
+                        Ctx.PixelShader.SetShaderResource( slot, srv == 0 ? null : new ShaderResourceView( srv ) );
+                        Ctx.PixelShader.SetSampler( slot, Samplers[Math.Clamp( layer.WrapU, 0, 2 ) * 3 + Math.Clamp( layer.WrapV, 0, 2 )] );
+                    }
+                    Bind( 6, first.Normal );
+                    Bind( 8, first.Palette with { WrapV = first.Palette.WrapU } );
+                    var cube = first.Reflection.On && first.Reflection.Texture < textures.Count ? Cubes.Get( textures[first.Reflection.Texture].Path.Value ) : null;
+                    if( cube == null ) first.Reflection = default;
+                    Ctx.PixelShader.SetShaderResource( 7, cube );
+                }
                 // Untextured billboards draw as soft dots so their positions stay readable.
                 var untextured = !first.Layers.Any( l => l.On );
                 var multiply = first.Mode is DrawMode.Multiply or DrawMode.Unknown_Multiply_9;
                 var flags = new NVector4( untextured && first.IsBillboard ? 1 : 0, first.Mode is DrawMode.Screen or DrawMode.Unknown_Screen_12 ? 1 : 0, multiply ? 1 : 0, 0 );
                 if( !Blends.TryGetValue( first.Mode, out var blend ) ) blend = Blends[DrawMode.Blend];
-                Draw( viewProj, PrimitiveTopology.TriangleList, blend, first.DepthTest ? DepthRead : DepthOff, flags, first.Layers );
+                Draw( viewProj, PrimitiveTopology.TriangleList, blend, first.DepthTest ? DepthRead : DepthOff, flags, first.Layers, bend == 0 ? default : first.Distorted, first.DepthTest ? first.SoftRange : 0, first.Special ? first : null, eye );
                 count += batchEnd - batchStart;
                 batchStart = batchEnd;
             }
@@ -412,7 +546,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             ParticleType.Parameter or ParticleType.Powder or ParticleType.Quad or ParticleType.Windmill
                 or ParticleType.Decal or ParticleType.DecalRing or ParticleType.Disc => p.Size.X != 0 || p.Scale3.Z != 0,
             ParticleType.Model or ParticleType.LightModel => p.ModelIndex >= 0,
-            ParticleType.Line or ParticleType.Laser or ParticleType.Polyline => p.Length != 0 || p.ConnectTo != null,
+            ParticleType.Line or ParticleType.Laser or ParticleType.Polyline => p.Trail != null || p.Length != 0 || p.ConnectTo != null,
             ParticleType.Polygon => p.Size.X != 0,
             ParticleType.ModelSkin or ParticleType.Dissolve => true,
             _ => false,
@@ -422,7 +556,8 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             var uv = p.UvRect;
             var point = new NVector2( uv.X + ( uv.Z - uv.X ) * x, uv.Y + ( uv.W - uv.Y ) * y ) - new NVector2( 0.5f );
             var result = new Uvs();
-            for( var i = 0; i < 4; i++ ) result[i] = p.UvSets[i].Apply( point );
+            for( var i = 0; i < 5; i++ ) result[i] = p.UvSets[i].Apply( point );
+            result.Power = p.DistortPower;
             return result;
         }
 
@@ -574,6 +709,11 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
         /// connected), with begin/centre/end widths and colours; u runs along the strip.
         /// </summary>
         private void AddRibbon( ParticleState p, NVector3 eye ) {
+            if( p.Trail != null ) {
+                var scale = ( p.Scale3.X == 0 ? 1 : p.Scale3.X ) * PreviewCalibration.RibbonWidth;
+                AddStrip( p, p.Trail, eye, p.WidthBegin * scale, p.WidthCenter * scale, p.WidthEnd * scale, p.ColorBegin, p.ColorCenter, p.ColorEnd );
+                return;
+            }
             var start = p.Position;
             var lengthScale = p.Kind == ParticleType.Laser ? p.Scale3.Z : p.Scale3.Y;
             var end = p.ConnectTo ?? start + p.Axis * p.Length * ( lengthScale == 0 ? 1 : lengthScale );
@@ -582,12 +722,17 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
         }
 
         private void AddStrip( ParticleState p, NVector3 start, NVector3 end, NVector3 eye, float w0, float w1, float w2, NVector4 c0, NVector4 c1, NVector4 c2, int segments ) {
-            var dir = end - start;
-            if( dir.LengthSquared() < 1e-10f ) return;
+            if( NVector3.DistanceSquared( start, end ) < 1e-10f ) return;
+            AddStrip( p, [.. Enumerable.Range( 0, segments + 1 ).Select( i => start + ( end - start ) * ( i / ( float )segments ) )], eye, w0, w1, w2, c0, c1, c2 );
+        }
+
+        private void AddStrip( ParticleState p, List<NVector3> points, NVector3 eye, float w0, float w1, float w2, NVector4 c0, NVector4 c1, NVector4 c2 ) {
+            var segments = points.Count - 1;
             Vertex? prevA = null, prevB = null;
             for( var i = 0; i <= segments; i++ ) {
                 var t = i / ( float )segments;
-                var point = start + dir * t;
+                var point = points[i];
+                var dir = points[Math.Min( i + 1, segments )] - points[Math.Max( i - 1, 0 )];
                 var width = t < 0.5f ? w0 + ( w1 - w0 ) * t * 2 : w1 + ( w2 - w1 ) * ( t * 2 - 1 );
                 var color = ( t < 0.5f ? NVector4.Lerp( c0, c1, t * 2 ) : NVector4.Lerp( c1, c2, t * 2 - 1 ) ) * p.Color;
                 var side = NVector3.Cross( dir, eye - point );
@@ -626,16 +771,28 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
         }
 
         /// <summary>Reference figures for the caster and the target, and optionally their bind points.</summary>
-        private void DrawCharacters( NMatrix viewProj, PreviewScene scene ) {
+        private unsafe void DrawCharacters( NMatrix viewProj, PreviewScene scene, List<EffectLight> lights ) {
+            var lit = new LightConstants { Count = lights.Count };
+            for( var i = 0; i < lights.Count; i++ ) {
+                var l = lights[i];
+                (lit.At[i * 4], lit.At[i * 4 + 1], lit.At[i * 4 + 2], lit.At[i * 4 + 3]) = (l.Position.X, l.Position.Y, l.Position.Z, l.Range);
+                (lit.Glow[i * 4], lit.Glow[i * 4 + 1], lit.Glow[i * 4 + 2], lit.Glow[i * 4 + 3]) = (l.Color.X, l.Color.Y, l.Color.Z, ( int )l.Falloff + 1);
+            }
             // Character meshes first: opaque, depth-writing, so effects are hidden behind the body where they should be.
             // The mesh is uploaded once per model (shaded in actor space); each actor only supplies its world matrix.
-            foreach( var actor in new[] { scene.Caster, scene.Target } ) {
-                if( actor.Model == null || actor.Model.Triangles.Count == 0 ) continue;
-                var buffer = MeshBuffer( actor.Model );
-                UploadBones( actor.Model.SkinMatrices( actor.Pose, weapons: actor == scene.Caster ) );
+            var meshes = new[] { scene.Caster, scene.Target }.Where( a => a.Model != null ).Select( a => (Actor: a, a.Model, Bones: a.Model.SkinMatrices( a.Pose, weapons: a == scene.Caster )) )
+                .Concat( scene.Props.Select( p => (scene.Caster, p.Model, p.Bones) ) );
+            foreach( var (actor, model, bones) in meshes ) {
+                if( model.Triangles.Count == 0 ) continue;
+                var buffer = MeshBuffer( model );
+                UploadBones( bones );
                 var world = NMatrix.CreateFromQuaternion( actor.Rotation ) * NMatrix.CreateTranslation( actor.Position );
                 var constants = new Constants { ViewProjection = world * viewProj };
                 Ctx.UpdateSubresource( ref constants, ConstantBuffer );
+                lit.World = world;
+                Ctx.UpdateSubresource( ref lit, LightBuffer );
+                Ctx.VertexShader.SetConstantBuffer( 1, LightBuffer );
+                Ctx.PixelShader.SetConstantBuffer( 1, LightBuffer );
                 Ctx.InputAssembler.InputLayout = CharacterLayout;
                 Ctx.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
                 Ctx.InputAssembler.SetVertexBuffers( 0, new VertexBufferBinding( buffer, Utilities.SizeOf<SkinVertex>(), 0 ) );
@@ -644,7 +801,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 Ctx.PixelShader.Set( CharacterPs );
                 Ctx.OutputMerger.SetBlendState( Opaque );
                 Ctx.OutputMerger.SetDepthStencilState( DepthReadWrite );
-                Ctx.Draw( actor.Model.Triangles.Count, 0 );
+                Ctx.Draw( model.Triangles.Count, 0 );
             }
             Ctx.InputAssembler.InputLayout = Layout;
             Ctx.VertexShader.Set( Vs );
@@ -653,6 +810,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             Vertices.Clear();
             foreach( var (actor, color) in new[] { (scene.Caster, new NVector4( 0.55f, 0.8f, 1f, 0.55f )), (scene.Target, new NVector4( 1f, 0.55f, 0.5f, 0.45f )) } ) {
                 foreach( var (from, to) in ActorRig.Segments ) {
+                    if( actor.Skeleton != null && ( actor.Skeleton.IndexOf( from ) < 0 || actor.Skeleton.IndexOf( to ) < 0 ) ) continue; // not a person
                     Vertices.Add( new( actor.Bone( from ), default, color ) );
                     Vertices.Add( new( actor.Bone( to ), default, color ) );
                 }
@@ -682,15 +840,22 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 var local = new NVector3( v.Position.X, v.Position.Y, v.Position.Z );
                 var color = new NVector4( v.Color[0], v.Color[1], v.Color[2], v.Color[3] ) / 255f;
                 var position = NVector3.Transform( local, p.World );
-                if( p.Fresnel != FresnelType.None ) {
+                if( p.Fresnel != FresnelType.None && !p.Special ) {
                     var normal = NVector3.TransformNormal( new NVector3( v.Normal[0], v.Normal[1], v.Normal[2] ), p.World );
                     var axis = p.Fresnel == FresnelType.Camera ? eye - position : p.FresnelAxis;
                     var facing = MathF.Abs( NVector3.Dot( normal, axis ) ) / MathF.Max( 1e-6f, normal.Length() * axis.Length() );
                     color *= NVector4.Lerp( p.ColorBegin, p.ColorEnd, MathF.Pow( MathF.Max( facing, 1e-5f ), p.FresnelPower ) );
                 }
                 var uvs = new Uvs();
-                for( var i = 0; i < 4; i++ ) uvs[i] = p.UvSets[i].Apply( p.UvIndex[i] switch { 0 => v.Uv1, 1 => v.Uv2, 2 => v.Uv3, _ => v.Uv4 } );
-                return new Vertex( position, uvs, p.Color * color );
+                uvs.Power = p.DistortPower;
+                for( var i = 0; i < 5; i++ ) uvs[i] = p.UvSets[i].Apply( p.UvIndex[i] switch { 0 => v.Uv1, 1 => v.Uv2, 2 => v.Uv3, _ => v.Uv4 } );
+                var vertex = new Vertex( position, uvs, p.Color * color );
+                if( p.Special ) {
+                    vertex.Normal = NVector3.TransformNormal( new NVector3( v.Normal[0], v.Normal[1], v.Normal[2] ), p.World );
+                    vertex.Tangent = NVector3.TransformNormal( new NVector3( v.Tangent[0], v.Tangent[1], v.Tangent[2] ), p.World );
+                    vertex.NormalUv = p.UvSets[5].Apply( p.UvIndex[5] switch { 0 => v.Uv1, 1 => v.Uv2, 2 => v.Uv3, _ => v.Uv4 } );
+                }
+                return vertex;
             }
             foreach( var tri in model.Indexes.Indexes ) {
                 if( tri.I1 >= vertices.Count || tri.I2 >= vertices.Count || tri.I3 >= vertices.Count ) continue;
@@ -698,18 +863,20 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             }
         }
 
-        private CharacterModel CachedModel;
-        private Buffer CachedMesh;
+        private readonly Dictionary<CharacterModel, Buffer> Meshes = [];
 
         /// <summary>Static vertex buffer of a character model in its bind pose, with up to eight bones per vertex.</summary>
         private unsafe Buffer MeshBuffer( CharacterModel model ) {
-            if( model == CachedModel && CachedMesh != null ) return CachedMesh;
-            CachedMesh?.Dispose();
+            if( Meshes.TryGetValue( model, out var known ) ) return known;
+            if( Meshes.Count >= 12 ) { // a change of character or skill leaves old ones behind
+                foreach( var mesh in Meshes.Values ) mesh.Dispose();
+                Meshes.Clear();
+            }
             var vertices = new SkinVertex[model.Triangles.Count];
             for( var i = 0; i < vertices.Length; i++ ) {
                 ref var v = ref vertices[i];
                 (v.Position, v.Normal) = model.Triangles[i];
-                var skin = model.Skin[i];
+                var skin = i < model.Skin.Count && model.Skin[i].Length > 0 ? model.Skin[i] : [(0, 1f)];
                 var total = 0f;
                 foreach( var (_, weight) in skin ) total += weight;
                 for( var k = 0; k < Math.Min( 8, skin.Length ); k++ ) {
@@ -717,9 +884,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                     v.Weights[k] = ( byte )MathF.Round( skin[k].Weight / total * 255 );
                 }
             }
-            CachedMesh = Buffer.Create( Device, BindFlags.VertexBuffer, vertices );
-            CachedModel = model;
-            return CachedMesh;
+            return Meshes[model] = Buffer.Create( Device, BindFlags.VertexBuffer, vertices );
         }
 
         private void UploadBones( NMatrix[] bones ) {
@@ -734,7 +899,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             Ctx.UnmapSubresource( BoneBuffer, 0 );
         }
 
-        private void Draw( NMatrix viewProj, PrimitiveTopology topology, BlendState blend, DepthStencilState depth, NVector4 flags = default, TextureLayer[] layers = null ) {
+        private void Draw( NMatrix viewProj, PrimitiveTopology topology, BlendState blend, DepthStencilState depth, NVector4 flags = default, TextureLayer[] layers = null, NVector4 distorted = default, float soft = 0, ParticleState special = null, NVector3 eye = default ) {
             if( Vertices.Count == 0 ) return;
             EnsureVertexBuffer( Vertices.Count );
             var box = Ctx.MapSubresource( VertexBuffer, 0, MapMode.WriteDiscard, SharpDX.Direct3D11.MapFlags.None );
@@ -746,9 +911,26 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             }
             Ctx.UnmapSubresource( VertexBuffer, 0 );
 
-            var constants = new Constants { ViewProjection = viewProj, Flags = flags };
+            var constants = new Constants { ViewProjection = viewProj, Flags = flags, Distorted = distorted, Soft = new( soft, Width, Height, 0 ) };
+            if( soft > 0 || special != null ) NMatrix.Invert( viewProj, out constants.Unproject );
+            constants.Surface.Z = -1;
+            if( special is { } p ) {
+                float By( int i ) => p.UvSets[i].ByPixel ? 1 : 0;
+                NVector4 Move( int i ) => new( p.UvSets[i].Scale, p.UvSets[i].Scroll.X, p.UvSets[i].Scroll.Y );
+                NVector4 Turn( int i ) => new( MathF.Cos( p.UvSets[i].Rotation ), MathF.Sin( p.UvSets[i].Rotation ), 0, 0 );
+                (constants.Pixel1, constants.Pixel2) = (new( By( 0 ), By( 1 ), By( 2 ), By( 3 ) ), new( By( 4 ), By( 5 ), 0, 0 ));
+                (constants.Move1, constants.Move2, constants.Move3, constants.Move4, constants.Move5, constants.Move6) = (Move( 0 ), Move( 1 ), Move( 2 ), Move( 3 ), Move( 4 ), Move( 5 ));
+                (constants.Turn1, constants.Turn2, constants.Turn3, constants.Turn4, constants.Turn5, constants.Turn6) = (Turn( 0 ), Turn( 1 ), Turn( 2 ), Turn( 3 ), Turn( 4 ), Turn( 5 ));
+                constants.Surface = new( p.Normal.On ? p.NormalPower : 0, p.ReflectionRate, p.Reflection.On ? p.Reflection.Color : -1, p.PaletteOffset );
+                constants.Eye = new( eye, p.Palette.On ? 1 : 0 );
+                if( p.Kind == ParticleType.Model && p.Fresnel != FresnelType.None ) {
+                    constants.FresnelOn.X = p.Fresnel == FresnelType.Camera ? 1 : 2;
+                    constants.Fresnel = new( p.FresnelAxis, p.FresnelPower );
+                    (constants.FresnelBegin, constants.FresnelEnd) = (p.ColorBegin, p.ColorEnd);
+                }
+            }
             if( layers != null ) {
-                static NVector4 Pack( TextureLayer l ) => new( l.On ? 1 : 0, l.Color, l.Alpha, l.ColorToAlpha ? 1 : 0 );
+                static NVector4 Pack( TextureLayer l ) => new( l.On ? l.ScreenCopy ? 2 : 1 : 0, l.Color, l.Alpha, l.ColorToAlpha ? 1 : 0 );
                 (constants.Layer1, constants.Layer2, constants.Layer3, constants.Layer4) = (Pack( layers[0] ), Pack( layers[1] ), Pack( layers[2] ), Pack( layers[3] ));
             }
             Ctx.UpdateSubresource( ref constants, ConstantBuffer );
@@ -785,7 +967,8 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             foreach( var blend in Blends.Values.Distinct() ) blend.Dispose();
             Opaque.Dispose();
             DepthReadWrite.Dispose(); DepthRead.Dispose(); DepthOff.Dispose();
-            Raster.Dispose(); foreach( var sampler in Samplers ) sampler.Dispose(); ResolveVs.Dispose(); ResolvePs.Dispose(); CharacterVs.Dispose(); CharacterPs.Dispose(); CharacterLayout.Dispose(); BoneView?.Dispose(); BoneBuffer?.Dispose(); CachedMesh?.Dispose(); ConstantBuffer.Dispose(); VertexBuffer?.Dispose();
+            Raster.Dispose(); foreach( var sampler in Samplers ) sampler.Dispose(); ResolveVs.Dispose(); ResolvePs.Dispose(); CharacterVs.Dispose(); CharacterPs.Dispose(); CharacterLayout.Dispose(); BoneView?.Dispose(); BoneBuffer?.Dispose(); foreach( var mesh in Meshes.Values ) mesh.Dispose(); ConstantBuffer.Dispose(); LightBuffer.Dispose(); BlurBuffer.Dispose(); VertexBuffer?.Dispose();
+            DepthSrv?.Dispose(); DepthReadView?.Dispose(); BehindSrv?.Dispose(); BehindTexture?.Dispose(); Cubes.Dispose();
             Layout.Dispose(); Vs.Dispose(); Ps.Dispose();
             HdrSrv?.Dispose(); HdrView?.Dispose(); HdrTexture?.Dispose(); ColorSrv?.Dispose(); ColorView?.Dispose(); ColorTexture?.Dispose(); DepthView?.Dispose(); DepthTexture?.Dispose();
         }

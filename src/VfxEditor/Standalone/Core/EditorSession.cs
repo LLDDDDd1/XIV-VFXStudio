@@ -23,6 +23,46 @@ namespace VfxEditor.Standalone.Core {
             public FileManagerFile File;
             public byte[] OriginalBytes;
             public DateTime OpenedUtc;
+            public string Target;          // the game path chosen for it in the editor
+            public bool Private;           // not shown in the editor: a template or a file being built
+        }
+
+        /// <summary>The desktop editor's own documents, when this session works on them.</summary>
+        public interface IHost {
+            /// <summary>Runs on the editor's thread and waits.</summary>
+            T Run<T>( Func<T> action );
+            IEnumerable<(string Source, string Target, FileManagerFile File)> Documents { get; }
+            FileManagerFile Open( string path );
+            void Close( FileManagerFile file );
+            void CloseAll();
+            /// <summary>Something was changed through the session.</summary>
+            void Changed();
+            /// <summary>Where a file's nodes sit in the graph, for projects.</summary>
+            JsonNode Layout( FileManagerFile file );
+            void SetLayout( FileManagerFile file, JsonNode layout );
+            /// <summary>Camera, skill being played, open windows, for projects.</summary>
+            JsonObject View { get; set; }
+        }
+
+        public IHost Host { get; init; }
+
+        private T On<T>( Func<T> action ) => Host == null ? action() : Host.Run( action );
+
+        /// <summary>Documents opened and closed by hand in the editor appear and disappear here.</summary>
+        private void Follow() {
+            if( Host == null ) return;
+            var open = Host.Documents.ToList();
+            foreach( var gone in Documents.Values.Where( d => !d.Private && !open.Any( o => ReferenceEquals( o.File, d.File ) ) ).ToList() ) Documents.Remove( gone.Id );
+            foreach( var (_, target, file) in open ) if( Documents.Values.FirstOrDefault( d => ReferenceEquals( d.File, file ) ) is { } known ) known.Target = target;
+            foreach( var (source, target, file) in open.Where( o => !Documents.Values.Any( d => ReferenceEquals( d.File, o.File ) ) ) ) {
+                var path = File.Exists( source ) ? SkillReplace.GamePathOf( source ) ?? source : source;
+                var extension = Path.GetExtension( path ).TrimStart( '.' ).ToLowerInvariant();
+                byte[] original;
+                try { original = File.Exists( source ) ? File.ReadAllBytes( source ) : Dalamud.DataManager.GetFile( source )?.Data ?? []; }
+                catch( IOException ) { original = []; }
+                var doc = new Document { Id = $"{extension}:{NextId++}", SourcePath = path, Format = extension, File = file, Target = target, OriginalBytes = original, OpenedUtc = DateTime.UtcNow, Origin = path != source ? "mod" : File.Exists( source ) ? "local" : "game" };
+                Documents[doc.Id] = doc;
+            }
         }
 
         private readonly object Lock = new();
@@ -31,10 +71,13 @@ namespace VfxEditor.Standalone.Core {
 
         public IReadOnlyCollection<Document> OpenDocuments { get { lock( Lock ) return Documents.Values.ToList(); } }
 
-        private JsonObject Run( Func<JsonObject> action ) {
+        private JsonObject Run( Func<JsonObject> action ) => On( () => {
             lock( Lock ) {
                 try {
-                    return action();
+                    Follow();
+                    var result = action();
+                    Host?.Changed();
+                    return result;
                 }
                 catch( ArgumentException e ) { return Wire.Error( "invalid_argument", e.Message ); }
                 catch( FileNotFoundException e ) { return Wire.Error( "not_found", e.Message ); }
@@ -44,7 +87,7 @@ namespace VfxEditor.Standalone.Core {
                     return Wire.Error( "exception", e.GetType().Name + ": " + e.Message );
                 }
             }
-        }
+        } );
 
         private Document Get( string id ) {
             if( string.IsNullOrEmpty( id ) ) throw new ArgumentException( "documentId is required / 需要 documentId" );
@@ -95,6 +138,14 @@ namespace VfxEditor.Standalone.Core {
         // ===== Documents =====
 
         public JsonObject Open( string path ) => Run( () => {
+            if( Host == null || FormatRegistry.Get( path ?? "" ) == null ) return Load( path );
+            var file = Host.Open( path );
+            Follow();
+            return Wire.Success( Summary( Documents.Values.FirstOrDefault( d => file != null && ReferenceEquals( d.File, file ) ) ?? throw new FileNotFoundException( $"打不开 / could not open {path}" ) ) );
+        } );
+
+        /// <summary>Opens a file for this session only.</summary>
+        private JsonObject Load( string path ) => Run( () => {
             if( string.IsNullOrWhiteSpace( path ) ) throw new ArgumentException( "path is required / 需要 path" );
             var format = FormatRegistry.Get( path );
             if( format == null ) {
@@ -112,6 +163,7 @@ namespace VfxEditor.Standalone.Core {
                 File = file,
                 OriginalBytes = data,
                 OpenedUtc = DateTime.UtcNow,
+                Private = Host != null,
             };
             Documents[doc.Id] = doc;
             Dalamud.Log( $"Opened {path} as {doc.Id} ({file.Verified})" );
@@ -121,7 +173,8 @@ namespace VfxEditor.Standalone.Core {
         public JsonObject Close( string id ) => Run( () => {
             var doc = Get( id );
             Documents.Remove( doc.Id );
-            doc.File.Dispose();
+            if( Host != null && !doc.Private ) Host.Close( doc.File );
+            else doc.File.Dispose();
             return Wire.Success( new JsonObject { ["closed"] = doc.Id } );
         } );
 
@@ -148,7 +201,7 @@ namespace VfxEditor.Standalone.Core {
         public JsonObject Set( string id, JsonObject arguments ) => Run( () => {
             var doc = Get( id );
             var path = arguments["path"]?.GetValue<string>() ?? throw new ArgumentException( "path is required / 需要 path" );
-            var result = new EditorParameter( doc.File, path ).Set( doc.File, arguments );
+            var result = ( doc.File is AvfxFormat.AvfxFile effect ? SetSpecial( effect, path, arguments ) : null ) ?? new EditorParameter( doc.File, path ).Set( doc.File, arguments );
             if( result["ok"]?.GetValue<bool>() == true ) {
                 AutomationLog.Record( "ai_set", $"{doc.Id} {path}" );
                 result["document"] = Summary( doc );

@@ -8,7 +8,7 @@ using VfxEditor.Ui.Interfaces;
 using VfxEditor.Utils;
 
 namespace VfxEditor.AvfxFormat {
-    public abstract class ImGuiSequencer<T> : IUiItem where T : class, IIndexUiItem {
+    public abstract partial class ImGuiSequencer<T> : IUiItem where T : class, IIndexUiItem {
         private enum MovingType : int {
             LeftHandle = 1,
             RightHandle = 2,
@@ -220,7 +220,7 @@ namespace VfxEditor.AvfxFormat {
                 }
 
                 if( !newItemAdded && !ignoreSelected && UiUtils.MouseOver( itemPosBase, itemPosBase + new Vector2( 150, ItemHeight ) ) && UiUtils.MouseOver( childFramePos, childFramePosMax ) && focused ) {
-                    if( ImGui.IsMouseClicked( ImGuiMouseButton.Left ) ) Selected = item; // Select from left side
+                    if( ImGui.IsMouseClicked( ImGuiMouseButton.Left ) ) ClickItem( item ); // standalone: several at once
                     if( ImGui.IsMouseDoubleClicked( ImGuiMouseButton.Left ) ) OnDoubleClick( item );
                 }
             }
@@ -245,6 +245,7 @@ namespace VfxEditor.AvfxFormat {
             DrawVerticalLine( frameMin );
             DrawVerticalLine( frameMax );
 
+            StandaloneRows( drawList, contentMin, canvasSize.X ); // standalone: several at once
             if( Selected != null ) {
                 // Selected row background
                 drawList.AddRectFilled(
@@ -354,13 +355,14 @@ namespace VfxEditor.AvfxFormat {
                     MovingMousePos += ( int )( diffFrame * FramePixelWidth );
 
                     SetPos( MovingEntry, l, r );
+                    DragOthers(); // standalone: several at once
                 }
 
                 if( ImGui.IsMouseDoubleClicked( ImGuiMouseButton.Left ) ) OnDoubleClick( MovingEntry );
 
                 if( !ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) {
                     if( diffFrame == 0 && MovingPart > 0 ) Selected = MovingEntry; // Select by clicking bar
-                    OnDragEnd( MovingEntry, MovingStart, GetStart( MovingEntry ), MovingEnd, GetEnd( MovingEntry ) );
+                    EndDrag(); // standalone: several at once
                     MovingEntry = null;
                 }
             }

@@ -16,7 +16,7 @@ namespace VfxEditor.Formats.AvfxFormat.Assign {
             Recurse = recurse;
             ToggleState = toggleState;
             PrevState = ToggleState ? !State : Item.IsAssigned();
-            NodeSelects = item.GetNodeSelects();
+            NodeSelects = item is AvfxParticleAttribute layer ? layer.NodeSelects : item.GetNodeSelects(); // standalone: the layer's own, not new ones that later reset its texture
 
             SetState( State );
         }

@@ -106,12 +106,13 @@ namespace VfxEditor.Standalone.Preview {
         public static List<string> WeaponsFor( string folder ) => folder != null && Folders.TryGetValue( folder, out var weapons ) ? weapons : [];
 
         /// <summary>Where a weapon hangs on a race when drawn, with the weapon's skeleton posed as it is in battle.</summary>
-        public static WeaponMount Mount( CharacterModel model, string path, string race, bool second ) {
+        /// <param name="state">Which of the weapon's places: 0 in hand, 1 put away, …</param>
+        public static WeaponMount Mount( CharacterModel model, string path, string race, bool second, int state = 0 ) {
             var mount = new WeaponMount { Model = model, Bone = second ? "n_buki_l" : "n_buki_r" };
             var match = ModelPath.Match( path );
             if( !match.Success ) return mount;
             var id = int.Parse( match.Groups[1].Value );
-            Hang( mount, Lookup( attaches ??= Table( "chara/xls/weapontype/attach.wtd" ), id ), race, second );
+            Hang( mount, Lookup( attaches ??= Table( "chara/xls/weapontype/attach.wtd" ), id ), race, second, state );
 
             if( Game( $"chara/weapon/w{id:0000}/skeleton/base/b0001/skl_w{id:0000}b0001.sklb" ) is not { } skeleton ) return mount;
             mount.Skeleton = HavokSkeleton.FromSklb( skeleton );
@@ -124,13 +125,13 @@ namespace VfxEditor.Standalone.Preview {
             return mount;
         }
 
-        private static void Hang( WeaponMount mount, string type, string race, bool second ) {
+        private static void Hang( WeaponMount mount, string type, string race, bool second, int state ) {
             var data = Game( $"chara/xls/attachoffset/{race}.atch" ) ?? Game( "chara/xls/attachoffset/c0101.atch" );
             if( data == null || type == null ) return;
             int count = BitConverter.ToUInt16( data, 0 ), states = BitConverter.ToUInt16( data, 2 );
             for( var i = 0; i < count; i++ ) {
                 if( Code( data, 4 + i * 4 ) != type ) continue;
-                var at = 4 + count * 4 + 32 + i * states * 32; // the first state: drawn
+                var at = 4 + count * 4 + 32 + ( i * states + Math.Clamp( state, 0, states - 1 ) ) * 32;
                 float F( int n ) => BitConverter.ToSingle( data, at + 4 + n * 4 );
                 var name = BitConverter.ToInt32( data, at );
                 mount.Bone = Encoding.ASCII.GetString( data, name, Array.IndexOf( data, ( byte )0, name ) - name );

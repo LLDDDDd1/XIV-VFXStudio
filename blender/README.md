@@ -1,0 +1,49 @@
+# Blender 插件 / Blender add-on
+
+需要 Blender 4.2 或更高版本。在 编辑 > 偏好设置 > 插件 里从磁盘安装 `ffxiv_vfx` 文件夹的 zip，然后在 3D 视图侧栏的 FFXIV 页使用。
+Needs Blender 4.2 or later. Zip the `ffxiv_vfx` folder, install it from disk, and find it in the 3D view's sidebar under FFXIV.
+
+- **特效 Effects**: mark meshes with 作为特效导出, animate them (location, rotation, scale, colour, alpha, brightness), then export.
+  The desktop editor follows the exported JSON once it has it open (File > 打开特效描述), so the preview updates with every export.
+  导出并生成模组 writes a Penumbra mod directly.
+- **官方特效 Game effects**: 读入官方特效 takes an effect apart: everything in it comes in with its movement, colours and timing.
+  Change it and export again. Sparks, ribbons and camera-facing sprites have stand-ins (占位): move, resize, time and colour them, and they
+  come out as the originals. 沿用材质 keeps the original's whole material (all texture layers, masks and distortion); clear it to use
+  your own texture.
+- **从表面发射 Emit from**: copies of an object appear at another mesh's vertices and leave along their normals.
+- **动作 Animations**: 读入动作 brings a game animation in with the character; 写回动作 writes the edited one as a `.pap`.
+
+The game's +Z (ahead of the character) is Blender's -Y. Blender particles and geometry node simulations have no counterpart: bake them
+to meshes first.
+
+## 配合 Aetherblend / With Aetherblend
+
+[Aetherblend](https://github.com/ShinoMythmaker/Aetherblend) (Blender 5.2+) 可以和这个插件一起用：
+It works next to this add-on:
+
+- 用它生成 IK 控制器来做动作；从它导出的 GLB 能在编辑器的动作页直接导入。Its IK rigs help to animate; the GLB it exports imports in the editor's Motion tab.
+- 它的 Model Export 对应特效编辑器 模型 页的导入，Emitter Export 对应同一页 发射顶点 的导入。Its Model Export and Emitter Export go to the Models tab of the effect editor (model, and emitter vertices).
+- 一次连续导出到 FBX 再导回时，身体误差不到 1 毫米，裙摆骨骼会偏约 3 厘米，建议用 GLB。Through FBX the body stays within 1 mm but skirt bones move about 3 cm: use GLB.
+
+## Effect description, version 1
+
+```json
+{
+  "format": "ffxiv-vfx-spec", "version": 1, "name": "my_effect",
+  "replaces": "vfx/common/eff/….avfx",
+  "elements": [{
+    "name": "slash", "model": "slash.glb", "texture": "slash.png",
+    "start": 0, "end": 30, "blend": "Add", "doubleSided": true, "scroll": [0.5, 0],
+    "bind": { "to": "caster", "point": 0, "follow": true },
+    "position": [{ "time": 0, "value": [0, 1, 0] }, { "time": 30, "value": [0, 1, 4] }],
+    "rotation": [0, 90, 0], "scale": [1, 1, 1],
+    "color": [1, 0.5, 0.2], "alpha": [{ "time": 0, "value": 1 }, { "time": 30, "value": 0 }], "brightness": 2
+  }]
+}
+```
+
+Only `model` is required. Times are frames at 30 per second; an element's keys count from its own start. Metres, Y up, +Z ahead. Every
+channel takes one value or a list of keys. `rotation` is in degrees (applied Z, X, Y), or give `quaternion`. `texture` is a PNG / DDS /
+ATEX next to the file or a game path. `blend` is any of the game's draw modes. `bind.point` is 0 (the feet), `"ground"` or a bind point id.
+`count` and `interval` repeat the element; with `emitFrom` (a mesh) the copies appear at its vertices and leave at `speed` metres per frame.
+`look` (`"vfx/….avfx#3"`) takes the material of a game effect's particle instead of `texture`; with `"proxy": true` the whole particle, so `model` is not needed. `vfx spec <effect.avfx> --out x.json` writes this format.

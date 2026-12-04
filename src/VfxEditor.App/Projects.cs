@@ -1,0 +1,118 @@
+using System.Diagnostics;
+using System.Numerics;
+using System.Text.Json.Nodes;
+using Hexa.NET.ImGui;
+using VfxEditor.Standalone.Core;
+using ImGuiHelpers = global::Dalamud.Interface.Utility.ImGuiHelpers;
+
+namespace VfxEditor.App;
+
+/// <summary>Saving and opening projects, and keeping copies by itself so that work survives a crash or a forgotten save.</summary>
+internal sealed class Projects( EditorSession session, nint owner, Action<string> notify ) {
+    private const int Copies = 8;
+    private const double Every = 60; // seconds
+
+    private readonly string Folder = Path.Combine( Dalamud.PluginInterface.ConfigDirectory.ToString(), "autosave" );
+    private string Running => Path.Combine( Folder, "running" ); // holds the process id while the editor is open
+    private string Current = "", Recover = "";
+    private double Next;
+    private int LastContent;
+    private bool Keeping;
+
+    private bool Do( JsonObject result, string done ) {
+        var ok = result["ok"]!.GetValue<bool>();
+        notify( ok ? done : result["error"]!["message"]!.ToString() );
+        return ok;
+    }
+
+    public void Save( bool ask ) {
+        var path = !ask && Current.Length > 0 ? Current : NativeDialogs.SaveFile( owner, "特效工程 / VFX project", "vfxproj", Current.Length > 0 ? Path.GetFileNameWithoutExtension( Current ) : "我的特效" );
+        if( path != null && Do( session.SaveProject( path, true ), $"工程已保存 Saved: {path}" ) ) Current = path;
+    }
+
+    public void Open( string path ) {
+        Keep( true ); // what was open is still in the automatic copies
+        var result = session.OpenProject( path );
+        if( !Do( result, $"已打开工程 Opened: {path}" ) ) return;
+        Current = path.StartsWith( Folder, StringComparison.OrdinalIgnoreCase ) ? "" : path;
+        if( result["data"]!["problems"]!.AsArray() is { Count: > 0 } problems ) notify( string.Join( "；", problems.Select( p => p!.ToString() ) ) );
+    }
+
+    private List<FileInfo> Kept() => Directory.Exists( Folder ) ? [.. new DirectoryInfo( Folder ).GetFiles( "*.vfxproj" ).OrderByDescending( f => f.LastWriteTimeUtc )] : [];
+
+    public void DrawMenu() {
+        if( ImGui.MenuItem( "打开工程… Open project" ) && NativeDialogs.OpenFile( owner, "特效工程 / VFX project", "*.vfxproj" ) is { } path ) Open( path );
+        if( ImGui.MenuItem( "保存工程 Save project", "Ctrl+S" ) ) Save( false );
+        if( ImGui.MenuItem( "工程另存为… Save project as", "Ctrl+Shift+S" ) ) Save( true );
+        if( ImGui.BeginMenu( "自动保存的副本 Automatic copies" ) ) {
+            foreach( var file in Kept() ) if( ImGui.MenuItem( $"{file.LastWriteTime:MM-dd HH:mm:ss}   {file.Length / 1024} KB" ) ) {
+                Open( file.FullName );
+                break;
+            }
+            ImGui.EndMenu();
+        }
+        if( ImGui.BeginMenu( "旧版工作区 Old workspace" ) ) {
+            if( ImGui.MenuItem( "打开 Open" ) ) Plugin.HostOpenWorkspace();
+            if( ImGui.MenuItem( "保存 Save" ) ) Plugin.HostSaveWorkspace();
+            ImGui.EndMenu();
+        }
+    }
+
+    /// <summary>Starts the automatic copies, and offers the last one if the editor did not close properly.</summary>
+    public void StartKeeping() {
+        Directory.CreateDirectory( Folder );
+        var crashed = File.Exists( Running ) && !( int.TryParse( File.ReadAllText( Running ), out var id ) && Alive( id ) );
+        if( crashed && Kept().FirstOrDefault() is { } last ) Recover = last.FullName;
+        File.WriteAllText( Running, Environment.ProcessId.ToString() );
+        Keeping = true;
+        Next = Every;
+    }
+
+    private static bool Alive( int id ) {
+        try {
+            using Process process = Process.GetProcessById( id ), self = Process.GetCurrentProcess();
+            return id != self.Id && process.ProcessName == self.ProcessName;
+        }
+        catch( ArgumentException ) { return false; }
+    }
+
+    private void Keep( bool now ) {
+        if( !Keeping || !now && ImGui.GetTime() < Next ) return;
+        Next = ImGui.GetTime() + Every;
+        try {
+            if( !session.HasWork( out var content ) || content == LastContent ) return;
+            session.SaveProject( Path.Combine( Folder, $"{DateTime.Now:yyyyMMdd-HHmmss}.vfxproj" ), true );
+            LastContent = content;
+            foreach( var old in Kept().Skip( Copies ) ) old.Delete();
+        }
+        catch( Exception e ) { Dalamud.Error( e, "Automatic copy failed" ); } // never in the way of the work itself
+    }
+
+    public void Draw() {
+        if( Recover.Length == 0 ) {
+            Keep( false );
+            return;
+        }
+        ImGui.SetNextWindowPos( ImGui.GetMainViewport().WorkPos + ImGui.GetMainViewport().WorkSize / 2, ImGuiCond.Appearing, new Vector2( 0.5f ) );
+        if( ImGui.Begin( "恢复上次的工作 Recover###Recover", ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse ) ) {
+            ImGui.TextUnformatted( "编辑器上次没有正常关闭，自动保存了这份工作：" );
+            ImGui.TextUnformatted( "The editor did not close properly last time. This was kept:" );
+            ImGui.TextColored( new Vector4( 1, 0.8f, 0.45f, 1 ), $"{File.GetLastWriteTime( Recover ):yyyy-MM-dd HH:mm:ss}" );
+            ImGui.Dummy( new Vector2( 0, 6 * ImGuiHelpers.GlobalScale ) );
+            if( ImGui.Button( "恢复 Recover" ) ) {
+                var path = Recover;
+                Recover = "";
+                Open( path );
+            }
+            ImGui.SameLine();
+            if( ImGui.Button( "不用了 Not now" ) ) Recover = "";
+        }
+        ImGui.End();
+    }
+
+    public void Close() {
+        if( !Keeping ) return;
+        Keep( true );
+        File.Delete( Running );
+    }
+}

@@ -125,8 +125,7 @@ namespace VfxEditor.PapFormat {
             if( !tabBar ) return;
 
             DrawTmb();
-            DrawHavok();
-            DrawMotion();
+            DrawMotion(); // standalone: no DrawHavok, it edits the game runtime's objects
         }
 
         private void DrawTmb() {
@@ -159,7 +158,7 @@ namespace VfxEditor.PapFormat {
             using var tabItem = ImRaii.TabItem( UiText.Label( "Motion" ) );
             if( !tabItem ) return;
 
-            File.MotionData.Draw( HavokIndex );
+            Standalone.Editor.PapMotionPanel.Draw( this ); // standalone
         }
 
         private void DrawHavok() {

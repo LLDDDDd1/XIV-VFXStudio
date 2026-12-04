@@ -22,6 +22,16 @@ namespace VfxEditor.Standalone.Preview {
         public string Source { get; private init; } = "";
         public readonly List<Motion> Motions = [];
         public readonly List<Effect> Effects = [];
+        public readonly List<(float Start, string Path, int Index)> Sounds = [];
+        /// <summary>Who performs it, when that is not the preview character.</summary>
+        public Creature Actor { get; private set; }
+        /// <summary>Facial animations, numbered by the preview character's face skeleton.</summary>
+        public readonly List<Motion> Faces = [];
+        public sealed record Summon( float Start, float Length, string Model, int State ) { public (float Start, HavokAnimation Animation)? Movement; }
+        /// <summary>Weapons that only appear for the skill.</summary>
+        public readonly List<Summon> Summons = [];
+        private readonly List<(float Start, int State)> SummonPlaces = [];
+        private readonly List<(float Start, string Clip)> SummonMoves = [];
         public readonly List<string> Notes = [];
         public float Length { get; private set; }
         /// <summary>Animation folder of the weapon it is performed with (bt_2kt_emp, …), or null.</summary>
@@ -43,13 +53,31 @@ namespace VfxEditor.Standalone.Preview {
             skill.Add( tmb, 0, 0, float.MaxValue, 1, "tmb", 0 );
             try { skill.FindStance(); }
             catch( Exception e ) { skill.Notes.Add( "idle: " + e.Message ); }
+            skill.Arrange();
             skill.Length = Math.Max( Value<int>( tmb.HeaderTmdh, "Length", 0 ),
                 skill.Motions.Select( m => m.Start + m.Length ).Concat( skill.Effects.Select( e => e.Start + e.Length ) ).DefaultIfEmpty( 0 ).Max() );
             return skill;
         }
 
+        /// <summary>One animation out of a .pap, with the timeline embedded for it.</summary>
+        public static SkillTimeline OfClip( byte[] pap, int index, string race, string source ) {
+            var clip = new PapClips( pap, source ).Clips[index];
+            var frames = clip.Animation.Duration * FramesPerSecond;
+            var skill = new SkillTimeline { Source = source, Race = race, Key = "" };
+            var from = Creature.CodeOf( pap );
+            if( !Creature.IsHuman( from ) ) {
+                skill.Actor = Creature.Load( from );
+                race = from;
+            }
+            skill.Motions.Add( new Motion( 0, frames, clip, 0, 1, CharacterSetup.LoadSkeleton( from, vanilla: true ), from == race ) );
+            skill.Add( clip.Timeline, 0, 0, float.MaxValue, 1, clip.Name, 1 );
+            skill.Arrange();
+            skill.Length = skill.Effects.Select( e => e.Start + e.Length ).Append( frames ).Max();
+            return skill;
+        }
+
         /// <summary>Upstream keeps entry fields private for its editor.</summary>
-        private static T Value<T>( object entry, string field, T fallback = default ) {
+        public static T Value<T>( object entry, string field, T fallback = default ) {
             for( var type = entry.GetType(); type != null; type = type.BaseType ) {
                 var parsed = type.GetField( field, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public )?.GetValue( entry );
                 if( parsed == null ) continue;
@@ -57,6 +85,16 @@ namespace VfxEditor.Standalone.Preview {
                 return value is T t ? t : value is IConvertible && typeof( T ).IsPrimitive ? ( T )Convert.ChangeType( value, typeof( T ) ) : fallback;
             }
             return fallback;
+        }
+
+        public static void SetValue( object entry, string field, int value ) {
+            for( var type = entry.GetType(); type != null; type = type.BaseType ) {
+                var parsed = type.GetField( field, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public )?.GetValue( entry );
+                if( parsed == null ) continue;
+                parsed.GetType().GetField( "Value" )!.SetValue( parsed, value );
+                return;
+            }
+            throw new ArgumentException( field );
         }
 
         /// <summary>Adds a timeline's events: frames [from, to) of it, starting at a skill frame and running at a speed.</summary>
@@ -73,6 +111,20 @@ namespace VfxEditor.Standalone.Preview {
                                 Value<BindUser>( entry, "BindOrigin1" ), Value<BindUser>( entry, "BindOrigin2" ), Value<BindType>( entry, "BindType1" ), Value<short>( entry, "BindId1" ),
                                 Value( entry, "Scale", Vector3.One ), Value<Vector3>( entry, "Rotation" ), Value<Vector3>( entry, "Position" ), Value( entry, "RGBA", Vector4.One ), source, a ) );
                             break;
+                        case C043:
+                            int weapon = Value<short>( entry, "WeaponId" ) & 0xffff, body = Value<short>( entry, "BodyId" );
+                            if( weapon > 0 ) Summons.Add( new( at, Math.Max( 1, Value<int>( entry, "Duration", 30 ) / speed ), $"chara/weapon/w{weapon:0000}/obj/body/b{body:0000}/model/w{weapon:0000}b{body:0000}.mdl", 0 ) );
+                            break;
+                        case C174 when Value<ObjectControl>( entry, "ObjectControl" ) >= ObjectControl.Summon_or_Lemure_0:
+                            SummonPlaces.Add( (at, Value<ObjectControlPosition>( entry, "ObjectPosition" ) switch { ObjectControlPosition.Drawn_State0 => 0, ObjectControlPosition.Stowed_State1 => 1, var p => ( int )p }) );
+                            break;
+                        case C031 when Value<ObjectControl>( entry, "TargetType" ) >= ObjectControl.Summon_or_Lemure_0:
+                            if( Dalamud.DataManager?.GetExcelSheet<Lumina.Excel.Sheets.WeaponTimeline>().GetRowOrDefault( Value<ushort>( entry, "Animation" ) ) is { } row && Read( $"chara/action/{row.File}.tmb" ) is { } moves )
+                                foreach( var move in new TmbFile( new BinaryReader( new MemoryStream( moves ) ), false ).AllEntries.OfType<C010>() ) SummonMoves.Add( (at, Value<string>( move, "Path", "" ).TrimEnd( ( char )0 )) );
+                            break;
+                        case C063:
+                            Sounds.Add( (at, Value<string>( entry, "Path", "" ).TrimEnd( ( char )0 ), Value<int>( entry, "SoundIndex" )) );
+                            break;
                         case C173:
                             Effects.Add( new Effect( at, 30, Value<string>( entry, "Path", "" ).TrimEnd( ( char )0 ),
                                 Value<BindUser>( entry, "BindOrigin1" ), BindUser.Default, Value<BindType>( entry, "BindType1" ), Value<short>( entry, "BindId1" ),
@@ -85,8 +137,8 @@ namespace VfxEditor.Standalone.Preview {
 
         private void AddMotion( TmbEntry entry, float at, int depth ) {
             var name = Value<string>( entry, "Path", "" ).TrimEnd( ( char )0 );
-            // cf… clips are facial expressions; the preview animates the body.
-            if( name.StartsWith( "cf" ) || depth > 0 ) return;
+            if( name.StartsWith( "cfx" ) ) AddFace( name, at, Value<int>( entry, "Duration", 50 ) );
+            if( name.StartsWith( "cfx" ) || depth > 0 ) return;
             if( FindClip( name ) is not { } found ) { Notes.Add( $"动作未找到 animation not found: {name}" ); return; }
             var frames = found.Clip.Animation.Duration * FramesPerSecond;
             float from = 0, speed = 1, length = frames;
@@ -99,6 +151,29 @@ namespace VfxEditor.Standalone.Preview {
             }
             Motions.Add( new Motion( at, length, found.Clip, from, speed, CharacterSetup.LoadSkeleton( found.Race, vanilla: true ), found.Race == Race ) );
             Add( found.Clip.Timeline, at, from, from + length * speed, speed, name, depth + 1 );
+        }
+
+        private void AddFace( string name, float at, float length ) {
+            var skeleton = CharacterSetup.FaceSkeleton;
+            if( skeleton == null || Path.GetFileNameWithoutExtension( skeleton.Source ) is not { Length: >= 14 } file ) return;
+            string face = file[^5..], race = file.Substring( 4, 5 ); // skl_c0101f0002
+            foreach( var pack in new[] { "resident/face", $"nonresident/{name[( name.IndexOf( '_' ) + 1 )..]}" } ) {
+                if( Pap( $"chara/human/{race}/animation/{face}/{pack}.pap" )?.Clips.FirstOrDefault( c => c.Name == name ) is not { } clip ) continue;
+                Faces.Add( new Motion( at, length, clip, 0, 1, skeleton, true ) );
+                return;
+            }
+        }
+
+        /// <summary>Gives each summoned weapon its place and movement, which are events of their own.</summary>
+        private void Arrange() {
+            for( var i = 0; i < Summons.Count; i++ ) {
+                var s = Summons[i];
+                bool During( float at ) => at >= s.Start - 8 && at < s.Start + s.Length;
+                if( SummonPlaces.Any( p => During( p.Start ) ) ) s = s with { State = SummonPlaces.First( p => During( p.Start ) ).State };
+                if( SummonMoves.FirstOrDefault( m => During( m.Start ) ) is { Clip: not null } move && Pap( $"{s.Model[..18]}/animation/a0001/wp_common/resident/weapon.pap" )?.Clips.FirstOrDefault( c => c.Name == move.Clip ) is { } clip )
+                    s.Movement = (Math.Max( move.Start, s.Start ), clip.Animation);
+                Summons[i] = s;
+            }
         }
 
         // ===== Animations =====

@@ -17,31 +17,11 @@ namespace VfxEditor.PapFormat {
         protected override void DrawControls() => DrawNewDeleteControls( OnNew, OnDelete );
 
         private void OnNew() {
-            FileBrowserManager.OpenFileDialog( "Select a File", "Animation{.hkx,.pap}", ( ok, res ) => {
-                if( ok ) Plugin.AddModal( new PapAddModal( File, res ) );
-            } );
+            Standalone.Editor.PapMotionPanel.Add( File, Selected ); // standalone
         }
 
         private void OnDelete( PapAnimation item ) {
-            var index = Items.IndexOf( item );
-
-            var command = new CompoundCommand( [
-                new ListRemoveCommand<PapAnimation>( Items, item, ( item, remove ) => item.File.RefreshHavokIndexes() ),
-                new PapHavokCommand( File, () => {
-                    var container = File.MotionData.AnimationContainer;
-
-                    var anims = HavokData.ToList( container->Animations );
-                    var bindings = HavokData.ToList( container->Bindings );
-                    anims.RemoveAt( index );
-                    bindings.RemoveAt( index );
-
-                    container->Animations = HavokData.CreateArray( File.Handles, ( uint )container->Animations.Flags, anims, sizeof( nint ) );
-                    container->Bindings = HavokData.CreateArray( File.Handles, ( uint )container->Bindings.Flags, bindings, sizeof( nint ) );
-                } )
-            ] );
-            CommandManager.Add( command );
-
-            Dalamud.OkNotification( "Havok data removed" );
+            Standalone.Editor.PapMotionPanel.Remove( item ); // standalone
         }
 
         protected override void DrawSelected() => Selected.Draw();

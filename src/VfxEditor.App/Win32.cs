@@ -4,6 +4,17 @@ namespace VfxEditor.App;
 
 /// <summary>The handful of Win32 calls needed to host one window and run a message loop.</summary>
 internal static unsafe partial class Win32 {
+    [DllImport( "imm32.dll" )]
+    private static extern bool ImmAssociateContextEx( nint window, nint context, uint flags );
+    private static bool? InputMethod;
+
+    /// <summary>Input methods (Chinese, Japanese…) swallow letter keys, so they are only on while text is being typed.</summary>
+    public static void UseInputMethod( nint window, bool on ) {
+        if( InputMethod == on ) return;
+        InputMethod = on;
+        ImmAssociateContextEx( window, 0, on ? 0x10u : 0u ); // IACE_DEFAULT brings the window's own back
+    }
+
     public delegate nint WndProc( nint hWnd, uint msg, nuint wParam, nint lParam );
 
     [StructLayout( LayoutKind.Sequential, CharSet = CharSet.Unicode )]

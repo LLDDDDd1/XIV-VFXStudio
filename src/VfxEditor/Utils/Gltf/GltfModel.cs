@@ -100,7 +100,7 @@ namespace VfxEditor.Utils.Gltf {
                         var normal = hasNormal ? normals[i] : new Vector3( 0, 1, 0 ); // default up
                         var color = hasColor ? colors[i] : new Vector4( 1f, 1f, 1f, 1f ); // default white
                         vertexesOut.Add( GetAvfxEmitVertex( positions[i], normal, color ) );
-                        numbersOut.Add( GetAvfxNumber( i ) );
+                        numbersOut.Add( GetAvfxNumber( count + i ) ); // standalone: several meshes do not repeat numbers
                     }
 
                     count += positions.Count;

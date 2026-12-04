@@ -13,6 +13,8 @@ Overall plan: see the "FF14 独立特效编辑器 总体方案" doc.
 | `src/VfxEditor.Automation.Core/` | Upstream AI-edition snapshot/parameter helpers (JSON envelope, bounded inspection). |
 | `src/VfxEditor.Cli/` | `vfx.exe`: CLI and MCP server. |
 | `src/VfxEditor.App/` | `VfxStudio.exe`: desktop editor (Win32 + D3D11 + Dear ImGui host around the upstream editor windows). |
+| `blender/` | Blender add-on and the effect description format. |
+| `bridge/` | Dalamud plugin that shows edits in the running game. |
 | `tests/` | `regression.ps1` (round-trip + MCP), `VfxEditor.McpSmoke` (end-to-end MCP test). |
 
 ## Build and run
@@ -42,7 +44,8 @@ The game install is found from XIVLauncher / XIVLauncherCN settings; override wi
 - Settings, window layout (`imgui.ini`), log (`VfxStudio.log`) and temp files live in `%APPDATA%\VfxEditorStandalone`.
 - Self-test: `VfxStudio.exe --open <game path> [--show-source] --capture out.png --frames 200` renders, saves the
   window as PNG and exits.
-- "Update"/"spawn" buttons that push into the running game do nothing until the bridge plugin exists.
+- "Update"/"spawn" buttons that push into the running game do nothing; use 推送到游戏 in the export window with the bridge plugin.
+- All `.pap` and `.sklb` editing works without the game: embedded timelines, adding and removing animations, moving and adding bones.
 
 ### Live preview (approximate)
 
@@ -63,8 +66,13 @@ Left-drag orbits, right/middle-drag pans, the wheel zooms; play/pause/step/resta
 | Binders | caster at the origin facing +Z and a target (default 6 m, adjustable); bind point ids resolved through the race's eid (offset and rotation) on its real skeleton; follow-orientation and the per-race effect scale; Origin / FitGround / DamageCircle / ByName; Point, Linear and Spline travel |
 | Blending | the game's blend states for every draw mode, drawn in floating point and tone mapped (the tone curve is ours) |
 
-Not modelled: effectors, distortion and screen-copy layers (such particles are skipped), normal/reflection/palette
-textures, lighting, soft particles, polyline trails (PositionHistory), camera binders, timeline clips and triggers.
+| Distortion, soft particles, screen copies (heat haze), normal, reflection and palette textures | the formulas of the game's own apricot shaders |
+| Events on timelines | triggers, fades, letting loops go, ending the effect; 触发 in the preview pulls a trigger (0 is how the game stops a lasting effect) |
+| Effectors | point and directional lights on the characters; camera shake and radial blur (approximate, 显示 Show… turns them off) |
+| Sound | emitter sounds and a skill's sound events, from the open mod or the game (声音 Sound turns them off) |
+
+Not modelled: reflections of the screen, other blurs and camera binders. Textures come from the game install: of the 18206 that 7525 effects use, 18193 load (9 cube maps
+and 4 files the game does not have are left).
 
 #### Reference character (角色 Character)
 
@@ -99,8 +107,8 @@ preview's 校准 / Calibrate popup: strip width units (0.25 m), DecalRing radius
 character performs the skill's animations, from the weapon's battle stance and back, while every effect on the timeline and
 on the animations' own timelines starts at its moment. Effects open in the editor are used live. The
 caster holds the weapon the skill belongs to (a starter item of that kind, or the one chosen in the Character panel), hung and
-posed by the game's own tables; effects bound to the weapon follow it. Sounds, camera moves,
-summoned weapons, invisibility and facial animation are not played. CLI: `vfx skill <tmb>` lists it, `--out sheet.png
+posed by the game's own tables; effects bound to the weapon follow it. Facial expressions and
+weapons that appear only for the skill are played; camera moves, invisibility and the held weapon's own movement are not. CLI: `vfx skill <tmb>` lists it, `--out sheet.png
 --frames 0:0:9` renders it. MCP: `vfx_skill`, `vfx_render_skill`.
 
 ### Effect mods
@@ -110,13 +118,69 @@ opens it. While a mod is open its files stand in for the game's, so custom textu
 itself is never written to. CLI: `vfx mod <pmp> [text] [--ext avfx]`, `vfx mod <pmp> --check`, and `--use-mod <pmp>` with any
 command. MCP: `vfx_mod`.
 
+### Replacing a skill
+
+编辑器 Editors > 技能替换 Replace skill makes one skill look like another: its animation, its effects and sounds, or both. The
+preview plays the result at once and an export includes it. Effects live on a skill's timeline and its animation in a `.pap` per
+race, so they can be exchanged separately. Spells play shared animations and have no file of their own: they can only take
+effects, or another spell's animation. Cast bars' own effects stay as they are. A project file keeps replacements.
+CLI: `vfx skills`, `vfx replace`. MCP: `vfx_find_skills`, `vfx_replace_skill`.
+
+### Animations, skeletons, Blender
+
+Opening a `.pap` shows its animations with the timeline embedded in each: edit that, add a copy of an animation with +, play it (预览
+Preview), or take the movement to Blender as glTF and back, additive animations included. Monsters, demihumans and weapons work too. Opening a `.sklb` shows its bones as a tree and in
+3D to move, rename, add and delete. 编辑器 Editors > 角色动作 Animations replaces a game animation for every race at once.
+
+Effects can be made in Blender with the add-on in `blender/`, starting from nothing or from a game effect taken apart (see its README). CLI: `vfx animation`, `vfx spec`. MCP: `vfx_animations`,
+`vfx_export_animation`, `vfx_import_animation`, `vfx_export_skeleton`, `vfx_import_skeleton`, `vfx_export_spec`, `vfx_import_spec`.
+
+### Showing edits in the game
+
+`bridge/VfxBridge` is a Dalamud plugin that applies the editor's files as a temporary Penumbra mod (export window > 推送到游戏).
+Build it with `dotnet build -c Release` and add the DLL as a dev plugin. MCP: `vfx_push_to_game`, `vfx_game_files`. Not yet run in the game.
+
+### Node graph, outliner and shortcuts
+
+File > 新建特效 New effect starts an empty one. The node graph (Tab in the preview) shows an effect as connected nodes: pull links from the
+dots, Shift+A adds nodes, Ctrl+right-drag cuts, and the selected node's settings are beside it. The outliner (N) lists every node to select
+many and recolour, resize, speed up, delay, hide, copy or delete them together. In the preview, click or B selects and G / R / S move, rotate
+and scale, as in Blender. Curve keys and timeline rows can be box- or multi-selected too. F1 lists all keys. MCP: `vfx_batch`.
+
+### Physics
+
+Skill playback sways hair and clothes by the skeleton's `.phyb` files (approximate, `PhysicsSway.cs`); 摇摆 Physics turns it off and the
+wind slider blows from the front. Open the character's `.phyb` in its editor and changes show while the skill plays.
+
+### Exporting a mod
+
+File > 导出模组 Export mod (Ctrl+E) lists every edited file and replaced texture with the game path it replaces, and writes a
+Penumbra `.pmp`: a new mod, or a copy of the open mod with those files replaced and its options kept. Custom files the
+export needs from the open mod (textures, models, sounds, a skill's animations) are taken along. Each file is checked first:
+it must read back, its references must exist, and settings known to crash the game stop the export. The open mod and
+the game are never written to. 分组/选项 (`颜色/蓝色`) makes a file a choice in Penumbra; options that replace the same path exclude each other.
+In a copy of the open mod, the groups it already has can be extended (write `group / option` when names have slashes). CLI: `vfx export`, `vfx check`. MCP: `vfx_export_mod`.
+
+The editor remembers what the replaced game files looked like. When a game update has changed one, it says at the next start which exported
+mods to make again. MCP: `vfx_outdated_mods`.
+
+### Projects
+
+Ctrl+S saves everything being worked on as a `.vfxproj`: open documents with their unsaved edits, node graph layouts, skill replacements,
+imported animations and textures, the open mod and the view. The editor also keeps a copy by itself every minute something changed (the last 8,
+File > 自动保存的副本) and offers the latest after a crash. Opening a project never changes game files or the files it came from.
+
+A `.vfxproj` is a zip: `project.json` (`"format": "ffxiv-vfx-project"`, `"version": 1`) and the files it names under `files/`.
+CLI: `vfx project <file> [--out x.pmp]`. MCP: `vfx_save_project`, `vfx_open_project`.
+
 ## AI (MCP)
 
-`vfx mcp` runs an MCP server on stdio. Example client config: `mcp-config.example.json`.
+`vfx mcp` runs an MCP server on stdio. Example client config: `mcp-config.example.json`. While the desktop editor is open the AI works on the
+same documents, so its edits show there at once and can be undone with Ctrl+Z; `--headless` gives it a session of its own.
 Tools: `vfx_status`, `vfx_find_paths`, `vfx_exists`, `vfx_open`, `vfx_documents`, `vfx_close`,
 `vfx_inspect`, `vfx_parameter`, `vfx_set`, `vfx_undo`, `vfx_redo`, `vfx_save`, `vfx_logs`,
 `vfx_render_frame`, `vfx_render_sequence`, `vfx_character_presets`, `vfx_character`, `vfx_mod`, `vfx_skill`,
-`vfx_render_skill`.
+`vfx_render_skill`, `vfx_find_skills`, `vfx_replace_skill`, `vfx_export_mod`.
 
 The two render tools run the live-preview runtime offscreen in the MCP process (its own D3D11 device, textures
 included) and return a PNG plus particle counts, so a client can edit, look, and adjust:
@@ -140,7 +204,9 @@ Round-trip against the CN client 2026.11.03 (parse, write back, byte compare):
 | `.skp` `.pbd` | upstream verifies with ignored ranges (verified / partial) |
 | `.atch` | upstream marks verification unsupported |
 | `.kdb` | sample flagged by upstream's connection check |
-| `.pap` `.sklb` | not yet: upstream uses the game's Havok runtime; needs the standalone Havok layer |
+| `.pap` | 3223 / 3223 byte-identical (one race's action and emote files) |
+| `.sklb` | 463 / 464 byte-identical (player skeletons; one has an unknown version and is refused) |
 
-Not done yet: the remaining particle types and binders in the preview, structural edits through MCP (add/remove nodes, curve keys),
-VFX spec JSON + Blender pipeline, Havok, bridge plugin, mod export from the CLI.
+Structural edits through MCP: `vfx_add_node`, `vfx_remove_node`, `vfx_add_item`, `vfx_remove_item`, `vfx_assign`, `vfx_curve`.
+
+Exported mods, written animations and skeletons, and the bridge plugin have not been tried in the game yet.

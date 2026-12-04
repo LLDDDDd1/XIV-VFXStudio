@@ -20,7 +20,11 @@ namespace VfxEditor.Standalone.Core {
             Current?.Dispose();
             Current = mod;
             if( mod != null ) Cache = Path.Combine( Plugin.Configuration.WriteLocation, "mods", Hash( Path.GetFullPath( path ) + File.GetLastWriteTimeUtc( path ).Ticks ) );
-            // Cached textures may come from the previous mod (or the game).
+            ForgetTextures();
+        }
+
+        /// <summary>Decoded textures are cached by game path; what stands behind a path may have changed.</summary>
+        public static void ForgetTextures() {
             ( typeof( Formats.TextureFormat.TextureManager ).GetField( "Previews", BindingFlags.Instance | BindingFlags.NonPublic )?.GetValue( Plugin.TextureManager ) as System.Collections.IDictionary )?.Clear();
         }
 
@@ -38,8 +42,16 @@ namespace VfxEditor.Standalone.Core {
             return target;
         }
 
+        /// <summary>Which of the mod's files an unpacked one is; null when it is none of them.</summary>
+        public static ModPackage.Entry EntryOf( string localPath ) =>
+            Current == null || localPath == null || !Path.GetFullPath( localPath ).StartsWith( Path.GetFullPath( Cache ), StringComparison.OrdinalIgnoreCase ) ? null
+                : Current.Entries.FirstOrDefault( e => Hash( e.FilePath ) == Path.GetFileName( Path.GetDirectoryName( localPath ) ) );
+
+        /// <summary>What stands in for a game path, as a file on disk: a skill replacement, else the mod's file; null when neither.</summary>
+        public static string Resolve( string gamePath ) => SkillReplace.Resolve( gamePath ) ?? Original( gamePath );
+
         /// <summary>The mod's replacement of a game path, as a file on disk; null when it has none.</summary>
-        public static string Resolve( string gamePath ) {
+        public static string Original( string gamePath ) {
             if( Current?.Find( gamePath ) is not { } entry ) return null;
             try { return Extract( entry ); }
             catch( Exception e ) {

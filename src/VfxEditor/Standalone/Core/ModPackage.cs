@@ -89,6 +89,8 @@ namespace VfxEditor.Standalone.Core {
             return matches.FirstOrDefault( e => e.Default ) ?? matches.FirstOrDefault();
         }
 
+        public bool IsArchive => Zip != null;
+
         private byte[] TryRead( string relative ) {
             relative = relative.Replace( '\\', '/' );
             if( Zip != null ) {

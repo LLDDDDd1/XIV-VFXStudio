@@ -19,6 +19,20 @@ namespace VfxEditor.Standalone.Core {
             Scale = Vector3.Lerp( a.Scale, b.Scale, u ),
         };
 
+        /// <summary>What an additive animation turns a pose into: its transform on top, in the parent bone's frame.</summary>
+        public static BoneTransform Add( in BoneTransform pose, in BoneTransform change ) => new() {
+            Translation = change.Translation + Vector3.Transform( pose.Translation * change.Scale, change.Rotation ),
+            Rotation = change.Rotation * pose.Rotation,
+            Scale = pose.Scale * change.Scale,
+        };
+
+        /// <summary>The change that turns one pose into another.</summary>
+        public static BoneTransform Difference( in BoneTransform from, in BoneTransform to ) {
+            var rotation = Quaternion.Normalize( to.Rotation * Quaternion.Inverse( from.Rotation ) );
+            var scale = to.Scale / from.Scale;
+            return new() { Rotation = rotation, Scale = scale, Translation = to.Translation - Vector3.Transform( from.Translation * scale, rotation ) };
+        }
+
         /// <summary>Row-vector matrix (System.Numerics): scale, then rotate, then translate.</summary>
         public readonly Matrix4x4 ToMatrix() =>
             Matrix4x4.CreateScale( Scale ) * Matrix4x4.CreateFromQuaternion( Rotation ) * Matrix4x4.CreateTranslation( Translation );

@@ -58,7 +58,7 @@ namespace VfxEditor.SklbFormat {
 
         public override void Update() {
             base.Update();
-            Bones.Write( Handles );
+            // standalone: Write does it
         }
 
         public override void Write( BinaryWriter writer ) {
@@ -86,8 +86,7 @@ namespace VfxEditor.SklbFormat {
             // Reset position
             writer.BaseStream.Position = havokOffset;
 
-            var data = File.ReadAllBytes( HkxTempLocation );
-            writer.Write( data );
+            writer.Write( Bones.HavokBytes() ); // standalone
         }
 
         public override void Draw() {
@@ -98,7 +97,7 @@ namespace VfxEditor.SklbFormat {
             DrawLayers();
             DrawBones();
             DrawBoneList();
-            DrawMappings();
+            // standalone: no DrawMappings, it edits the game runtime's objects
         }
 
         private void DrawData() {

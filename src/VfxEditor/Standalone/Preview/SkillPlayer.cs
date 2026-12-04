@@ -23,30 +23,60 @@ namespace VfxEditor.Standalone.Preview {
 
         private readonly Dictionary<string, AvfxFile> Files = [];
         private readonly List<SkillTimeline.Effect> Order;
-        private int Next;
+        private readonly List<(float Start, string Path, int Index)> Sounds;
+        /// <summary>Called with every sound the skill or its effects start.</summary>
+        public Action<string, int> Heard;
+        private int Next, NextSound;
+        private PhysicsSway Sway;
+        private readonly Dictionary<AvfxRuntime, float> Ends = [];
+        private readonly List<(SkillTimeline.Summon Event, WeaponMount Mount)> Summoned = [];
 
         public SkillPlayer( SkillTimeline skill, float targetDistance = 6 ) {
             Skill = skill;
             CharacterSetup.HoldWeapon( skill.Weapon );
             Scene = new PreviewScene { TargetDistance = targetDistance };
+            Dress();
             Order = [.. skill.Effects.OrderBy( e => e.Start )];
+            Sounds = [.. skill.Sounds.OrderBy( s => s.Start )];
+            foreach( var summon in skill.Summons ) {
+                try { Summoned.Add( (summon, WeaponMounts.Mount( MdlGeometry.FromBytes( FormatRegistry.ReadBytes( summon.Model, out _ ), summon.Model ), summon.Model, CharacterSetup.Current.Race, false, summon.State )) ); }
+                catch( Exception e ) { skill.Notes.Add( $"{System.IO.Path.GetFileName( summon.Model )}: {e.Message}" ); }
+            }
             // Parse every effect up front, so playback does not stop for files.
             foreach( var path in Order.Select( e => e.Path ).Distinct() ) Load( path );
-            Pose( 0 );
+            Settle();
+        }
+
+        private void Dress() {
+            Scene.Refresh();
+            if( Skill.Actor is not { } actor || Scene.Caster.Model == actor.Model ) return;
+            Scene.Caster.SetModel( actor.Model, actor.Skeleton, actor.Skeleton.WorldMatrices() );
+            if( Dalamud.GameFileExists( actor.EidPath ) ) Scene.Caster.BindPoints = ActorRig.LoadBindPoints( actor.EidPath );
         }
 
         public void Reset() {
             Time = 0;
-            Next = 0;
+            Next = NextSound = 0;
             Effects.Clear();
+            Ends.Clear();
+            Settle();
+        }
+
+        /// <summary>Hair and clothes hang still before the skill starts.</summary>
+        private void Settle() {
+            Sway = Scene.Caster.Skeleton == null || Skill.Actor != null ? null : new PhysicsSway( Scene.Caster.Skeleton );
+            if( Sway != null && PhysicsSway.Enabled ) for( var i = 0; i < 60; i++ ) Pose( 0, true );
             Pose( 0 );
         }
 
         /// <summary>Advances one frame.</summary>
         public void Step() {
-            Scene.Refresh();
-            Pose( Time );
+            Dress();
+            Pose( Time, true );
             for( ; Next < Order.Count && Order[Next].Start <= Time; Next++ ) Start( Order[Next] );
+            for( ; NextSound < Sounds.Count && Sounds[NextSound].Start <= Time; NextSound++ ) Heard?.Invoke( Sounds[NextSound].Path, Sounds[NextSound].Index );
+            // An effect that would go on forever is told to stop when its event ends.
+            foreach( var (effect, end) in Ends.ToList() ) if( Time >= end && Ends.Remove( effect ) && effect.Endless ) effect.Fire( 0 );
             foreach( var effect in Effects ) effect.Step();
             Effects.RemoveAll( e => e.Finished );
             Time += 1;
@@ -59,7 +89,9 @@ namespace VfxEditor.Standalone.Preview {
             var origin = Actor( e.Origin, Scene.Caster );
             if( e.Part is BindType.Weapon or BindType.Offhand ) origin = origin.Weapon( e.Part == BindType.Offhand );
             var scene = new PreviewScene( origin, Actor( e.Goal, Scene.Target ), e.Scale.X, e.Rotation, e.Position );
-            Effects.Add( new AvfxRuntime( file, 1234 + Next, scene ) { Tint = e.Color } );
+            var started = new AvfxRuntime( file, 1234 + Next, scene ) { Tint = e.Color, Heard = ( path, index ) => Heard?.Invoke( path, index ) };
+            Effects.Add( started );
+            Ends[started] = e.Start + e.Length;
         }
 
         private AvfxFile Load( string path ) {
@@ -70,22 +102,47 @@ namespace VfxEditor.Standalone.Preview {
         }
 
         /// <summary>Poses the caster for a moment of the skill, easing between its stance and the animations.</summary>
-        public void Pose( float time ) {
+        public void Pose( float time, bool advance = false ) {
+            if( Skill.Actor != null ) Dress();
             var skeleton = Scene.Caster.Skeleton;
             if( skeleton == null ) return;
             var pose = Local( skeleton, Skill.Stance, Skill.Stance == null ? 0 : time % Skill.Stance.Length );
             foreach( var motion in Skill.Motions.OrderBy( m => m.Start ) ) {
                 var age = time - motion.Start;
                 if( age < 0 || age > motion.Length + BlendFrames ) continue;
-                var next = Local( skeleton, motion, Math.Min( age, motion.Length ) );
+                var next = Local( skeleton, motion, Math.Min( age, motion.Length ), pose );
                 var weight = Math.Clamp( Math.Min( motion.Start == 0 ? 1 : ( age + 1 ) / BlendFrames, 1 - ( age - motion.Length ) / BlendFrames ), 0, 1 );
                 for( var i = 0; i < pose.Length; i++ ) pose[i] = BoneTransform.Blend( pose[i], next[i], weight );
             }
-            Scene.Caster.SetPose( skeleton.WorldMatrices( pose ) );
+            foreach( var face in Skill.Faces.OrderBy( m => m.Start ) ) {
+                var age = time - face.Start;
+                if( age < 0 || age > face.Length + BlendFrames ) continue;
+                var next = ( BoneTransform[] )pose.Clone();
+                CharacterSetup.ApplyAnimation( next, skeleton, face.Clip.Animation, Math.Min( age, face.Length ) / SkillTimeline.FramesPerSecond, face.Tracks, true );
+                var weight = Math.Clamp( Math.Min( ( age + 1 ) / BlendFrames, 1 - ( age - face.Length ) / BlendFrames ), 0, 1 );
+                for( var i = 0; i < pose.Length; i++ ) pose[i] = BoneTransform.Blend( pose[i], next[i], weight );
+            }
+            if( PhysicsSway.Enabled && Sway != null ) {
+                if( advance ) Sway.Advance( pose );
+                Sway.Apply( pose );
+            }
+            var bones = skeleton.WorldMatrices( pose );
+            Scene.Caster.SetPose( bones );
+            Scene.Props.Clear();
+            foreach( var (summon, mount) in Summoned ) {
+                if( time < summon.Start || time >= summon.Start + summon.Length ) continue;
+                if( summon.Movement is { } move && mount.Skeleton != null ) {
+                    var local = ( BoneTransform[] )mount.Skeleton.ReferencePose.Clone();
+                    CharacterSetup.ApplyAnimation( local, mount.Skeleton, move.Animation, Math.Max( 0, time - move.Start ) / SkillTimeline.FramesPerSecond, mount.Skeleton, true );
+                    mount.Pose = mount.Skeleton.WorldMatrices( local );
+                }
+                var hand = skeleton.IndexOf( mount.Bone );
+                Scene.Props.Add( (mount.Model, [.. mount.Rig( 0 ).Select( r => r.Item1 * ( hand < 0 ? Matrix4x4.Identity : bones[hand] ) )]) );
+            }
         }
 
-        private static BoneTransform[] Local( HavokSkeleton skeleton, SkillTimeline.Motion motion, float frame ) {
-            var local = ( BoneTransform[] )( motion == null ? PreviewScene.ActorIdle ?? skeleton.ReferencePose : skeleton.ReferencePose ).Clone();
+        private BoneTransform[] Local( HavokSkeleton skeleton, SkillTimeline.Motion motion, float frame, BoneTransform[] under = null ) {
+            var local = ( BoneTransform[] )( motion == null ? Skill.Actor == null && PreviewScene.ActorIdle != null ? PreviewScene.ActorIdle : skeleton.ReferencePose : motion.Clip.Animation.Additive && under != null ? under : skeleton.ReferencePose ).Clone();
             if( motion != null ) CharacterSetup.ApplyAnimation( local, skeleton, motion.Clip.Animation, ( motion.From + frame * motion.Speed ) / SkillTimeline.FramesPerSecond, motion.Tracks, motion.OwnRace );
             return local;
         }

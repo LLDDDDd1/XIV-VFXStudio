@@ -118,6 +118,9 @@ namespace VfxEditor.Standalone.Preview {
         private static bool Exists( string path ) => Overlay.ContainsKey( path ) || Dalamud.GameFileExists( path );
         private static byte[] ReadGame( string path ) => Overlay.TryGetValue( path, out var data ) ? data : Dalamud.DataManager?.GetFile( path )?.Data;
 
+        /// <summary>A character file as the base mods have it, else the game; null when there is none.</summary>
+        public static byte[] ReadCharacterFile( string path ) => SkillReplace.Resolve( path ) is { } file ? System.IO.File.ReadAllBytes( file ) : Exists( path ) ? ReadGame( path ) : null;
+
         /// <summary>A race and the ones it borrows from, nearest first.</summary>
         public static IEnumerable<string> Ancestry( string race ) {
             for( var r = race; r != null; r = Deformer?.Parent( r ) ) yield return r;
@@ -265,7 +268,11 @@ namespace VfxEditor.Standalone.Preview {
                 try {
                     Skeleton = LoadSkeleton( Race );
                     if( Skeleton != null ) {
-                        foreach( var (slot, part) in sources ) if( PartialSkeleton( Race, slot, part.Path ) is { } partial ) Skeleton = Skeleton.Merge( partial );
+                        FaceSkeleton = null;
+                        foreach( var (slot, part) in sources ) if( PartialSkeleton( Race, slot, part.Path ) is { } partial ) {
+                            Skeleton = Skeleton.Merge( partial );
+                            if( slot == EquipSlot.Face ) FaceSkeleton = partial;
+                        }
                         bind = pose = Skeleton.WorldMatrices();
                         // Parts exported by other tools have no weights here and stay in bind pose, so the rest does too.
                         var rigged = loaded.All( x => x.Key is EquipSlot.MainHand or EquipSlot.OffHand || x.Value.Skin.Count > 0 );
@@ -306,6 +313,7 @@ namespace VfxEditor.Standalone.Preview {
 
         /// <summary>Base skeleton of a race, following the body ancestor chain when a race has none of its own.</summary>
         public static HavokSkeleton LoadSkeleton( string race, bool vanilla = false ) {
+            if( !Creature.IsHuman( race ) ) return Creature.LoadSkeleton( race );
             for( var r = race; r != null; r = Deformer?.Parent( r ) ) {
                 var path = $"chara/human/{r}/skeleton/base/b0001/skl_{r}b0001.sklb";
                 if( vanilla ? Dalamud.GameFileExists( path ) : Exists( path ) )
@@ -336,10 +344,14 @@ namespace VfxEditor.Standalone.Preview {
                 var i = bone < tracks.Count ? skeleton.IndexOf( tracks.Names[bone] ) : -1;
                 if( i < 0 ) continue;
                 // Another race's animation lends its rotations and movement; bone lengths stay this race's.
+                if( animation.Additive ) { local[i] = BoneTransform.Add( local[i], sample[n] ); continue; }
                 if( !ownRace ) sample[n].Translation += skeleton.ReferencePose[i].Translation - tracks.ReferencePose[bone].Translation;
                 local[i] = sample[n];
             }
         }
+
+        /// <summary>The preview character's face bones, which facial animations are numbered by; its source names the face.</summary>
+        public static HavokSkeleton FaceSkeleton { get; private set; }
 
         private static readonly Regex PartId = new( @"c\d{4}([fhe])(\d{4})_\w+\.mdl$", RegexOptions.IgnoreCase );
 

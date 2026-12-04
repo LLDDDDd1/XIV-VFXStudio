@@ -63,6 +63,15 @@ namespace VfxEditor.AvfxFormat {
             EffectorSelect = new AvfxNodeSelect<AvfxEffector>( Timeline, "Target Effector", Timeline.NodeGroups.Effectors, EffectorIdx );
         }
 
+        // standalone: a copy for the same timeline, pointing at the same nodes
+        public AvfxTimelineItem Copy() {
+            using var stream = new MemoryStream();
+            Write( new BinaryWriter( stream ) );
+            var copy = new AvfxTimelineItem( Timeline, true, stream.ToArray() );
+            foreach( var select in new AvfxNodeSelect[] { copy.BinderSelect, copy.EmitterSelect, copy.EffectorSelect } ) select.Initialize();
+            return copy;
+        }
+
         public void Write( BinaryWriter writer ) => AvfxBase.WriteNested( writer, Parsed );
 
         public override void Draw() {

@@ -31,6 +31,13 @@ namespace VfxEditor.AvfxFormat {
             CommandManager.Add( new UiTimelineItemDragCommand( item, prevStart, start, prevEnd, end ) );
         }
 
+        // standalone: copying with Shift+D
+        protected override ICommand CopyCommand( AvfxTimelineItem item, System.Action<AvfxTimelineItem> made ) {
+            var copy = item.Copy();
+            made( copy );
+            return Standalone.Core.EffectBatch.AddItem( Timeline, copy );
+        }
+
         public override void OnDoubleClick( AvfxTimelineItem item ) {
             AvfxFile.SelectItem( Timeline.File.EmitterView, item.Emitter );
         }

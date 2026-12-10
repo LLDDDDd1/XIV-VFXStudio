@@ -31,16 +31,16 @@ namespace VfxEditor.AvfxFormat {
             I3 = i3;
         }
 
-        public AvfxIndex( BinaryReader reader ) {
-            I1 = reader.ReadInt16();
-            I2 = reader.ReadInt16();
-            I3 = reader.ReadInt16();
+        public AvfxIndex( BinaryReader reader ) { // standalone: unsigned, for models over 32767 vertices
+            I1 = reader.ReadUInt16();
+            I2 = reader.ReadUInt16();
+            I3 = reader.ReadUInt16();
         }
 
         public void Write( BinaryWriter writer ) {
-            writer.Write( ( short )I1 );
-            writer.Write( ( short )I2 );
-            writer.Write( ( short )I3 );
+            writer.Write( ( ushort )I1 );
+            writer.Write( ( ushort )I2 );
+            writer.Write( ( ushort )I3 );
         }
     }
 }

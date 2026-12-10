@@ -48,10 +48,20 @@ internal static unsafe class Fonts {
 }
 
 /// <summary>Dark theme close to Dalamud's default so upstream colours read the same.</summary>
-internal static class Style {
-    public static void Apply( float scale ) {
-        ImGui.StyleColorsDark();
+internal static unsafe class Style {
+    private static ImGuiStyle? Fresh;
+
+    public static void Apply( float scale, bool docked = false ) {
         var style = ImGui.GetStyle();
+        // Scaling adds up, so every look starts from the untouched style.
+        Fresh ??= *style.Handle;
+        *style.Handle = Fresh.Value;
+        ImGui.StyleColorsDark();
+        if( docked ) {
+            Docked( style );
+            style.ScaleAllSizes( scale );
+            return;
+        }
         style.WindowRounding = 4;
         style.ChildRounding = 3;
         style.FrameRounding = 3;
@@ -87,5 +97,51 @@ internal static class Style {
         c[( int )ImGuiCol.MenuBarBg] = new Vector4( 0.12f, 0.12f, 0.13f, 1f );
 
         style.ScaleAllSizes( scale );
+    }
+
+    /// <summary>Flat greys in the manner of Blender, one accent, tighter rows.</summary>
+    private static void Docked( ImGuiStylePtr style ) {
+        style.WindowRounding = style.ChildRounding = 0;
+        style.FrameRounding = style.GrabRounding = style.TabRounding = 4;
+        style.PopupRounding = style.ScrollbarRounding = 5;
+        style.WindowPadding = new Vector2( 8, 7 );
+        style.FramePadding = new Vector2( 7, 3 );
+        style.ItemSpacing = new Vector2( 6, 4 );
+        style.ItemInnerSpacing = new Vector2( 6, 4 );
+        style.IndentSpacing = 16;
+        style.ScrollbarSize = 11;
+        style.GrabMinSize = 9;
+        style.WindowBorderSize = style.FrameBorderSize = style.TabBorderSize = 0;
+        style.PopupBorderSize = 1;
+        style.DockingSeparatorSize = 2;
+        style.TabBarOverlineSize = 0;
+
+        static Vector4 Grey( float v, float a = 1 ) => new( v, v, v * 1.02f, a );
+        var accent = Gui.Accent;
+        var bright = new Vector4( 0.36f, 0.55f, 0.82f, 1 );
+        void Set( Vector4 color, params ImGuiCol[] parts ) { foreach( var part in parts ) ImGui.GetStyle().Colors[( int )part] = color; }
+        Set( Grey( 0.88f ), ImGuiCol.Text, ImGuiCol.CheckMark );
+        Set( Grey( 0.52f ), ImGuiCol.TextDisabled );
+        Set( Grey( 0.19f ), ImGuiCol.WindowBg );
+        Set( Grey( 0, 0 ), ImGuiCol.ChildBg );
+        Set( Grey( 0.13f, 0.99f ), ImGuiCol.PopupBg );
+        Set( Grey( 0.10f ), ImGuiCol.MenuBarBg, ImGuiCol.TitleBg, ImGuiCol.TitleBgActive, ImGuiCol.TitleBgCollapsed, ImGuiCol.DockingEmptyBg, ImGuiCol.Separator );
+        Set( Grey( 0.30f, 0.6f ), ImGuiCol.Border );
+        Set( Grey( 0.13f ), ImGuiCol.FrameBg );
+        Set( Grey( 0.17f ), ImGuiCol.FrameBgHovered );
+        Set( Grey( 0.21f ), ImGuiCol.FrameBgActive );
+        Set( Grey( 0.30f ), ImGuiCol.Button );
+        Set( Grey( 0.37f ), ImGuiCol.ButtonHovered );
+        Set( accent, ImGuiCol.ButtonActive, ImGuiCol.SliderGrab, ImGuiCol.TextSelectedBg, ImGuiCol.HeaderActive, ImGuiCol.DockingPreview );
+        Set( bright, ImGuiCol.SliderGrabActive, ImGuiCol.SeparatorHovered, ImGuiCol.SeparatorActive, ImGuiCol.ResizeGripActive, ImGuiCol.NavCursor );
+        Set( new Vector4( 0.24f, 0.33f, 0.46f, 1 ), ImGuiCol.Header );
+        Set( Grey( 0.28f ), ImGuiCol.HeaderHovered );
+        Set( Grey( 0.10f ), ImGuiCol.Tab, ImGuiCol.TabDimmed );
+        Set( Grey( 0.26f ), ImGuiCol.TabHovered );
+        Set( Grey( 0.19f ), ImGuiCol.TabSelected, ImGuiCol.TabDimmedSelected );
+        Set( Grey( 0, 0 ), ImGuiCol.ScrollbarBg, ImGuiCol.ResizeGrip );
+        Set( Grey( 0.32f ), ImGuiCol.ScrollbarGrab );
+        Set( Grey( 0.40f ), ImGuiCol.ScrollbarGrabHovered, ImGuiCol.ScrollbarGrabActive );
+        Set( Grey( 0.14f ), ImGuiCol.TableHeaderBg );
     }
 }

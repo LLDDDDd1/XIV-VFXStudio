@@ -45,5 +45,8 @@ It works next to this add-on:
 Only `model` is required. Times are frames at 30 per second; an element's keys count from its own start. Metres, Y up, +Z ahead. Every
 channel takes one value or a list of keys. `rotation` is in degrees (applied Z, X, Y), or give `quaternion`. `texture` is a PNG / DDS /
 ATEX next to the file or a game path. `blend` is any of the game's draw modes. `bind.point` is 0 (the feet), `"ground"` or a bind point id.
+`mask` is a second texture that thins the first (its alpha counts); it reads the mesh's second UVs and `maskScroll` moves it. With `"bind": { "to": "caster", "point": 33, "travel": 9 }`
+the element flies from the caster's point to the middle of the target in that many frames, whatever the distance. `priority` decides what is drawn over what (0 to 15, higher is later, 2 without it), `life` is how long each copy lasts when that is not the whole element.
+`sound` (a game .scd, with `soundNumber`) plays when the element starts; replacing a skill's effect silences the skill unless its sound is taken over.
 `count` and `interval` repeat the element; with `emitFrom` (a mesh) the copies appear at its vertices and leave at `speed` metres per frame.
 `look` (`"vfx/….avfx#3"`) takes the material of a game effect's particle instead of `texture`; with `"proxy": true` the whole particle, so `model` is not needed. `vfx spec <effect.avfx> --out x.json` writes this format.

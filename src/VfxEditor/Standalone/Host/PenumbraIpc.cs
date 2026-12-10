@@ -29,8 +29,9 @@ namespace VfxEditor.Interop.Penumbra {
         private static string FindConfig() {
             var appData = Environment.GetFolderPath( Environment.SpecialFolder.ApplicationData );
             foreach( var launcher in new[] { "XIVLauncherCN", "XIVLauncher" } ) {
-                var path = Path.Combine( appData, launcher, "pluginConfigs", "Penumbra.json" );
-                if( File.Exists( path ) ) return path;
+                // Newer Penumbra keeps it in a folder of its own
+                foreach( var path in new[] { Path.Combine( appData, launcher, "pluginConfigs", "Penumbra", "config", "penumbra.json" ), Path.Combine( appData, launcher, "pluginConfigs", "Penumbra.json" ) } )
+                    if( File.Exists( path ) ) return path;
             }
             return null;
         }

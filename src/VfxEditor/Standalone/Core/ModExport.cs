@@ -26,6 +26,7 @@ namespace VfxEditor.Standalone.Core {
             public List<ModChecks.Issue> Issues = [];
             public List<string> Files = [];     // game paths written
             public List<string> Included = [];  // files of the open mod taken along because the others need them
+            public List<string> Settings = [];  // changes to the game's tables that go along
             public bool Ok => Issues.All( i => !i.Error );
         }
 
@@ -85,6 +86,9 @@ namespace VfxEditor.Standalone.Core {
             var known = all.Select( i => i.GamePath ).ToHashSet();
             foreach( var item in all ) result.Issues.AddRange( ModChecks.Check( item.GamePath, item.Data, p => known.Contains( p ) || InGame( p ) || source?.Find( p ) != null ) );
             result.Files = [.. all.Select( i => i.GamePath )];
+            // A copy of a mod has its own already; only what is new to it needs them.
+            var settings = GearSettings.For( result.Files.Where( f => source == null || source.Find( f ) == null ), source ?? EffectMod.Current, result.Issues );
+            result.Settings = [.. settings.Select( GearSettings.Describe )];
             if( !result.Ok || checkOnly ) return result;
 
             var full = Path.GetFullPath( output );
@@ -97,8 +101,8 @@ namespace VfxEditor.Standalone.Core {
             try {
                 // Option folders of the open mod stay as they are.
                 var first = 1 + ( source?.Entries.Select( e => e.FilePath.Split( '/' ) is ["options", var n, ..] && int.TryParse( n, out var i ) ? i : 0 ).DefaultIfEmpty( 0 ).Max() ?? 0 );
-                if( source != null ) WriteCopy( temp, source, info, items, first );
-                else WriteNew( temp, info, all, first );
+                if( source != null ) WriteCopy( temp, source, info, items, first, settings );
+                else WriteNew( temp, info, all, first, settings );
                 Verify( temp, all, source == null, first );
                 File.Move( temp, full, overwrite );
             }
@@ -124,13 +128,13 @@ namespace VfxEditor.Standalone.Core {
 
         private static JObject Files( IEnumerable<Item> items, List<Item> all, int first ) => new( items.Select( i => new JProperty( i.GamePath, Packed( i, all, first ).Replace( '/', '\\' ) ) ) );
 
-        private static void WriteNew( string path, Info info, List<Item> items, int first ) {
+        private static void WriteNew( string path, Info info, List<Item> items, int first, List<JObject> settings ) {
             using var zip = ZipFile.Open( path, ZipArchiveMode.Create );
             Write( zip, "meta.json", new JObject {
                 ["FileVersion"] = 3, ["Name"] = info.Name, ["Author"] = info.Author, ["Description"] = info.Description, ["Version"] = string.IsNullOrWhiteSpace( info.Version ) ? "1.0.0" : info.Version, ["Website"] = "", ["ModTags"] = new JArray(),
             } );
             Write( zip, "default_mod.json", new JObject {
-                ["Version"] = 0, ["Files"] = Files( items.Where( i => i.Option.Length == 0 ), items, first ), ["FileSwaps"] = new JObject(), ["Manipulations"] = new JArray(),
+                ["Version"] = 0, ["Files"] = Files( items.Where( i => i.Option.Length == 0 ), items, first ), ["FileSwaps"] = new JObject(), ["Manipulations"] = new JArray( settings ),
             } );
             var number = 0;
             foreach( var group in Groups( items ) ) Write( zip, GroupFile( ++number, group.Key ), NewGroup( group, items, first, number, false ) );
@@ -187,7 +191,7 @@ namespace VfxEditor.Standalone.Core {
             }
         }
 
-        private static void WriteCopy( string path, ModPackage source, Info info, List<Item> items, int first ) {
+        private static void WriteCopy( string path, ModPackage source, Info info, List<Item> items, int first, List<JObject> settings ) {
             if( source.IsArchive ) File.Copy( source.Source, path, true );
             else ZipFile.CreateFromDirectory( source.Source, path );
             using var zip = ZipFile.Open( path, ZipArchiveMode.Update );
@@ -232,6 +236,7 @@ namespace VfxEditor.Standalone.Core {
                 var defaults = inMeta ? ( JObject )meta["DefaultData"] : Json( "default_mod.json" ) ?? new JObject { ["Version"] = 0 };
                 if( defaults["Files"] is not JObject list ) defaults["Files"] = list = new JObject();
                 foreach( var item in added ) list[item.GamePath] = Packed( item.GamePath ).Replace( '/', '\\' );
+                if( settings.Count > 0 ) defaults["Manipulations"] = new JArray( ( defaults["Manipulations"] as JArray ?? [] ).Concat( settings ) );
                 if( !inMeta ) Replace( "default_mod.json", new UTF8Encoding( false ).GetBytes( defaults.ToString( Formatting.Indented ) ) );
             }
             // Groups are files of their own, or in meta.json in newer mods.

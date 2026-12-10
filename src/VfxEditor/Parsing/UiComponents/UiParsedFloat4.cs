@@ -36,7 +36,7 @@ namespace VfxEditor.Parsing {
             }
 
             var value = Value;
-            if( ImGui.InputFloat4( UiText.Label( Name ), ref value, format: HighPrecision ? UiUtils.HIGH_PRECISION_FORMAT : "%.3f" ) ) {
+            if( Standalone.Editor.Scrub.Float4( UiText.Label( Name ), ref value, HighPrecision ? UiUtils.HIGH_PRECISION_FORMAT : "%.3f" ) /* standalone: dragged */ ) {
                 CommandManager.Add( new CompoundCommand( [
                      new ParsedSimpleCommand<float>( P1, value.X ),
                      new ParsedSimpleCommand<float>( P2, value.Y ),

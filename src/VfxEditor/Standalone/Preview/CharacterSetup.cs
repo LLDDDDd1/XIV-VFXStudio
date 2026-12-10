@@ -273,6 +273,11 @@ namespace VfxEditor.Standalone.Preview {
                             Skeleton = Skeleton.Merge( partial );
                             if( slot == EquipSlot.Face ) FaceSkeleton = partial;
                         }
+                        // Skeletons open in the editor (a mod's cape or tail bones) join in, so their physics can be watched
+                        foreach( var extra in Opened() ) {
+                            try { Skeleton = Skeleton.Merge( extra ); }
+                            catch( Exception e ) { errors.Add( $"{System.IO.Path.GetFileName( extra.Source )}: {e.Message}" ); }
+                        }
                         bind = pose = Skeleton.WorldMatrices();
                         // Parts exported by other tools have no weights here and stay in bind pose, so the rest does too.
                         var rigged = loaded.All( x => x.Key is EquipSlot.MainHand or EquipSlot.OffHand || x.Value.Skin.Count > 0 );
@@ -310,6 +315,9 @@ namespace VfxEditor.Standalone.Preview {
 
         /// <summary>The character's skeleton (bind pose), or null when there is no game data.</summary>
         [JsonIgnore] public static HavokSkeleton Skeleton { get; private set; }
+
+        /// <summary>Partial skeletons open in the skeleton editor (not a race's base one).</summary>
+        public static Func<IEnumerable<HavokSkeleton>> Opened = () => [];
 
         /// <summary>Base skeleton of a race, following the body ancestor chain when a race has none of its own.</summary>
         public static HavokSkeleton LoadSkeleton( string race, bool vanilla = false ) {
@@ -366,17 +374,21 @@ namespace VfxEditor.Standalone.Preview {
                 ("e", EquipSlot.Body) => ("extra_top", "top", "t"),
                 _ => default,
             };
-            if( table == null || !Dalamud.GameFileExists( $"chara/xls/charadb/{table}.est" ) ) return null;
-            var est = Dalamud.DataManager.GetFile( $"chara/xls/charadb/{table}.est" ).Data;
-            var count = BitConverter.ToInt32( est, 0 );
-            int set = int.Parse( m.Groups[2].Value ), raceId = int.Parse( race.AsSpan( 1 ) );
-            for( var i = 0; i < count; i++ ) {
-                if( BitConverter.ToUInt16( est, 4 + i * 4 ) != set || BitConverter.ToUInt16( est, 6 + i * 4 ) != raceId ) continue;
-                var id = BitConverter.ToUInt16( est, 4 + count * 4 + i * 2 );
+            if( table == null ) return null;
+            var set = int.Parse( m.Groups[2].Value );
+            foreach( var (_, _, id) in Extra( table ).Where( e => e.Set == set && e.Race == race ) ) {
                 var path = $"chara/human/{race}/skeleton/{folder}/{prefix}{id:0000}/skl_{race}{prefix}{id:0000}.sklb";
                 return Exists( path ) ? HavokSkeleton.FromSklb( ReadGame( path ), path ) : null;
             }
             return null;
+        }
+
+        /// <summary>The game's table of which models bring bones of their own.</summary>
+        public static IEnumerable<(int Set, string Race, int Skeleton)> Extra( string table ) {
+            if( !Dalamud.GameFileExists( $"chara/xls/charadb/{table}.est" ) ) yield break;
+            var est = Dalamud.DataManager.GetFile( $"chara/xls/charadb/{table}.est" ).Data;
+            var count = BitConverter.ToInt32( est, 0 );
+            for( var i = 0; i < count; i++ ) yield return (BitConverter.ToUInt16( est, 4 + i * 4 ), $"c{BitConverter.ToUInt16( est, 6 + i * 4 ):0000}", BitConverter.ToUInt16( est, 4 + count * 4 + i * 2 ));
         }
 
         // Where bones the skeleton lacks (gear physics bones without a table entry) are attached.
@@ -455,11 +467,26 @@ namespace VfxEditor.Standalone.Preview {
 
         public static void Save() {
             try {
-                File.WriteAllText( ConfigPath, JsonConvert.SerializeObject( Current, Formatting.Indented ) );
+                File.WriteAllText( ConfigPath, JsonConvert.SerializeObject( Own ?? Current, Formatting.Indented ) );
             }
             catch( Exception e ) {
                 Dalamud.Error( e, "Could not save the preview character setup" );
             }
+        }
+
+        private static CharacterSetup Own; // the user's, while another is shown
+
+        /// <summary>Shows another character for a while; the user's is kept and is the one that gets saved.</summary>
+        public static void Borrow( CharacterSetup shown ) {
+            Own ??= Current;
+            Current = shown;
+            Current.Apply();
+        }
+
+        public static void GiveBack() {
+            if( Own == null ) return;
+            (Current, Own) = (Own, null);
+            Current.Apply();
         }
 
         public static void Set( CharacterSetup setup ) {

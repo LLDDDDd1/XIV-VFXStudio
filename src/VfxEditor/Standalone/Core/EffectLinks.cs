@@ -56,6 +56,7 @@ namespace VfxEditor.Standalone.Core {
                 case AvfxTimeline t:
                     yield return new( "发射器 Emitter", n => n is AvfxEmitter, [.. t.Items.Where( i => i.EmitterSelect.Selected != null ).Select( i => (( AvfxNode )i.EmitterSelect.Selected, ( Action )( () => Do( new UiTimelineItemRemoveCommand( t.ItemSplit, i ) ) )) )], n => AddItem( t, i => Select( i.EmitterSelect, n ) ), false );
                     yield return new( "效果器 Effector", n => n is AvfxEffector, [.. t.Items.Where( i => i.EffectorSelect.Selected != null ).Select( i => (( AvfxNode )i.EffectorSelect.Selected, ( Action )( () => Do( new UiTimelineItemRemoveCommand( t.ItemSplit, i ) ) )) )], n => AddItem( t, i => Select( i.EffectorSelect, n ) ), false );
+                    yield return Pick( "绑定点 Binder", t.BinderSelect );
                     break;
                 case AvfxEmitter e:
                     yield return Children( "粒子 Particle", e.Particles, e.ParticleSplit, i => i.ParticleSelect );

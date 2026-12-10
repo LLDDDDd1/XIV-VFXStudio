@@ -1,4 +1,5 @@
 using Dalamud.Interface.Textures;
+using Dalamud.Interface.Utility;
 using Dalamud.Interface.Textures.TextureWraps;
 using Lumina;
 using Lumina.Data;
@@ -144,9 +145,11 @@ namespace VfxEditor {
         public Func<global::Dalamud.Game.ClientState.Keys.VirtualKey, bool> Query = _ => false;
         public bool this[global::Dalamud.Game.ClientState.Keys.VirtualKey key] => Query( key );
         public void ClearAll() { }
-        public bool IsVirtualKeyValid( global::Dalamud.Game.ClientState.Keys.VirtualKey key ) => true;
+        /// <summary>Keys that ImGui knows too: the others cannot be asked about and would stop the program.</summary>
+        public bool IsVirtualKeyValid( global::Dalamud.Game.ClientState.Keys.VirtualKey key ) =>
+            ImGuiHelpers.VirtualKeyToImGuiKey( key ) != Hexa.NET.ImGui.ImGuiKey.None;
         public IEnumerable<global::Dalamud.Game.ClientState.Keys.VirtualKey> GetValidVirtualKeys() =>
-            (global::Dalamud.Game.ClientState.Keys.VirtualKey[])Enum.GetValues( typeof( global::Dalamud.Game.ClientState.Keys.VirtualKey ) );
+            System.Linq.Enumerable.Distinct( System.Linq.Enumerable.Where( Enum.GetValues<global::Dalamud.Game.ClientState.Keys.VirtualKey>(), IsVirtualKeyValid ) );
     }
 
     public sealed class StandaloneObjectTable {

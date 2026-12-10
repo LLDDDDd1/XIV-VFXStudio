@@ -15,10 +15,11 @@ namespace VfxEditor.Localization {
 
         public static string Text(string english) {
             if(string.IsNullOrEmpty(english) || Chinese.IsMatch(english) || english.StartsWith("##", StringComparison.Ordinal)) return english;
-            if(Cache.TryGetValue(english, out var cached)) return cached;
+            if(Cache.TryGetValue(english, out var cached)) return Standalone.Gui.Upstream(cached, english); // standalone: one language at a time
             var trimmed = english.Trim();
             string translated;
-            if(Phrases.TryGetValue(trimmed, out var phrase)) translated = phrase;
+            if(Standalone.UiPhrases.Find(trimmed) is { } human) translated = human; // standalone: VFXEditorNA's translation and ours first
+            else if(Phrases.TryGetValue(trimmed, out var phrase)) translated = phrase;
             else {
                 // Keep file paths, URIs, hexadecimal values and arbitrary asset names intact.
                 if(trimmed.Contains('/') || trimmed.Contains('\\') || trimmed.Contains("##", StringComparison.Ordinal) || trimmed.Length > 100) return english;
@@ -30,11 +31,13 @@ namespace VfxEditor.Localization {
                         return part.Value;
                     });
                 });
-                if(!replaced) return english;
+                if(!replaced) { // standalone: whole phrases may be known where no word is
+                    if(Standalone.UiPhrases.Find(english) is not { } known) return english;
+                    translated = known;
+                }
             }
-            var result = translated + " / " + english;
-            if(Cache.Count < 4096) Cache.TryAdd(english, result);
-            return result;
+            if(Cache.Count < 4096) Cache.TryAdd(english, translated);
+            return Standalone.Gui.Upstream(translated, english); // standalone
         }
 
         public static string Label(string english) {

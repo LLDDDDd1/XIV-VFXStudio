@@ -23,6 +23,9 @@ namespace VfxEditor.Standalone.Preview {
         public static Vector3 Wind;
 
         private const float Step60 = 1f / 60;
+        // How much of a correction the upper end of a segment takes. In the game a lower bone's cone moves the bone above it too
+        // (measured there on c…t6242: 1.3 and 6 degrees above for 6 and 26 below); about this gives the same.
+        private const float Back = 0.2f;
 
         private sealed class Chain {
             public Vector3[] Position, Previous;
@@ -50,7 +53,52 @@ namespace VfxEditor.Standalone.Preview {
                 try { if( CharacterSetup.ReadCharacterFile( path ) is { } data ) Files.Add( (path, ( PhybFile )FormatRegistry.Parse( data, path, verify: false )) ); }
                 catch( Exception e ) { Dalamud.Error( e, $"Could not read {path}" ); }
             }
+            // Physics files open in the editor move whatever bones of theirs the character has, whatever they are called
+            foreach( var (path, file) in Opened() ) Add( path, file );
         }
+
+        /// <summary>Physics files open in the editor, with where they came from.</summary>
+        public static Func<IEnumerable<(string Path, PhybFile File)>> Opened = () => [];
+
+        /// <summary>For looking at a file whose name does not say whose it is.</summary>
+        public void Add( string path, PhybFile file ) {
+            if( !Files.Any( f => SameName( f.Path, path ) ) ) Files.Add( (path, file) );
+        }
+
+        private static bool SameName( string a, string b ) => System.IO.Path.GetFileName( a ).Equals( System.IO.Path.GetFileName( b ), StringComparison.OrdinalIgnoreCase );
+
+        // ===== To be drawn =====
+
+        public sealed record Strand( PhybSimulator Simulator, PhybChain Chain, Vector3[] Points );
+        public sealed record Solid( string Name, object Part, Obstacle Shape, bool Own );
+
+        /// <summary>The other physics files loaded with one: a hair's chains may be kept off shapes the body's file names.</summary>
+        public List<PhybFile> Others( string path ) => [.. Files.Where( f => !SameName( f.Path, path ) ).Select( f => OpenFile?.Invoke( f.Path ) ?? f.File )];
+
+        /// <summary>A file's chains and everything they may bump into, where they are now.</summary>
+        public (List<Strand> Strands, List<Solid> Solids) Shapes( string path ) {
+            var strands = new List<Strand>();
+            var solids = new List<Solid>();
+            foreach( var (at, parsed) in Files.Where( f => SameName( f.Path, path ) ) ) {
+                var file = OpenFile?.Invoke( at ) ?? parsed;
+                foreach( var simulator in file.Simulation.Simulators ) foreach( var chain in simulator.Chains ) if( States.TryGetValue( chain, out var state ) ) strands.Add( new( simulator, chain, state.Position ) );
+                if( Last == null ) continue;
+                var used = file.Simulation.Simulators.SelectMany( s => s.CollisionObjects ).ToList();
+                bool Inside( string name ) => used.Find( u => u.CollisionName.Value == name )?.Type.Value == CollisionType.Inside;
+                void Add( string name, object part, bool own ) { if( ShapeOf( Skeleton, Others( path ).Prepend( file ), name, Inside( name ), Last ) is { } shape ) solids.Add( new( name, part, shape, own ) ); }
+                foreach( var c in file.Collision.Capsules ) Add( c.Name.Value, c, true );
+                foreach( var c in file.Collision.Spheres ) Add( c.Name.Value, c, true );
+                foreach( var c in file.Collision.NormalPlanes ) Add( c.Name.Value, c, true );
+                foreach( var name in used.Select( u => u.CollisionName.Value ).Distinct().Where( n => !solids.Any( s => s.Name == n ) ).ToList() ) Add( name, null, false );
+            }
+            return (strands, solids);
+        }
+
+        /// <summary>Where a bone is now.</summary>
+        public Matrix4x4 Bone( string name ) => Last != null && Skeleton.IndexOf( name ) is var i and >= 0 ? Last[i] : Matrix4x4.Identity;
+
+        /// <summary>A point someone is pulling at.</summary>
+        public (PhybChain Chain, int Node, Vector3 To)? Held;
 
         public int Chains => Files.Sum( f => f.File.Simulation.Simulators.Sum( s => s.Chains.Count ) );
 
@@ -90,7 +138,7 @@ namespace VfxEditor.Standalone.Preview {
             bones[i] >= 0 ? pose[bones[i]].Translation : Vector3.Transform( chain.LastBoneOffset.Value, pose[bones[i - 1]] );
 
         private void Simulate( PhybFile file, PhybSimulator simulator, List<Link> links, Matrix4x4[] before, Matrix4x4[] now, BoneTransform[] local ) {
-            var obstacles = simulator.CollisionObjects.Take( 32 ).Select( o => ObstacleOf( file, o.CollisionName.Value, o.Type.Value == CollisionType.Inside, now ) ).ToList();
+            var obstacles = simulator.CollisionObjects.Take( 32 ).Select( o => ShapeOf( Skeleton, Files.Select( f => OpenFile?.Invoke( f.Path ) ?? f.File ).Where( f => f != file ).Prepend( file ), o.CollisionName.Value, o.Type.Value == CollisionType.Inside, now ) ).ToList();
             var wind = simulator.Params.Wind.Value + Wind;
             for( var half = 1; half <= 2; half++ ) {
                 foreach( var (chain, bones, state, _) in links.OfType<Link>() ) {
@@ -107,6 +155,7 @@ namespace VfxEditor.Standalone.Preview {
                         state.Previous[i] = state.Position[i];
                         state.Position[i] += move + simulator.Params.Gravity.Value * node.GravityScale.Value * ( Step60 * Step60 );
                         state.Position[i] = Vector3.Lerp( state.Position[i], Goal( i ), Math.Clamp( node.AttractByAnimation.Value, 0, 1 ) );
+                        if( Held is { } held && held.Chain == chain && held.Node == i ) state.Position[i] = state.Previous[i] = held.To;
                     }
                 }
                 for( var loop = 0; loop < Math.Clamp( ( int )simulator.Params.ConstraintLoop.Value, 1, 8 ); loop++ ) {
@@ -114,7 +163,10 @@ namespace VfxEditor.Standalone.Preview {
                     Connect( simulator, links, obstacles );
                     foreach( var (chain, _, state, _) in links.OfType<Link>() ) for( var i = 1; i < state.Position.Length; i++ ) for( var o = 0; o < obstacles.Count; o++ )
                         if( ( chain.Nodes[i].CollisionFlag.Value & 1u << o ) != 0 ) state.Position[i] += Push( obstacles[o], state.Position[i], state.Position[i], chain.Nodes[i].Radius.Value, out var _ );
-                    foreach( var (chain, bones, state, length) in links.OfType<Link>() ) Constrain( chain, bones, state, length, local, now );
+                    foreach( var (chain, bones, state, length) in links.OfType<Link>() ) {
+                        Constrain( chain, bones, state, length, local, now, Back );
+                        Constrain( chain, bones, state, length, local, now, 0 );
+                    }
                 }
             }
             foreach( var link in links.OfType<Link>() ) Finish( link, local, now );
@@ -151,7 +203,7 @@ namespace VfxEditor.Standalone.Preview {
         }
 
         /// <summary>Segments keep their length and stay inside each node's cone, which turns with the chain above it.</summary>
-        private void Constrain( PhybChain chain, int[] bones, Chain state, float[] length, BoneTransform[] local, Matrix4x4[] now ) {
+        private void Constrain( PhybChain chain, int[] bones, Chain state, float[] length, BoneTransform[] local, Matrix4x4[] now, float back ) {
             var parent = Parent( bones[0], now );
             for( var i = 0; i < bones.Length - 1; i++ ) {
                 var node = chain.Nodes[i];
@@ -164,6 +216,9 @@ namespace VfxEditor.Standalone.Preview {
                     var angle = MathF.Acos( Math.Clamp( Vector3.Dot( axis, direction ), -1, 1 ) );
                     if( angle > node.ConeMaxAngle.Value ) direction = Vector3.Transform( axis, Quaternion.Slerp( Quaternion.Identity, Between( axis, direction ), node.ConeMaxAngle.Value / angle ) );
                 }
+                // What a segment lacks is made up at both ends, so a bone also moves the one above it.
+                var lacks = state.Position[i] + direction * length[i + 1] - state.Position[i + 1];
+                if( i > 0 && back > 0 ) state.Position[i] -= lacks * back;
                 state.Position[i + 1] = state.Position[i] + direction * length[i + 1];
                 var along = bones[i + 1] >= 0 ? local[bones[i + 1]].Translation : chain.LastBoneOffset.Value;
                 var turn = Between( along, Vector3.TransformNormal( direction, Inverse( frame ) ) );
@@ -174,21 +229,25 @@ namespace VfxEditor.Standalone.Preview {
 
         // ===== What else acts on the points =====
 
-        private sealed record Obstacle( Vector3 A, Vector3 B, float Radius, bool Inside, Vector3? Normal = null );
+        public sealed record Obstacle( Vector3 A, Vector3 B, float Radius, bool Inside, Vector3? Normal = null );
 
-        private Obstacle ObstacleOf( PhybFile file, string name, bool inside, Matrix4x4[] now ) {
-            Vector3? At( string bone, Vector3 offset ) => Skeleton.IndexOf( bone ) is var i and >= 0 ? Vector3.Transform( offset, now[i] ) : null;
-            if( file.Collision.Capsules.FirstOrDefault( c => c.Name.Value == name ) is { } capsule )
-                return At( capsule.StartBone.Value, capsule.StartOffset.Value ) is { } a && At( capsule.EndBone.Value, capsule.EndOffset.Value ) is { } b ? new( a, b, capsule.Radius.Value, inside ) : null;
-            if( file.Collision.Spheres.FirstOrDefault( c => c.Name.Value == name ) is { } sphere )
-                return At( sphere.Bone.Value, sphere.BoneOffset.Value ) is { } centre ? new( centre, centre, sphere.Thickness.Value, inside ) : null;
-            if( file.Collision.NormalPlanes.FirstOrDefault( c => c.Name.Value == name ) is { } plane && At( plane.Bone.Value, plane.BoneOffset.Value ) is { } point && plane.Normal.Value.LengthSquared() > 1e-8f )
-                return new( point, point, plane.Thickness.Value, inside, Vector3.Normalize( Vector3.TransformNormal( plane.Normal.Value, now[Skeleton.IndexOf( plane.Bone.Value )] ) ) );
+        /// <summary>A collision shape by name, from the first file that has it.</summary>
+        public static Obstacle ShapeOf( HavokSkeleton skeleton, IEnumerable<PhybFile> files, string name, bool inside, Matrix4x4[] now ) {
+            Vector3? At( string bone, Vector3 offset ) => skeleton.IndexOf( bone ) is var i and >= 0 ? Vector3.Transform( offset, now[i] ) : null;
+            foreach( var collision in files.Select( f => f.Collision ) ) {
+                if( collision.Capsules.FirstOrDefault( c => c.Name.Value == name ) is { } capsule )
+                    return At( capsule.StartBone.Value, capsule.StartOffset.Value ) is { } a && At( capsule.EndBone.Value, capsule.EndOffset.Value ) is { } b ? new( a, b, capsule.Radius.Value, inside ) : null;
+                if( collision.Spheres.FirstOrDefault( c => c.Name.Value == name ) is { } sphere )
+                    return At( sphere.Bone.Value, sphere.BoneOffset.Value ) is { } centre ? new( centre, centre, sphere.Thickness.Value, inside ) : null;
+                if( collision.NormalPlanes.FirstOrDefault( c => c.Name.Value == name ) is { } plane )
+                    return At( plane.Bone.Value, plane.BoneOffset.Value ) is { } point && plane.Normal.Value.LengthSquared() > 1e-8f
+                        ? new( point, point, plane.Thickness.Value, inside, Vector3.Normalize( Vector3.TransformNormal( plane.Normal.Value, now[skeleton.IndexOf( plane.Bone.Value )] ) ) ) : null;
+            }
             return null;
         }
 
         /// <summary>How far a point, or a line between two, has to move to leave an obstacle (or stay within it), and where along the line it touches.</summary>
-        private static Vector3 Push( Obstacle o, Vector3 from, Vector3 to, float radius, out float along ) {
+        public static Vector3 Push( Obstacle o, Vector3 from, Vector3 to, float radius, out float along ) {
             along = 0;
             if( o == null ) return default;
             if( o.Normal is { } normal ) {

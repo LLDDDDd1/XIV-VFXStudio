@@ -3,7 +3,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <LangVersion>14</LangVersion>
-    <AssemblyName>VfxStudio</AssemblyName>
+    <AssemblyName>FFXIV-VFX-Studio</AssemblyName>
     <RootNamespace>VfxEditor.App</RootNamespace>
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -13,6 +13,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
   <ItemGroup>
+    <Using Include="VfxEditor.Standalone" />
     <ProjectReference Include="..\VfxEditor\VfxEditor.csproj" />
     <Compile Include="..\VfxEditor.Cli\McpTools.cs" Link="McpTools.cs" />
     <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />

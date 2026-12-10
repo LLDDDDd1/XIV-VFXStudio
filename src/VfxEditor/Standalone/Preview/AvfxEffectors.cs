@@ -13,10 +13,38 @@ namespace VfxEditor.Standalone.Preview {
 
     /// <summary>What emitters do beyond particles: lights, radial blur and camera shake, each for as long as its emitter runs.</summary>
     public sealed partial class AvfxRuntime {
-        private IEnumerable<(EmitterState Emitter, AvfxData Data, float Time)> Effectors => Emitters
+        private IEnumerable<(EmitterState Emitter, AvfxEffector Node)> Running => Emitters
             .Where( e => !e.Ended && e.Age > 0 && e.Node.EffectorIdx.Value >= 0 && e.Node.EffectorIdx.Value < File.Main.Effectors.Count )
-            .Select( e => (e, File.Main.Effectors[e.Node.EffectorIdx.Value]) )
-            .Select( x => (x.e, x.Item2.GetData(), Wrap( x.e.Age - 1, Int( x.Item2.LoopPointStart ), Int( x.Item2.LoopPointEnd ) )) );
+            .Select( e => (e, File.Main.Effectors[e.Node.EffectorIdx.Value]) ).Concat( Direct() );
+
+        private IEnumerable<(EmitterState Emitter, AvfxData Data, float Time)> Effectors => Running
+            .Select( x => (x.Emitter, x.Node.GetData(), Wrap( x.Emitter.Age - 1, Int( x.Node.LoopPointStart ), Int( x.Node.LoopPointEnd ) )) );
+
+        private static bool HasDirect( AvfxMain main, AvfxTimelineItem item ) => item.EffectorIdx.IsAssigned() && item.EffectorIdx.Value >= 0 && item.EffectorIdx.Value < main.Effectors.Count;
+
+        /// <summary>Effectors a timeline starts itself, without an emitter, as the game's scenery does with its lights.</summary>
+        private IEnumerable<(EmitterState, AvfxEffector)> Direct() {
+            foreach( var timeline in Timelines.Where( t => !t.Done && t.Age > 0 ) ) foreach( var item in timeline.Node.Items ) {
+                if( item.Enabled.IsAssigned() && item.Enabled.Value == false || !HasDirect( File.Main, item ) ) continue;
+                var age = timeline.Age - item.StartTime.Value;
+                if( age <= 0 || item.EndTime.Value >= 0 && timeline.Age > item.EndTime.Value ) continue;
+                var binder = item.BinderIdx.IsAssigned() && item.BinderIdx.Value >= 0 && item.BinderIdx.Value < File.Main.Binders.Count ? File.Main.Binders[item.BinderIdx.Value] : timeline.Binder;
+                var world = FrameFor( binder, age );
+                yield return (new EmitterState { Binder = binder, Age = age, Bound = world, World = world, Color = RevisedColor( File.Main ) }, File.Main.Effectors[item.EffectorIdx.Value]);
+            }
+        }
+
+        /// <summary>The space of what hangs on a binder.</summary>
+        public Matrix4x4 FrameFor( AvfxBinder binder, float age ) {
+            var (origin, facing) = Scene.Evaluate( binder, age );
+            return Revised( File.Main ) * Matrix4x4.CreateScale( Scene.BinderScale( binder ) ) * Matrix4x4.CreateFromQuaternion( facing ) * Matrix4x4.CreateTranslation( origin );
+        }
+
+        /// <summary>Where the effect's lights are, and the space their own position is measured in.</summary>
+        public IEnumerable<(AvfxEffector Node, Vector3 Position, Matrix4x4 Frame)> LightPlaces() {
+            foreach( var (e, node) in Running ) if( node.GetData() is AvfxEffectorDataPointLight light )
+                yield return (node, Vector3.Transform( CurveEval.Eval3( light.Position, Wrap( e.Age - 1, Int( node.LoopPointStart ), Int( node.LoopPointEnd ) ), Vector3.Zero, e.Units, new Random( ( int )e.Age ) ), e.World ), e.World);
+        }
 
         public IEnumerable<EffectLight> Lights() {
             foreach( var (e, data, t) in Effectors ) {

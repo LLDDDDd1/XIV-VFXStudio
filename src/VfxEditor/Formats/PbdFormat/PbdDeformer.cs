@@ -16,7 +16,7 @@ namespace VfxEditor.Formats.PbdFormat {
         private readonly CommandSplitView<PbdBone> BoneView;
 
         public PbdDeformer() {
-            BoneView = new( "Bone", Bones, false, ( bone, idx ) => bone.Name.Value, () => new() );
+            BoneView = new Standalone.Editor.PbdBoneView( Bones ); // standalone: each bone with what it changes
         }
 
         public PbdDeformer( BinaryReader reader ) : this() {

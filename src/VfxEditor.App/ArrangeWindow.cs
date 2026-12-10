@@ -1,0 +1,201 @@
+using System.Numerics;
+using Dalamud.Interface;
+using Hexa.NET.ImGui;
+using VfxEditor.Standalone;
+using VfxEditor.Standalone.Preview;
+using ImGuiHelpers = global::Dalamud.Interface.Utility.ImGuiHelpers;
+
+namespace VfxEditor.App;
+
+/// <summary>
+/// The playing skill laid out in rows, one per kind, as XIV Instant Edit's timeline has it: animations, expressions,
+/// sounds, effects, props, and the hand-made pose keys. A click opens the thing in its editor; the ruler moves the time.
+/// </summary>
+internal sealed class ArrangeWindow( PreviewWindow preview ) {
+    public const string Title = "技能排布¦Arrangement###Arrange";
+    public bool IsOpen;
+    public Action<string>? OpenFile;
+    public Action<string, string>? EditMotion;
+    public Action? OpenPose, OpenTmb;
+    private float PixelsPerFrame = 1, FirstFrame;
+    private bool Zoomed;
+    private object? Chosen;
+    private string ShownFor = "";
+
+    private sealed record Bar( string Lane, float Start, float Length, string Text, uint Colour, object Item );
+
+    public void Draw() {
+        if( !IsOpen ) return;
+        ImGui.SetNextWindowSize( new Vector2( 1200, 360 ) * ImGuiHelpers.GlobalScale, ImGuiCond.FirstUseEver );
+        if( Gui.Begin( Title, ref IsOpen, ImGuiWindowFlags.NoScrollbar ) ) Body();
+        ImGui.End();
+    }
+
+    private void Body() {
+        Playback.DrawBar();
+        if( preview.PlayingSkill is not { } player ) {
+            Gui.TextWrapped( "在预览里播放一个技能（“技能…”或“在技能里播放”），它的动作、表情、声音、特效和道具会按时间排在这里¦Play a skill in the preview (Skill… or Play in skill); its animations, expressions, sounds, effects and props are laid out here by time" );
+            return;
+        }
+        var skill = player.Skill;
+        if( ShownFor != skill.Source ) (ShownFor, Zoomed, Chosen) = (skill.Source, false, null);
+        ImGui.SameLine();
+        Gui.TextDisabled( $"{skill.Source}  ·  {skill.Length:0} 帧¦{skill.Source}  ·  {skill.Length:0} frames" );
+        ImGui.SameLine();
+        if( OpenTmb != null && Gui.SmallButton( "在 TMB 编辑器里改时间¦Change times in the TMB editor" ) ) OpenTmb();
+
+        var bars = new List<Bar>();
+        foreach( var m in skill.Motions ) bars.Add( new( "动作¦Motion", m.Start, m.Length, m.Clip.Name, 0xFF3A8CC8, m ) );
+        foreach( var f in skill.Faces ) bars.Add( new( "表情¦Expression", f.Start, f.Length, f.Clip.Name, 0xFFB050C0, f ) );
+        foreach( var s in skill.Sounds ) bars.Add( new( "声音¦Sound", s.Start, 8, $"{Path.GetFileNameWithoutExtension( s.Path )} #{s.Index}", 0xFF40B0B0, s ) );
+        foreach( var e in skill.Effects ) bars.Add( new( "特效¦Effect", e.Start, e.Length, Path.GetFileNameWithoutExtension( e.Path ), 0xFFC07060, e ) );
+        foreach( var p in skill.Summons ) bars.Add( new( "道具¦Prop", p.Start, p.Length, Path.GetFileNameWithoutExtension( p.Model ), 0xFF50A070, p ) );
+        foreach( var (bone, keys) in PoseLayer.Bones ) foreach( var k in keys ) bars.Add( new( "姿势¦Pose", k.Frame, 0, bone, 0xFF40D0FF, (bone, k.Frame) ) );
+        string[] lanes = ["动作¦Motion", "表情¦Expression", "声音¦Sound", "特效¦Effect", "道具¦Prop", "姿势¦Pose"];
+
+        var detail = 300 * ImGuiHelpers.GlobalScale;
+        ImGui.BeginChild( "##lanes", new Vector2( -detail, 0 ), ImGuiChildFlags.None, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse );
+        Lanes( lanes, bars, Math.Max( 30, skill.Length ) );
+        ImGui.EndChild();
+        ImGui.SameLine();
+        ImGui.BeginChild( "##detail", Vector2.Zero, ImGuiChildFlags.Borders );
+        Detail( player );
+        ImGui.EndChild();
+    }
+
+    private void Lanes( string[] lanes, List<Bar> bars, float length ) {
+        var io = ImGui.GetIO();
+        var draw = ImGui.GetWindowDrawList();
+        var corner = ImGui.GetCursorScreenPos();
+        var size = Vector2.Max( ImGui.GetContentRegionAvail(), new Vector2( 200, 120 ) );
+        var head = 110 * ImGuiHelpers.GlobalScale;
+        var ruler = ImGui.GetFrameHeight();
+        var row = MathF.Max( ImGui.GetFrameHeight() * 1.2f, ( size.Y - ruler ) / lanes.Length );
+        // Fits the whole skill until the view is zoomed or panned by hand
+        if( !Zoomed ) (PixelsPerFrame, FirstFrame) = (( size.X - head - 10 ) / ( length + 4 ), -2);
+        ImGui.InvisibleButton( "##canvas", size, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonMiddle );
+        var hovered = ImGui.IsItemHovered();
+        float X( float frame ) => corner.X + head + ( frame - FirstFrame ) * PixelsPerFrame;
+
+        draw.AddRectFilled( corner, corner + size, 0xFF202020 );
+        draw.AddRectFilled( corner, new Vector2( corner.X + size.X, corner.Y + ruler ), 0xFF181818 );
+        var step = new[] { 1, 2, 5, 10, 15, 30, 60, 150, 300 }.First( s => s * PixelsPerFrame >= 45 );
+        draw.PushClipRect( new Vector2( corner.X + head, corner.Y ), corner + size, true );
+        for( var f = ( int )MathF.Floor( FirstFrame / step ) * step; X( f ) < corner.X + size.X; f += step ) {
+            draw.AddLine( new Vector2( X( f ), corner.Y + ruler ), new Vector2( X( f ), corner.Y + size.Y ), 0xFF303030 );
+            draw.AddText( new Vector2( X( f ) + 2, corner.Y + 1 ), 0xFFA0A0A0, f % 30 == 0 ? $"{f / 30}s" : $"{f}" );
+        }
+        draw.PopClipRect();
+
+        Bar? under = null;
+        for( var i = 0; i < lanes.Length; i++ ) {
+            var top = corner.Y + ruler + i * row;
+            if( i % 2 == 1 ) draw.AddRectFilled( new Vector2( corner.X, top ), new Vector2( corner.X + size.X, top + row ), 0x10FFFFFF );
+            draw.AddText( new Vector2( corner.X + 6, top + ( row - ImGui.GetTextLineHeight() ) / 2 ), 0xFFD0D0D0, Gui.T( lanes[i] ) );
+            draw.PushClipRect( new Vector2( corner.X + head, top ), new Vector2( corner.X + size.X, top + row ), true );
+            // Overlapping bars of one row stack in thinner strips
+            var mine = bars.Where( b => b.Lane == lanes[i] ).OrderBy( b => b.Start ).ToList();
+            var ends = new List<float>();
+            var slots = mine.Select( b => {
+                var slot = ends.FindIndex( e => e <= b.Start );
+                if( slot < 0 ) { slot = ends.Count; ends.Add( 0 ); }
+                ends[slot] = b.Start + Math.Max( b.Length, 6 / PixelsPerFrame + 40 / PixelsPerFrame );
+                return slot;
+            } ).ToList();
+            var strip = ( row - 4 ) / Math.Max( 1, ends.Count );
+            for( var k = 0; k < mine.Count; k++ ) {
+                var bar = mine[k];
+                var y = top + 2 + slots[k] * strip;
+                var a = new Vector2( X( bar.Start ), y );
+                var b = new Vector2( bar.Length > 0 ? X( bar.Start + bar.Length ) : a.X + 8, y + strip - 1 );
+                if( bar.Length <= 0 ) {
+                    var mid = new Vector2( a.X, y + strip / 2 );
+                    var r = MathF.Min( 6, strip / 2 );
+                    draw.AddQuadFilled( mid - new Vector2( 0, r ), mid + new Vector2( r, 0 ), mid + new Vector2( 0, r ), mid - new Vector2( r, 0 ), bar.Colour );
+                    b = mid + new Vector2( r, r );
+                    a = mid - new Vector2( r, r );
+                }
+                else {
+                    draw.AddRectFilled( a, b, Equals( bar.Item, Chosen ) ? 0xFFFFFFFF & bar.Colour | 0xFF000000 : bar.Colour & 0xD0FFFFFF, 3 );
+                    if( Equals( bar.Item, Chosen ) ) draw.AddRect( a, b, 0xFFFFFFFF, 3, 0, 2 );
+                    if( b.X - a.X > 20 ) draw.AddText( a + new Vector2( 4, MathF.Max( 0, ( strip - ImGui.GetTextLineHeight() ) / 2 ) ), 0xFFFFFFFF, bar.Text );
+                }
+                if( hovered && io.MousePos.X >= a.X && io.MousePos.X <= b.X && io.MousePos.Y >= a.Y && io.MousePos.Y <= b.Y ) under = bar;
+            }
+            draw.PopClipRect();
+        }
+        if( Playback.Host is { } host ) {
+            var x = X( host.Frame );
+            if( x >= corner.X + head ) draw.AddLine( new Vector2( x, corner.Y ), new Vector2( x, corner.Y + size.Y ), 0xFFE0C040, 2 );
+        }
+        if( under != null ) Gui.SetTooltip( $"{under.Text}  ·  {under.Start:0}–{under.Start + under.Length:0}" );
+
+        if( hovered && io.MouseWheel != 0 ) {
+            var frame = FirstFrame + ( io.MousePos.X - corner.X - head ) / PixelsPerFrame;
+            PixelsPerFrame = Math.Clamp( PixelsPerFrame * MathF.Pow( 1.15f, io.MouseWheel ), 0.3f, 60 );
+            Zoomed = true;
+            FirstFrame = frame - ( io.MousePos.X - corner.X - head ) / PixelsPerFrame;
+        }
+        if( hovered && ImGui.IsMouseDragging( ImGuiMouseButton.Middle ) ) { FirstFrame -= io.MouseDelta.X / PixelsPerFrame; Zoomed = true; }
+        if( hovered && ImGui.IsKeyPressed( ImGuiKey.F ) ) Zoomed = false;
+        if( ImGui.IsItemActive() && ImGui.IsMouseDown( ImGuiMouseButton.Left ) && io.MouseClickedPos[0].Y < corner.Y + ruler )
+            Playback.Host?.Seek( Math.Max( 0, ( int )MathF.Round( FirstFrame + ( io.MousePos.X - corner.X - head ) / PixelsPerFrame ) ) );
+        if( ImGui.IsItemClicked( ImGuiMouseButton.Left ) && io.MousePos.Y >= corner.Y + ruler ) {
+            Chosen = under?.Item;
+            if( under != null ) Playback.Host?.Seek( ( int )under.Start );
+        }
+        if( hovered && ImGui.IsMouseDoubleClicked( ImGuiMouseButton.Left ) && under != null ) Open( under.Item );
+    }
+
+    private void Open( object item ) {
+        switch( item ) {
+            case SkillTimeline.Effect e: OpenFile?.Invoke( e.Path ); break;
+            case SkillTimeline.Motion m when preview.PlayingSkill?.Skill.PapOf( m ) is { } pap: EditMotion?.Invoke( pap, m.Clip.Name ); break;
+            case SkillTimeline.Summon s: OpenFile?.Invoke( s.Model ); break;
+            case ValueTuple<float, string, int> sound: OpenFile?.Invoke( sound.Item2 ); break;
+            case (string, int): OpenPose?.Invoke(); break;
+        }
+    }
+
+    private void Detail( SkillPlayer player ) {
+        switch( Chosen ) {
+            case null:
+                Gui.TextWrapped( "点一个条看它的内容，双击在编辑器里打开；滚轮缩放，中键拖动，F 显示全部，在刻度上拖动改时间¦Click a bar to see it, double click opens it in its editor; wheel zooms, middle drag pans, F shows all, drag on the ruler to move the time" );
+                break;
+            case SkillTimeline.Effect e:
+                Gui.SeparatorText( "特效¦Effect" );
+                Gui.TextWrapped( e.Path );
+                Gui.TextUnformatted( $"{Gui.T( "开始¦Start" )} {e.Start:0} · {Gui.T( "时长¦Length" )} {e.Length:0}" );
+                Gui.TextUnformatted( $"{Gui.T( "绑定点¦Bind point" )} {e.BindPoint} · {e.Origin} → {e.Goal}" );
+                if( e.Scale != Vector3.One ) Gui.TextUnformatted( $"{Gui.T( "缩放¦Scale" )} {e.Scale.X:0.##}, {e.Scale.Y:0.##}, {e.Scale.Z:0.##}" );
+                if( Gui.Button( "在特效编辑器里打开¦Open in the effect editor" ) ) OpenFile?.Invoke( e.Path );
+                break;
+            case SkillTimeline.Motion m:
+                Gui.SeparatorText( player.Skill.Faces.Contains( m ) ? "表情¦Expression" : "动作¦Motion" );
+                Gui.TextUnformatted( m.Clip.Name );
+                if( player.Skill.PapOf( m ) is { } pap ) {
+                    Gui.TextWrapped( pap );
+                    if( Gui.Button( "编辑动作¦Edit animation" ) ) EditMotion?.Invoke( pap, m.Clip.Name );
+                }
+                Gui.TextUnformatted( $"{Gui.T( "开始¦Start" )} {m.Start:0} · {Gui.T( "时长¦Length" )} {m.Length:0} · {Gui.T( "速度¦Speed" )} {m.Speed:0.##}" );
+                if( OpenPose != null && Gui.Button( "在这段动作上摆姿势¦Pose on this animation" ) ) OpenPose();
+                break;
+            case ValueTuple<float, string, int> sound:
+                Gui.SeparatorText( "声音¦Sound" );
+                Gui.TextWrapped( sound.Item2 );
+                Gui.TextUnformatted( $"#{sound.Item3} · {Gui.T( "开始¦Start" )} {sound.Item1:0}" );
+                if( Gui.Button( "在声音编辑器里打开¦Open in the sound editor" ) ) OpenFile?.Invoke( sound.Item2 );
+                break;
+            case SkillTimeline.Summon s:
+                Gui.SeparatorText( "道具¦Prop" );
+                Gui.TextWrapped( s.Model );
+                Gui.TextUnformatted( $"{Gui.T( "开始¦Start" )} {s.Start:0} · {Gui.T( "时长¦Length" )} {s.Length:0}" );
+                break;
+            case (string bone, int frame):
+                Gui.SeparatorText( "姿势关键帧¦Pose key" );
+                Gui.TextUnformatted( $"{bone} · {frame}" );
+                if( OpenPose != null && Gui.Button( "打开姿势窗口¦Open the pose window" ) ) OpenPose();
+                break;
+        }
+    }
+}

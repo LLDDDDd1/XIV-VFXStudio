@@ -13,6 +13,7 @@ using VfxEditor.Formats.AvfxFormat.Nodes;
 using static VfxEditor.AvfxFormat.Enums;
 using VfxEditor.Formats.TextureFormat.Textures;
 using VfxEditor.Utils.Gltf;
+using VFXEditor.Formats.AvfxFormat.Curve;
 
 namespace VfxEditor.Standalone.Core {
     /// <summary>
@@ -38,12 +39,13 @@ namespace VfxEditor.Standalone.Core {
             var id = Data( Load( SpecTemplate ) )["id"]!.GetValue<string>();
             var donor = Data( Load( SpecTemplate ) )["id"]!.GetValue<string>();
             var textures = new Dictionary<string, string>();
+            var parts = new Dictionary<string, AvfxNode>(); // models and textures that are in already
             var looks = new Dictionary<string, string>(); // effects whose materials are used, and their documents
             try {
                 var file = Effect( id );
                 for( var i = 0; i < elements.Count; i++ ) {
-                    try { AddElement( id, donor, looks, elements[i], i, folder, $"vfx/custom/{name}", textures ); }
-                    catch( ArgumentException e ) { throw new ArgumentException( $"{elements[i]["name"] ?? $"#{i}"}: {e.Message}" ); }
+                    try { AddElement( id, donor, looks, elements[i], i, folder, $"vfx/custom/{name}", textures, parts ); }
+                    catch( Exception e ) { throw new ArgumentException( $"{elements[i]["name"] ?? $"#{i}"}: {e.GetBaseException().Message}" ); }
                 }
                 // The template's own parts come first in every list.
                 Data( RemoveItem( id, "Main.Timelines[0].Items[0]" ) );
@@ -54,11 +56,16 @@ namespace VfxEditor.Standalone.Core {
                 foreach( var field in new[] { "RevisedValuesScaleX", "RevisedValuesScaleY", "RevisedValuesScaleZ", "RevisedValuesR", "RevisedValuesG", "RevisedValuesB" } ) Set( id, $"Main.{field}", 1 );
                 foreach( var field in new[] { "RevisedValuesPosX", "RevisedValuesPosY", "RevisedValuesPosZ", "RevisedValuesRotX", "RevisedValuesRotY", "RevisedValuesRotZ" } ) Set( id, $"Main.{field}", 0 );
 
+                EffectRepair.RaiseLimits( file ); // the template's would cut bursts short in the game
                 var data = file.ToBytes();
                 var issues = ModChecks.Check( target, data, p => textures.ContainsValue( p ) || EffectMod.Resolve( p ) != null || Dalamud.GameFileExists( p ) );
                 if( issues.FirstOrDefault( i => i.Error ) is { } bad ) throw new InvalidDataException( bad.Message );
                 SkillReplace.Put( target, data );
                 var opened = Data( Open( target ) );
+                // One particle and one emitter for each element, in order.
+                var main = Effect( opened["id"]!.GetValue<string>() ).Main;
+                for( var i = 0; i < elements.Count; i++ ) if( elements[i]["name"]?.ToString() is { Length: > 0 } called )
+                    foreach( var node in new AvfxNode[] { main.Particles.ElementAtOrDefault( i ), main.Emitters.ElementAtOrDefault( i ) } ) if( node != null ) node.Renamed = called;
                 return Wire.Success( new JsonObject {
                     ["document"] = opened.DeepClone(), ["effect"] = target, ["elements"] = elements.Count,
                     ["textures"] = new JsonArray( textures.Values.Select( t => ( JsonNode )t ).ToArray() ), ["warnings"] = new JsonArray( issues.Select( i => ( JsonNode )i.Message ).ToArray() ),
@@ -71,11 +78,24 @@ namespace VfxEditor.Standalone.Core {
             }
         } );
 
+        private static void Retype<T>( AvfxNodeWithData<T> node, T type ) where T : Enum {
+            ( ( AvfxDataEnum<T> )typeof( AvfxNodeWithData<T> ).GetField( "Type", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic )!.GetValue( node )! ).Value = type;
+            node.UpdateData();
+        }
+
+        private static T Copy<T>( T from, T to ) where T : AvfxBase {
+            using var stream = new MemoryStream();
+            from.Write( new BinaryWriter( stream ) );
+            stream.Position = 8; // past the name and size
+            to.Read( new BinaryReader( stream ), ( int )stream.Length - 8 );
+            return to;
+        }
+
         private static JsonObject Data( JsonObject result ) => result["ok"]?.GetValue<bool>() == true ? result["data"] as JsonObject ?? [] : throw new ArgumentException( result["error"]?["message"]?.ToString() ?? result.ToJsonString() );
 
         private void Set( string id, string path, JsonNode value ) => Data( Set( id, new JsonObject { ["path"] = path + ".Value", ["value"] = value } ) );
 
-        private void AddElement( string id, string donor, Dictionary<string, string> looks, JsonObject e, int index, string folder, string custom, Dictionary<string, string> textures ) {
+        private void AddElement( string id, string donor, Dictionary<string, string> looks, JsonObject e, int index, string folder, string custom, Dictionary<string, string> textures, Dictionary<string, AvfxNode> parts ) {
             var file = Effect( id );
             float Number( string key, float fallback ) => e[key] is JsonValue v ? ( float )v.GetValue<double>() : fallback;
             int start = ( int )Number( "start", 0 ), end = ( int )Number( "end", 30 );
@@ -95,6 +115,10 @@ namespace VfxEditor.Standalone.Core {
             void Mesh() {
             var glb = Path.Combine( folder, e["model"]?.ToString() ?? throw new ArgumentException( "缺少 model / model is missing" ) );
             if( !File.Exists( glb ) ) throw new FileNotFoundException( $"找不到模型 / no such file: {glb}" );
+            if( parts.TryGetValue( glb, out var known ) ) {
+                new EffectLinks( file ).Slots( file.Main.Particles[added["particle"]![0]!.GetValue<int>()] ).First( s => s.Accepts( known ) ).Connect( known );
+                return;
+            }
             var primitives = SharpGLTF.Schema2.ModelRoot.Load( glb ).LogicalMeshes.SelectMany( m => m.Primitives ).ToList();
             foreach( var needed in new[] { "NORMAL", "TANGENT", "TEXCOORD_0" } ) if( primitives.Any( p => !p.VertexAccessors.ContainsKey( needed ) ) ) throw new ArgumentException( $"模型缺少 {needed}，导出时需要带法线、切线和 UV / the mesh needs normals, tangents and UVs" );
             if( !GltfModel.ImportModel( glb, out var vertexes, out var indexes ) ) throw new ArgumentException( "模型是空的 / empty mesh" );
@@ -103,23 +127,64 @@ namespace VfxEditor.Standalone.Core {
             foreach( var v in vertexes ) (v.Uv1, v.Uv2, v.Uv3, v.Uv4) = (v.Uv1 - new Vector2( 0.5f ), v.Uv2 - new Vector2( 0.5f ), v.Uv3 - new Vector2( 0.5f ), v.Uv4 - new Vector2( 0.5f ));
             var model = file.Main.Models[added["model"]![0]!.GetValue<int>()];
             file.Command.AddAndExecute( new AvfxModelImportCommand( model, indexes, vertexes ) );
+            parts[glb] = model;
             }
 
             // Look
             Set( id, $"{particle}.DrawModeType", e["blend"]?.ToString() ?? "Add" );
             Set( id, $"{particle}.CullingTypeType", e["doubleSided"]?.GetValue<bool>() == false ? "Front" : "None" );
-            Set( id, $"{particle}.Life.Value", life );
+            Set( id, $"{particle}.Life.Value", Math.Max( 1, ( int )Number( "life", life ) ) );
+            if( e["priority"] != null ) Set( id, $"{particle}.DrawPriority", Number( "priority", 0 ) is >= 0 and <= 15 and var order ? ( int )order : throw new ArgumentException( "priority: 0..15" ) );
             Set( id, $"{particle}.RotationOrderType", "ZXY" );
             if( !standIn ) Set( id, $"{particle}.RotationDirectionBaseType", e["facing"]?.ToString() ?? "Z" );
             var node = file.Main.Particles[added["particle"]![0]!.GetValue<int>()];
-            if( own ) foreach( var (layer, part) in new (string, AvfxBase)[] { ("TC2", node.TC2), ("TC3", node.TC3), ("TC4", node.TC4), ("TN", node.TN), ("TR", node.TR), ("TD", node.TD), ("TP", node.TP) } )
-                if( part.IsAssigned() ) Data( Assign( id, $"{particle}.{layer}", false ) );
+            // Switched off, not taken out: the game crashes without most of them.
+            if( own ) foreach( var (layer, part) in new (string, AvfxParticleAttribute)[] { ("TC2", node.TC2), ("TC3", node.TC3), ("TC4", node.TC4), ("TN", node.TN), ("TR", node.TR), ("TD", node.TD), ("TP", node.TP) } ) {
+                if( !part.IsAssigned() ) continue;
+                Set( id, $"{particle}.{layer}.Enabled", false );
+                foreach( var select in part.NodeSelects.OfType<AvfxNodeSelect<AvfxTexture>>() ) if( select.Selected != null ) file.Command.AddAndExecute( new AvfxNodeSelectCommand<AvfxTexture>( select, null ) );
+            }
             if( own ) Set( id, $"{particle}.TC1.UseScreenCopy", false );
+            // A colour by facing: "edge" where the surface turns away from the camera, "middle" where it faces it.
+            // Written the way the game's own files have it, block for block; the game reads them without checking.
+            if( e["fresnel"] is JsonObject fresnel && node.GetData() is AvfxParticleDataModel shaded ) {
+                static void Put( AvfxCurveData curve, float x, float y, float z ) {
+                    curve.SetAssigned( true );
+                    foreach( var part in new AvfxBase[] { curve.PreBehavior, curve.PostBehavior, curve.Random, curve.KeyList } ) part.SetAssigned( true );
+                    curve.Keys.Clear();
+                    curve.Keys.Add( new AvfxCurveKey( curve, KeyType.Linear, 0, x, y, z ) );
+                }
+                static void Only( AvfxBase owner, params AvfxBase[] kept ) {
+                    owner.SetAssigned( true );
+                    foreach( var part in EffectBatch.Children( owner ) ) if( part != owner && !kept.Contains( part ) && part is AvfxCurveData ) part.SetAssigned( false );
+                }
+                Vector4 Colour( string key ) => fresnel[key] is JsonArray c ? new( ( float )c[0]!.GetValue<double>(), ( float )c[1]!.GetValue<double>(), ( float )c[2]!.GetValue<double>(), c.Count > 3 ? ( float )c[3]!.GetValue<double>() : 1 ) : Vector4.One;
+                var (edge, middle) = (Colour( "edge" ), Colour( "middle" ));
+                shaded.FresnelType.Value = FresnelType.Camera;
+                shaded.FresnelType.SetAssigned( true );
+                Put( shaded.FresnelCurve, 1, 1, fresnel["power"] is JsonValue power ? ( float )power.GetValue<double>() : 1 );
+                shaded.FresnelCurveRandom.SetAssigned( false );
+                Only( shaded.FresnelRotation, shaded.FresnelRotation.Z );
+                foreach( var axis in new AvfxBase[] { shaded.FresnelRotation.AxisConnectType, shaded.FresnelRotation.AxisConnectRandomType } ) axis.SetAssigned( true );
+                Put( shaded.FresnelRotation.Z, 1, 1, 0 );
+                Only( shaded.ColorBegin, shaded.ColorBegin.RGB, shaded.ColorBegin.A );
+                Put( shaded.ColorBegin.RGB, edge.X, edge.Y, edge.Z );
+                Put( shaded.ColorBegin.A, 1, 1, edge.W );
+                // The middle has no alpha of its own: what it would leave out is left out of its colour.
+                Only( shaded.ColorEnd, shaded.ColorEnd.RGB );
+                Put( shaded.ColorEnd.RGB, middle.X * middle.W, middle.Y * middle.W, middle.Z * middle.W );
+                shaded.ColorBegin.RGB.Random.SetAssigned( false );
+                shaded.ColorEnd.RGB.Random.SetAssigned( false );
+            }
             if( !own ) { }
             else if( e["texture"]?.ToString() is { Length: > 0 } image ) {
                 if( !textures.TryGetValue( image, out var texture ) ) textures[image] = texture = Texture( image, folder, $"{custom}/{index}.atex" );
                 var slot = added["texture"]![0]!.GetValue<int>();
-                Set( id, $"Main.Textures[{slot}].Path", texture );
+                if( parts.TryGetValue( texture, out var there ) ) slot = there.GetIdx();
+                else {
+                    Set( id, $"Main.Textures[{slot}].Path", texture );
+                    parts[texture] = file.Main.Textures[slot];
+                }
                 Set( id, $"{particle}.TC1.MaskTextureIdx[0]", slot ); // the first layer names its texture here
                 Set( id, $"{particle}.TC1.Enabled", true );
                 Set( id, $"{particle}.TC1.UvSetIdx", 0 );
@@ -129,12 +194,32 @@ namespace VfxEditor.Standalone.Core {
             }
             else Set( id, $"{particle}.TC1.Enabled", false );
 
+            // A second texture whose brightness thins the first: it reads the mesh's second UVs and moves by itself.
+            var mask = own ? e["mask"]?.ToString() : null;
+            if( mask is { Length: > 0 } ) {
+                if( !textures.TryGetValue( mask, out var shade ) ) textures[mask] = shade = Texture( mask, folder, $"{custom}/{index}m.atex" );
+                if( !parts.TryGetValue( shade, out var cover ) ) {
+                    var slot = Data( AddNode( id, "texture", 0, donor ) )["index"]!.GetValue<int>();
+                    Set( id, $"Main.Textures[{slot}].Path", shade );
+                    parts[shade] = cover = file.Main.Textures[slot];
+                }
+                if( node.UvSets.Count < 2 ) {
+                    node.UvSets.Add( Copy( node.UvSets[0], new AvfxParticleUvSet() ) );
+                    node.UvView.UpdateIdx();
+                }
+                file.Command.AddAndExecute( new AvfxNodeSelectCommand<AvfxTexture>( node.TC2.NodeSelects.OfType<AvfxNodeSelect<AvfxTexture>>().First(), ( AvfxTexture )cover ) );
+                foreach( var (field, value) in new (string, JsonNode)[] {
+                    ("Enabled", true), ("ColorToAlpha", false), ("UseScreenCopy", false), ("PreviousFrameCopy", false), ("UvSetIdx", 1),
+                    ("TextureCalculateColor", "Multiply"), ("TextureCalculateAlpha", "Multiply"), ("TextureBorderU", "Repeat"), ("TextureBorderV", "Repeat"),
+                } ) Set( id, $"{particle}.TC2.{field}", value );
+            }
+
             void Constant( string path, float value ) => Data( Curve( id, path, [new JsonObject { ["time"] = 0, ["value"] = value }], "Const", "Const", null ) );
-            if( own ) foreach( var axis in "XY" ) {
-                Constant( $"{particle}.UvSets[0].Scale.{axis}", 1 );
-                var speed = e["scroll"]?[axis == 'X' ? 0 : 1]?.GetValue<double>() ?? 0; // texture widths per second
-                if( speed == 0 ) Constant( $"{particle}.UvSets[0].Scroll.{axis}", 0 );
-                else Data( Curve( id, $"{particle}.UvSets[0].Scroll.{axis}", [new JsonObject { ["time"] = 0, ["value"] = 0 }, new JsonObject { ["time"] = life, ["value"] = speed * life / 30 }], "Const", "Add", null ) );
+            if( own ) foreach( var (set, key) in mask is { Length: > 0 } ? new[] { (0, "scroll"), (1, "maskScroll") } : [(0, "scroll")] ) foreach( var axis in "XY" ) {
+                Constant( $"{particle}.UvSets[{set}].Scale.{axis}", 1 );
+                var speed = e[key]?[axis == 'X' ? 0 : 1]?.GetValue<double>() ?? 0; // texture widths per second
+                if( speed == 0 ) Constant( $"{particle}.UvSets[{set}].Scroll.{axis}", 0 );
+                else Data( Curve( id, $"{particle}.UvSets[{set}].Scroll.{axis}", [new JsonObject { ["time"] = 0, ["value"] = 0 }, new JsonObject { ["time"] = life, ["value"] = speed * life / 30 }], "Const", "Add", null ) );
             }
             if( own ) Constant( $"{particle}.UvSets[0].Rot", 0 );
 
@@ -162,8 +247,7 @@ namespace VfxEditor.Standalone.Core {
                 var points = Path.Combine( folder, shape );
                 if( !File.Exists( points ) || !GltfModel.ImportEmitterModel( points, out var corners, out _ ) ) throw new ArgumentException( $"emitFrom: {shape}" );
                 var source = file.Main.Emitters[added["emitter"]![0]!.GetValue<int>()];
-                ( ( AvfxDataEnum<EmitterType> )typeof( AvfxNodeWithData<EmitterType> ).GetField( "Type", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic )!.GetValue( source )! ).Value = EmitterType.Model;
-                source.UpdateData();
+                Retype( source, EmitterType.Model );
                 var at = file.Main.Models[Data( AddNode( id, "model", 0, donor ) )["index"]!.GetValue<int>()];
                 // Meshes repeat a vertex for every face it belongs to.
                 var unique = corners.GroupBy( c => c.Position.Value ).Select( g => g.First() ).ToList();
@@ -177,15 +261,25 @@ namespace VfxEditor.Standalone.Core {
                 data.GenerateMethodType.Value = GenerateMethod.RandomOnVertex;
                 data.GenerateMethodType.SetAssigned( true );
                 data.RotationOrderType.SetAssigned( true );
-                foreach( var (curve, value) in new[] { (data.InjectionSpeed, Number( "speed", 0 )), (data.AX, 0f), (data.AY, 0f), (data.AZ, 0f) } ) {
+                foreach( var (curve, value) in new[] { (data.InjectionSpeed, Number( "speed", 0 )) } ) {
                     curve.SetAssigned( true );
                     curve.Keys.Clear();
                     curve.Keys.Add( new AvfxCurveKey( curve, KeyType.Linear, 0, 1, 1, value ) );
                 }
+                EffectRepair.Tidy( data );
             }
             if( Number( "count", 1 ) > 1 || e["interval"] != null ) Set( id, $"{emitter}.Particles[0].CreateTime", 0 ); // by the emitter's count and interval, not once at its birth
             Constant( $"{emitter}.CreateCount", Math.Max( 1, Number( "count", 1 ) ) );
             Constant( $"{emitter}.CreateInterval", Number( "interval", 10000 ) );
+
+            // Effects carry their own sound.
+            if( e["sound"]?.ToString() is { Length: > 0 } sound ) {
+                if( !Dalamud.GameFileExists( sound ) ) throw new ArgumentException( $"找不到声音 / no such sound: {sound}" );
+                Data( Assign( id, $"{emitter}.Sound", true ) );
+                Set( id, $"{emitter}.Sound", sound );
+                Data( Assign( id, $"{emitter}.SoundNumber", true ) );
+                Set( id, $"{emitter}.SoundNumber", ( int )Number( "soundNumber", 0 ) );
+            }
 
             // Timing and what it hangs from
             var item = Data( AddItem( id, "Main.Timelines[0].Items" ) )["path"]!.GetValue<string>();
@@ -193,15 +287,30 @@ namespace VfxEditor.Standalone.Core {
             Set( id, $"{item}.StartTime", start );
             Set( id, $"{item}.EndTime", end );
             Set( id, $"{item}.EmitterIdx", added["emitter"]![0]!.GetValue<int>() );
-            var binder = Data( AddNode( id, "binder", 0, donor ) )["index"]!.GetValue<int>();
             var bind = e["bind"] as JsonObject;
+            // Elements that hang from the same place share a binder: the game's effects never have more than 13.
+            var place = $"bind {bind?["to"]} {bind?["point"]} {bind?["follow"]} {bind?["travel"]}";
+            if( parts.TryGetValue( place, out var shared ) ) { Set( id, $"{item}.BinderIdx", shared.GetIdx() ); return; }
+            var binder = Data( AddNode( id, "binder", 0, donor ) )["index"]!.GetValue<int>();
+            parts[place] = file.Main.Binders[binder];
             Set( id, $"Main.Binders[{binder}].PropStart.BindPointType", bind?["to"]?.ToString() is "target" ? "Target" : "Caster" );
             if( bind?["point"] is JsonValue point && point.TryGetValue<int>( out var number ) && number > 0 ) {
                 Set( id, $"Main.Binders[{binder}].PropStart.BindTargetPointType", "ByName" );
                 Set( id, $"Main.Binders[{binder}].PropStart.BindPointId", number );
             }
             else Set( id, $"Main.Binders[{binder}].PropStart.BindTargetPointType", bind?["point"]?.ToString() is "ground" ? "FitGround" : "Origin" );
-            Set( id, $"Main.Binders[{binder}].Life", bind?["follow"]?.GetValue<bool>() == false ? 1 : life );
+            Set( id, $"Main.Binders[{binder}].Life", bind?["follow"]?.GetValue<bool>() == false ? 1 : -1 );
+            // From the caster's point to the target's middle in so many frames, the way the game's own arrows fly
+            if( bind?["travel"]?.GetValue<double>() is { } travel ) {
+                var path = file.Main.Binders[binder];
+                Retype( path, BinderType.Linear );
+                if( path.GetData() is AvfxBinderDataLinear line ) foreach( var curve in new[] { line.CarryOverFactor, line.CarryOverFactorRandom } ) curve.SetAssigned( false ); // the game's have none
+                Copy( path.PropStart, path.PropGoal ).SetAssigned( true );
+                Set( id, $"Main.Binders[{binder}].PropGoal.BindPointType", "Target" );
+                Set( id, $"Main.Binders[{binder}].PropGoal.BindTargetPointType", "ByName" );
+                Set( id, $"Main.Binders[{binder}].PropGoal.BindPointId", 29 );
+                Set( id, $"Main.Binders[{binder}].Life", Math.Max( 1, ( int )travel ) );
+            }
             Set( id, $"{item}.BinderIdx", binder );
         }
 
@@ -223,9 +332,7 @@ namespace VfxEditor.Standalone.Core {
 
             // Flat planes become meshes.
             if( !standIn && node.GetData() is not (AvfxParticleDataModel or AvfxParticleDataLightModel) ) {
-                var type = ( AvfxDataEnum<ParticleType> )typeof( AvfxNodeWithData<ParticleType> ).GetField( "Type", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic )!.GetValue( node )!;
-                type.Value = ParticleType.Model;
-                node.UpdateData();
+                Retype( node, ParticleType.Model );
                 added["model"] = new JsonArray( Data( AddNode( id, "model", 0, donor ) )["index"]!.GetValue<int>() );
                 new EffectLinks( file ).Slots( node ).First().Connect( file.Main.Models[added["model"]![0]!.GetValue<int>()] );
             }

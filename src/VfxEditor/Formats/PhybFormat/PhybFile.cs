@@ -116,8 +116,9 @@ namespace VfxEditor.PhybFormat {
 
             if( Extended != null ) {
                 writer.BaseStream.Position = writer.BaseStream.Length;
-                FileUtils.PadTo( writer, 16 );
-                Extended.Write( writer );
+                var end = writer.BaseStream.Position;
+                FileUtils.PadTo( writer, 8 ); // standalone: as the game has it
+                Extended.Write( writer, ( int )( writer.BaseStream.Position - end ) );
             }
         }
 

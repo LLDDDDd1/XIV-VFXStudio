@@ -1,0 +1,1648 @@
+{
+ "format": "ffxiv-vfx-spec",
+ "version": 1,
+ "name": "starfall",
+ "replaces": "vfx/limitbreak/lbk_bard_lv3/eff/lbk_bard_lv3c0c.avfx",
+ "elements": [
+  {
+   "name": "音效",
+   "model": "quad.glb",
+   "texture": "glow.png",
+   "start": 0,
+   "end": 298,
+   "scale": [
+    0.01,
+    0.01,
+    0.01
+   ],
+   "alpha": 0,
+   "sound": "sound/vfx/lbk/SE_VFX_LBK_Brd_Lv3_Hatsudo_c1.scd"
+  },
+  {
+   "name": "蓄力光",
+   "model": "quad.glb",
+   "texture": "glow.png",
+   "start": 4,
+   "end": 36,
+   "facing": "CameraBillboard",
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      0,
+      1.0,
+      0.2
+     ]
+    },
+    {
+     "time": 20,
+     "value": [
+      0,
+      1.1,
+      0.2
+     ]
+    },
+    {
+     "time": 30,
+     "value": [
+      0,
+      2.0,
+      0
+     ]
+    }
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.2,
+      0.2,
+      0.2
+     ]
+    },
+    {
+     "time": 22,
+     "value": [
+      0.8,
+      0.8,
+      0.8
+     ]
+    },
+    {
+     "time": 32,
+     "value": [
+      1.6,
+      1.6,
+      1.6
+     ]
+    }
+   ],
+   "color": [
+    0.4,
+    0.65,
+    1
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 10,
+     "value": 0.6
+    },
+    {
+     "time": 30,
+     "value": 1
+    }
+   ],
+   "brightness": 1.4
+  },
+  {
+   "name": "蓄力星芒",
+   "model": "quad.glb",
+   "texture": "star.png",
+   "start": 8,
+   "end": 36,
+   "facing": "CameraBillboard",
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      0,
+      1.0,
+      0.2
+     ]
+    },
+    {
+     "time": 20,
+     "value": [
+      0,
+      1.1,
+      0.2
+     ]
+    },
+    {
+     "time": 30,
+     "value": [
+      0,
+      2.0,
+      0
+     ]
+    }
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.1,
+      0.1,
+      0.1
+     ]
+    },
+    {
+     "time": 18,
+     "value": [
+      0.7,
+      0.7,
+      0.7
+     ]
+    },
+    {
+     "time": 22,
+     "value": [
+      0.45,
+      0.45,
+      0.45
+     ]
+    },
+    {
+     "time": 28,
+     "value": [
+      1.4,
+      1.4,
+      1.4
+     ]
+    }
+   ],
+   "color": [
+    0.85,
+    0.85,
+    1
+   ],
+   "brightness": 2
+  },
+  {
+   "name": "身后光翼",
+   "model": "ribbons.glb",
+   "texture": "ribbon.png",
+   "start": 10,
+   "end": 36,
+   "position": [
+    0,
+    1.3,
+    -0.2
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.02,
+      0.02,
+      0.05
+     ]
+    },
+    {
+     "time": 14,
+     "value": [
+      0.2,
+      0.22,
+      0.1
+     ]
+    },
+    {
+     "time": 26,
+     "value": [
+      0.24,
+      0.26,
+      0.1
+     ]
+    }
+   ],
+   "scroll": [
+    -0.8,
+    0
+   ],
+   "color": [
+    0.3,
+    0.75,
+    1
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 8,
+     "value": 0.8
+    },
+    {
+     "time": 22,
+     "value": 1
+    },
+    {
+     "time": 26,
+     "value": 0
+    }
+   ],
+   "brightness": 2
+  },
+  {
+   "name": "星空穹顶",
+   "model": "dome.glb",
+   "texture": "sky.png",
+   "start": 28,
+   "end": 134,
+   "blend": "Blend",
+   "priority": 0,
+   "scroll": [
+    0.004,
+    0
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 9,
+     "value": 1
+    },
+    {
+     "time": 90,
+     "value": 1
+    },
+    {
+     "time": 106,
+     "value": 0
+    }
+   ],
+   "brightness": [
+    {
+     "time": 0,
+     "value": 1.5
+    },
+    {
+     "time": 42,
+     "value": 1.3
+    },
+    {
+     "time": 48,
+     "value": 0.8
+    },
+    {
+     "time": 106,
+     "value": 0.8
+    }
+   ]
+  },
+  {
+   "name": "爆光核心",
+   "model": "quad.glb",
+   "texture": "glow.png",
+   "start": 30,
+   "end": 42,
+   "facing": "CameraBillboard",
+   "position": [
+    0,
+    2.0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.4,
+      0.4,
+      0.4
+     ]
+    },
+    {
+     "time": 4,
+     "value": [
+      3.4,
+      3.4,
+      3.4
+     ]
+    },
+    {
+     "time": 12,
+     "value": [
+      1,
+      1,
+      1
+     ]
+    }
+   ],
+   "color": [
+    0.85,
+    0.8,
+    1
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 3,
+     "value": 1
+    },
+    {
+     "time": 6,
+     "value": 1
+    },
+    {
+     "time": 12,
+     "value": 0
+    }
+   ],
+   "brightness": 2.2
+  },
+  {
+   "name": "横向光晕",
+   "model": "quad.glb",
+   "texture": "flare.png",
+   "start": 31,
+   "end": 44,
+   "facing": "CameraBillboard",
+   "position": [
+    0,
+    2.0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      2,
+      0.8,
+      1
+     ]
+    },
+    {
+     "time": 3,
+     "value": [
+      9,
+      1.6,
+      1
+     ]
+    },
+    {
+     "time": 13,
+     "value": [
+      7,
+      0.5,
+      1
+     ]
+    }
+   ],
+   "color": [
+    0.6,
+    0.6,
+    1
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 13,
+     "value": 0
+    }
+   ],
+   "brightness": 2.5
+  },
+  {
+   "name": "水晶花瓣",
+   "model": "petals.glb",
+   "texture": "crystal.png",
+   "start": 32,
+   "end": 41,
+   "position": [
+    0,
+    2.0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.15,
+      0.15,
+      0.15
+     ]
+    },
+    {
+     "time": 3,
+     "value": [
+      1.3,
+      1.3,
+      1.3
+     ]
+    },
+    {
+     "time": 9,
+     "value": [
+      2.6,
+      2.6,
+      2.6
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 4,
+     "value": 0.7
+    },
+    {
+     "time": 8,
+     "value": 0
+    }
+   ],
+   "brightness": [
+    {
+     "time": 0,
+     "value": 3
+    },
+    {
+     "time": 4,
+     "value": 2
+    },
+    {
+     "time": 9,
+     "value": 1
+    }
+   ]
+  },
+  {
+   "name": "粉色光雾",
+   "model": "quad.glb",
+   "texture": "glow.png",
+   "start": 33,
+   "end": 42,
+   "facing": "CameraBillboard",
+   "position": [
+    0,
+    2.0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      2,
+      2,
+      2
+     ]
+    },
+    {
+     "time": 9,
+     "value": [
+      7,
+      4,
+      1
+     ]
+    }
+   ],
+   "color": [
+    0.95,
+    0.4,
+    0.95
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 0.9
+    },
+    {
+     "time": 9,
+     "value": 0
+    }
+   ],
+   "brightness": 1.8
+  },
+  {
+   "name": "光带",
+   "model": "ribbons.glb",
+   "texture": "ribbon.png",
+   "start": 36,
+   "end": 74,
+   "position": [
+    0,
+    2.0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.12,
+      0.12,
+      0.5
+     ]
+    },
+    {
+     "time": 3,
+     "value": [
+      0.6,
+      0.6,
+      0.8
+     ]
+    },
+    {
+     "time": 7,
+     "value": [
+      0.92,
+      0.92,
+      1
+     ]
+    },
+    {
+     "time": 14,
+     "value": [
+      1,
+      1,
+      1
+     ]
+    },
+    {
+     "time": 37,
+     "value": [
+      1.1,
+      1.1,
+      1
+     ]
+    }
+   ],
+   "scroll": [
+    -0.9,
+    0
+   ],
+   "color": [
+    {
+     "time": 0,
+     "value": [
+      0.55,
+      0.9,
+      1
+     ]
+    },
+    {
+     "time": 10,
+     "value": [
+      0.35,
+      0.75,
+      1
+     ]
+    },
+    {
+     "time": 20,
+     "value": [
+      0.45,
+      0.55,
+      1
+     ]
+    },
+    {
+     "time": 37,
+     "value": [
+      0.5,
+      0.5,
+      1
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 34,
+     "value": 1
+    },
+    {
+     "time": 38,
+     "value": 0
+    }
+   ],
+   "brightness": [
+    {
+     "time": 0,
+     "value": 2.6
+    },
+    {
+     "time": 9,
+     "value": 1.9
+    },
+    {
+     "time": 18,
+     "value": 1.1
+    },
+    {
+     "time": 37,
+     "value": 1.2
+    }
+   ]
+  },
+  {
+   "name": "光带柔光",
+   "model": "ribbons_soft.glb",
+   "texture": "band.png",
+   "start": 36,
+   "end": 74,
+   "position": [
+    0,
+    2.0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.12,
+      0.12,
+      0.5
+     ]
+    },
+    {
+     "time": 3,
+     "value": [
+      0.6,
+      0.6,
+      0.8
+     ]
+    },
+    {
+     "time": 7,
+     "value": [
+      0.92,
+      0.92,
+      1
+     ]
+    },
+    {
+     "time": 14,
+     "value": [
+      1,
+      1,
+      1
+     ]
+    },
+    {
+     "time": 37,
+     "value": [
+      1.1,
+      1.1,
+      1
+     ]
+    }
+   ],
+   "color": [
+    {
+     "time": 0,
+     "value": [
+      0.25,
+      0.6,
+      1
+     ]
+    },
+    {
+     "time": 14,
+     "value": [
+      0.2,
+      0.35,
+      1
+     ]
+    },
+    {
+     "time": 37,
+     "value": [
+      0.25,
+      0.2,
+      0.9
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 0.9
+    },
+    {
+     "time": 12,
+     "value": 0.6
+    },
+    {
+     "time": 34,
+     "value": 0.5
+    },
+    {
+     "time": 38,
+     "value": 0
+    }
+   ],
+   "brightness": [
+    {
+     "time": 0,
+     "value": 1.6
+    },
+    {
+     "time": 14,
+     "value": 0.7
+    }
+   ]
+  },
+  {
+   "name": "光带细丝",
+   "model": "ribbons2.glb",
+   "texture": "ribbon.png",
+   "start": 37,
+   "end": 74,
+   "position": [
+    0,
+    2.0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.12,
+      0.12,
+      0.5
+     ]
+    },
+    {
+     "time": 3,
+     "value": [
+      0.6,
+      0.6,
+      0.8
+     ]
+    },
+    {
+     "time": 7,
+     "value": [
+      0.92,
+      0.92,
+      1
+     ]
+    },
+    {
+     "time": 14,
+     "value": [
+      1,
+      1,
+      1
+     ]
+    },
+    {
+     "time": 37,
+     "value": [
+      1.1,
+      1.1,
+      1
+     ]
+    }
+   ],
+   "scroll": [
+    -1.6,
+    0
+   ],
+   "color": [
+    {
+     "time": 0,
+     "value": [
+      0.8,
+      1,
+      1
+     ]
+    },
+    {
+     "time": 18,
+     "value": [
+      0.75,
+      0.7,
+      1
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 33,
+     "value": 0.9
+    },
+    {
+     "time": 37,
+     "value": 0
+    }
+   ],
+   "brightness": [
+    {
+     "time": 0,
+     "value": 2.2
+    },
+    {
+     "time": 18,
+     "value": 1.1
+    }
+   ]
+  },
+  {
+   "name": "中心星芒",
+   "model": "quad.glb",
+   "texture": "star.png",
+   "start": 36,
+   "end": 76,
+   "facing": "CameraBillboard",
+   "position": [
+    0,
+    2.0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      1.6,
+      1.6,
+      1.6
+     ]
+    },
+    {
+     "time": 6,
+     "value": [
+      0.9,
+      0.9,
+      0.9
+     ]
+    },
+    {
+     "time": 28,
+     "value": [
+      0.8,
+      0.8,
+      0.8
+     ]
+    },
+    {
+     "time": 34,
+     "value": [
+      1.8,
+      1.8,
+      1.8
+     ]
+    },
+    {
+     "time": 40,
+     "value": [
+      9,
+      9,
+      9
+     ]
+    }
+   ],
+   "color": [
+    0.85,
+    0.8,
+    1
+   ],
+   "brightness": 2.4
+  },
+  {
+   "name": "中心横光",
+   "model": "quad.glb",
+   "texture": "flare.png",
+   "start": 38,
+   "end": 74,
+   "facing": "CameraBillboard",
+   "position": [
+    0,
+    2.0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      6,
+      0.35,
+      1
+     ]
+    },
+    {
+     "time": 20,
+     "value": [
+      4,
+      0.2,
+      1
+     ]
+    },
+    {
+     "time": 36,
+     "value": [
+      6,
+      0.5,
+      1
+     ]
+    }
+   ],
+   "color": [
+    0.6,
+    0.6,
+    1
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 10,
+     "value": 0.5
+    },
+    {
+     "time": 36,
+     "value": 0.8
+    }
+   ],
+   "brightness": 1.2
+  },
+  {
+   "name": "星点",
+   "model": "quad.glb",
+   "texture": "star.png",
+   "start": 36,
+   "end": 75,
+   "facing": "CameraBillboard",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 29
+   },
+   "emitFrom": "stars_far.glb",
+   "count": 170,
+   "speed": 0.02,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.05,
+      0.05,
+      0.05
+     ]
+    },
+    {
+     "time": 5,
+     "value": [
+      0.17,
+      0.17,
+      0.17
+     ]
+    },
+    {
+     "time": 20,
+     "value": [
+      0.11,
+      0.11,
+      0.11
+     ]
+    },
+    {
+     "time": 38,
+     "value": [
+      0.15,
+      0.15,
+      0.15
+     ]
+    }
+   ],
+   "color": [
+    0.55,
+    0.65,
+    1
+   ],
+   "brightness": [
+    {
+     "time": 0,
+     "value": 2.5
+    },
+    {
+     "time": 8,
+     "value": 1.8
+    },
+    {
+     "time": 16,
+     "value": 1
+    },
+    {
+     "time": 24,
+     "value": 2
+    },
+    {
+     "time": 38,
+     "value": 1.4
+    }
+   ]
+  },
+  {
+   "name": "亮星",
+   "model": "quad.glb",
+   "texture": "star.png",
+   "start": 36,
+   "end": 75,
+   "facing": "CameraBillboard",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 29
+   },
+   "emitFrom": "stars_near.glb",
+   "count": 34,
+   "speed": 0.03,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.1,
+      0.1,
+      0.1
+     ]
+    },
+    {
+     "time": 4,
+     "value": [
+      0.42,
+      0.42,
+      0.42
+     ]
+    },
+    {
+     "time": 18,
+     "value": [
+      0.26,
+      0.26,
+      0.26
+     ]
+    },
+    {
+     "time": 30,
+     "value": [
+      0.4,
+      0.4,
+      0.4
+     ]
+    }
+   ],
+   "color": [
+    0.95,
+    0.6,
+    1
+   ],
+   "brightness": [
+    {
+     "time": 0,
+     "value": 2.5
+    },
+    {
+     "time": 14,
+     "value": 1
+    },
+    {
+     "time": 22,
+     "value": 2.2
+    },
+    {
+     "time": 38,
+     "value": 1.6
+    }
+   ]
+  },
+  {
+   "name": "放射线",
+   "model": "lines.glb",
+   "texture": "comet.png",
+   "start": 57,
+   "end": 74,
+   "position": [
+    0,
+    2.0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.6,
+      0.6,
+      0.6
+     ]
+    },
+    {
+     "time": 14,
+     "value": [
+      1.3,
+      1.3,
+      1.3
+     ]
+    }
+   ],
+   "scroll": [
+    -2.2,
+    0
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 6,
+     "value": 0.8
+    },
+    {
+     "time": 14,
+     "value": 1
+    }
+   ],
+   "brightness": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 14,
+     "value": 2.4
+    }
+   ]
+  },
+  {
+   "name": "白闪",
+   "model": "quad.glb",
+   "texture": "glow.png",
+   "start": 69,
+   "end": 82,
+   "facing": "CameraBillboard",
+   "position": [
+    0,
+    2.0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      4,
+      4,
+      4
+     ]
+    },
+    {
+     "time": 4,
+     "value": [
+      40,
+      40,
+      40
+     ]
+    },
+    {
+     "time": 13,
+     "value": [
+      40,
+      40,
+      40
+     ]
+    }
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 3,
+     "value": 1
+    },
+    {
+     "time": 6,
+     "value": 1
+    },
+    {
+     "time": 13,
+     "value": 0
+    }
+   ],
+   "brightness": [
+    {
+     "time": 0,
+     "value": 2
+    },
+    {
+     "time": 4,
+     "value": 4
+    },
+    {
+     "time": 13,
+     "value": 1
+    }
+   ],
+   "priority": 15
+  },
+  {
+   "name": "流星雨",
+   "model": "meteors.glb",
+   "texture": "comet.png",
+   "start": 74,
+   "end": 132,
+   "bind": {
+    "to": "caster",
+    "point": "ground"
+   },
+   "scroll": [
+    -1.1,
+    0
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 3,
+     "value": 1
+    },
+    {
+     "time": 44,
+     "value": 1
+    },
+    {
+     "time": 58,
+     "value": 0
+    }
+   ],
+   "brightness": 1.7
+  },
+  {
+   "name": "大流星",
+   "model": "meteors_big.glb",
+   "texture": "comet.png",
+   "start": 76,
+   "end": 128,
+   "bind": {
+    "to": "caster",
+    "point": "ground"
+   },
+   "scroll": [
+    -1.0,
+    0
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 4,
+     "value": 1
+    },
+    {
+     "time": 38,
+     "value": 1
+    },
+    {
+     "time": 50,
+     "value": 0
+    }
+   ],
+   "brightness": 2
+  },
+  {
+   "name": "天箭柔光",
+   "model": "lance_glow.glb",
+   "texture": "band.png",
+   "start": 77,
+   "end": 126,
+   "bind": {
+    "to": "caster",
+    "point": "ground"
+   },
+   "position": [
+    0,
+    0,
+    8
+   ],
+   "color": [
+    0.1,
+    0.4,
+    1
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 0.9
+    },
+    {
+     "time": 34,
+     "value": 0.8
+    },
+    {
+     "time": 48,
+     "value": 0
+    }
+   ],
+   "brightness": 1.2
+  },
+  {
+   "name": "天箭",
+   "model": "lance.glb",
+   "texture": "ribbon.png",
+   "start": 77,
+   "end": 126,
+   "bind": {
+    "to": "caster",
+    "point": "ground"
+   },
+   "position": [
+    0,
+    0,
+    8
+   ],
+   "scroll": [
+    -2.5,
+    0
+   ],
+   "color": [
+    0.3,
+    0.75,
+    1
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 34,
+     "value": 0.9
+    },
+    {
+     "time": 48,
+     "value": 0
+    }
+   ],
+   "brightness": 2.8
+  },
+  {
+   "name": "落点光",
+   "model": "quad.glb",
+   "texture": "glow.png",
+   "start": 79,
+   "end": 130,
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "caster",
+    "point": "ground"
+   },
+   "position": [
+    0,
+    0.3,
+    8
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.5,
+      0.5,
+      0.5
+     ]
+    },
+    {
+     "time": 4,
+     "value": [
+      5,
+      3.4,
+      1
+     ]
+    },
+    {
+     "time": 48,
+     "value": [
+      5.6,
+      3.8,
+      1
+     ]
+    }
+   ],
+   "color": [
+    0.8,
+    0.45,
+    1
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 3,
+     "value": 0.9
+    },
+    {
+     "time": 36,
+     "value": 0.8
+    },
+    {
+     "time": 50,
+     "value": 0
+    }
+   ],
+   "brightness": 1.5
+  },
+  {
+   "name": "地平线光",
+   "model": "quad.glb",
+   "texture": "flare.png",
+   "start": 79,
+   "end": 130,
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "caster",
+    "point": "ground"
+   },
+   "position": [
+    0,
+    0.15,
+    8
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      2,
+      1,
+      1
+     ]
+    },
+    {
+     "time": 6,
+     "value": [
+      12,
+      2.6,
+      1
+     ]
+    },
+    {
+     "time": 48,
+     "value": [
+      14,
+      2.2,
+      1
+     ]
+    }
+   ],
+   "color": [
+    1,
+    0.42,
+    0.3
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 3,
+     "value": 1
+    },
+    {
+     "time": 36,
+     "value": 0.9
+    },
+    {
+     "time": 50,
+     "value": 0
+    }
+   ],
+   "brightness": 2.6
+  },
+  {
+   "name": "地面火光",
+   "model": "quad.glb",
+   "texture": "glow.png",
+   "start": 79,
+   "end": 132,
+   "bind": {
+    "to": "caster",
+    "point": "ground"
+   },
+   "position": [
+    0,
+    0.06,
+    12
+   ],
+   "rotation": [
+    -90,
+    0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      1,
+      1,
+      1
+     ]
+    },
+    {
+     "time": 8,
+     "value": [
+      7,
+      13,
+      1
+     ]
+    },
+    {
+     "time": 48,
+     "value": [
+      8,
+      15,
+      1
+     ]
+    }
+   ],
+   "color": [
+    1,
+    0.35,
+    0.45
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 4,
+     "value": 0.9
+    },
+    {
+     "time": 36,
+     "value": 0.7
+    },
+    {
+     "time": 52,
+     "value": 0
+    }
+   ],
+   "brightness": 1.3
+  }
+ ]
+}

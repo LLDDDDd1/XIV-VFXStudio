@@ -23,6 +23,7 @@ namespace VfxEditor.Standalone.Core {
                 ["written"] = result.Output,
                 ["files"] = new JsonArray( result.Files.Select( f => ( JsonNode )f ).ToArray() ),
                 ["includedFromOpenMod"] = new JsonArray( result.Included.Select( f => ( JsonNode )f ).ToArray() ),
+                ["settings"] = new JsonArray( result.Settings.Select( f => ( JsonNode )f ).ToArray() ),
                 ["issues"] = Issues( result.Issues ),
             };
             if( result.Ok ) return Wire.Success( data );

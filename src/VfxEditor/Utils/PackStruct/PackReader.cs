@@ -20,8 +20,8 @@ namespace VfxEditor.Utils.PackStruct {
                 return;
             }
 
-            reader.BaseStream.Position = reader.BaseStream.Length - (long)_packFooter.TotalSize;
-            FileUtils.PadTo( reader, 16 );
+            // standalone: the footer says where the pack starts; counting back from the size and padding to 16 missed every other one
+            reader.BaseStream.Position = Math.Clamp( reader.BaseStream.Length - sizeof( PackFooter ) + _packFooter.Header.PriorOffset, 0, reader.BaseStream.Length - sizeof( PackFooter ) );
             StartPos = reader.BaseStream.Position;
 
             _baseData = reader.ReadBytes((int)(reader.BaseStream.Length - reader.BaseStream.Position) - sizeof( PackFooter ));

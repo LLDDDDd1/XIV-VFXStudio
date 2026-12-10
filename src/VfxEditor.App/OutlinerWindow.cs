@@ -1,3 +1,4 @@
+using Dalamud.Interface;
 using System.Numerics;
 using Hexa.NET.ImGui;
 using VfxEditor.AvfxFormat;
@@ -10,63 +11,208 @@ namespace VfxEditor.App;
 
 /// <summary>Every node of the effect in one list: select many, then change them together.</summary>
 internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
-    private static readonly (string Label, Func<AvfxNode, bool> Is)[] Kinds = [
-        ("粒子 Particles", n => n is AvfxParticle), ("发射器 Emitters", n => n is AvfxEmitter), ("时间线 Timelines", n => n is AvfxTimeline), ("效果器 Effectors", n => n is AvfxEffector),
-        ("绑定点 Binders", n => n is AvfxBinder), ("贴图 Textures", n => n is AvfxTexture), ("模型 Models", n => n is AvfxModel)];
-
+    private readonly VfxEditor.Standalone.Core.Orbit Circle = new();
+    private bool Spread = true;
+    public const string Title = "大纲¦Outliner###Outliner";
     public bool IsOpen;
+    /// <summary>Something else to list, when that is what the preview shows.</summary>
+    public Func<bool>? Instead;
     private string Query = "", NewName = "";
     private AvfxNode? Renaming;
     private bool FocusRename;
 
     private float Hue, Saturation = 1, Brightness = 1, Alpha = 1, Size = 1, Speed = 1;
-    private int Delay;
+    private int Delay, OffsetWhat, EndFrame = 60;
+    private Vector3 OffsetBy;
+    private float Life = 60;
     private Vector3 Tint = Vector3.One;
 
     public void Draw() {
         if( !IsOpen ) return;
         ImGui.SetNextWindowSize( new Vector2( 420, 720 ) * ImGuiHelpers.GlobalScale, ImGuiCond.FirstUseEver );
-        if( ImGui.Begin( "节点大纲 Outliner###Outliner", ref IsOpen ) ) {
-            if( selection.File is { } file ) DrawBody( file );
-            else ImGui.TextDisabled( "先打开一个 .avfx 特效 / Open an .avfx file first" );
+        if( Gui.Begin( Title, ref IsOpen ) ) {
+            if( Instead?.Invoke() == true ) { }
+            else if( selection.File is { } file ) DrawBody( file );
+            else Gui.TextDisabled( "先打开一个 .avfx 特效¦Open an .avfx file first" );
         }
         ImGui.End();
     }
 
     private static string Detail( AvfxNode node ) => node switch {
-        AvfxParticle p => $"{AvfxRuntime.KindOf( p )} · {p.DrawModeType.Value}",
+        AvfxParticle p => Gui.Modern ? EffectSelection.BlendOf( p ) : $"{AvfxRuntime.KindOf( p )} · {p.DrawModeType.Value}",
         AvfxTexture t => System.IO.Path.GetFileName( t.Path.Value?.TrimEnd( ( char )0 ) ?? "" ),
-        AvfxModel m => $"{m.Indexes.Indexes.Count} 面 tris",
+        AvfxModel m => $"{m.Indexes.Indexes.Count} 面¦{m.Indexes.Indexes.Count} tris",
         _ => "",
     };
 
-    private void DrawBody( AvfxFile file ) {
-        ImGui.SetNextItemWidth( -1 );
-        ImGui.InputTextWithHint( "##query", "筛选 Filter", ref Query, 64 );
-        bool Shown( AvfxNode n ) => Query.Length == 0 || $"{n.GetText()} {Detail( n )}".Contains( Query, StringComparison.OrdinalIgnoreCase );
-        var all = EffectBatch.All( file ).ToList();
-        var open = new List<AvfxNode>();
+    private readonly SelectionMenu Menu = new( selection );
 
-        var panel = selection.Nodes.Count > 0 ? ImGui.GetFrameHeightWithSpacing() * 8.5f : ImGui.GetTextLineHeightWithSpacing() * 2;
-        ImGui.BeginChild( "##nodes", new Vector2( 0, -panel ), ImGuiChildFlags.Borders );
-        var rows = Kinds.SelectMany( k => all.Where( n => k.Is( n ) && Shown( n ) ) ).ToList();
-        var flags = ImGuiMultiSelectFlags.ClearOnEscape | ImGuiMultiSelectFlags.BoxSelect1D | ImGuiMultiSelectFlags.ClearOnClickVoid;
-        Apply( ImGui.BeginMultiSelect( flags, selection.Nodes.Count, rows.Count ), rows );
-        foreach( var (label, kind) in Kinds ) {
-            var group = rows.Where( kind ).ToList();
-            if( group.Count == 0 ) continue;
-            ImGui.SetNextItemOpen( kind( all.FirstOrDefault( n => n is AvfxParticle ) ?? group[0] ) || group[0] is AvfxEmitter or AvfxTimeline, ImGuiCond.FirstUseEver );
-            if( !ImGui.CollapsingHeader( $"{label}  {group.Count}###{label}" ) ) continue;
-            foreach( var node in group ) {
-                DrawRow( file, node, rows.IndexOf( node ) );
-                open.Add( node );
+    // ===== The tree =====
+
+    /// <param name="Cut">Takes it away from the node above.</param>
+    private sealed record Row( AvfxNode Node, int Depth, bool Open, bool Any, string Key, AvfxNode? Up, Action? Cut );
+
+    private readonly Dictionary<string, bool> Open = []; // what was opened or closed by hand
+    private AvfxNode? Seen; // the last active node, to show one chosen elsewhere
+    private bool Reveal;
+
+    private static string KeyOf( string above, AvfxNode node ) => $"{above}/{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( node )}";
+
+    /// <summary>Who uses whom, as the file has it: scheduler, timelines, emitters, particles, and what those use. A shared node shows under each of its users.</summary>
+    private List<Row> Rows( AvfxFile file, List<AvfxNode> all, Func<AvfxNode, bool> shown ) {
+        var links = new EffectLinks( file );
+        var below = all.ToDictionary( n => n, n => links.Slots( n ).SelectMany( s => s.Links ).GroupBy( l => l.To ).Select( g => g.First() ).ToList() );
+        var rows = new List<Row>();
+        var used = new HashSet<AvfxNode>();
+
+        bool Holds( AvfxNode node, HashSet<AvfxNode> path ) => shown( node ) || path.Add( node ) && below[node].Any( l => below.ContainsKey( l.To ) && Holds( l.To, path ) );
+        void Add( AvfxNode node, int depth, string above, AvfxNode? up, Action? cut, HashSet<AvfxNode> path ) {
+            used.Add( node );
+            if( Query.Length > 0 && !Holds( node, [] ) || !path.Add( node ) ) return;
+            var key = KeyOf( above, node );
+            var open = Query.Length > 0 || Open.GetValueOrDefault( key, node is not AvfxParticle );
+            rows.Add( new( node, depth, open, below[node].Count > 0, key, up, cut ) );
+            if( open ) foreach( var (to, next) in below[node] ) { if( below.ContainsKey( to ) ) Add( to, depth + 1, key, node, next, path ); }
+            else Use( node );
+            path.Remove( node );
+        }
+        void Use( AvfxNode node ) { foreach( var (to, _) in below[node] ) if( below.ContainsKey( to ) && used.Add( to ) ) Use( to ); }
+
+        foreach( var root in all.Where( n => n is AvfxScheduler ) ) Add( root, 0, "", null, null, [] );
+        Unused = rows.Count;
+        // What nothing plays, with everything it holds.
+        foreach( var node in all.Where( n => !used.Contains( n ) && !all.Any( o => o != n && !used.Contains( o ) && below[o].Any( l => l.To == n ) ) ).ToList() ) if( !used.Contains( node ) ) Add( node, 0, "", null, null, [] );
+        foreach( var node in all ) if( !used.Contains( node ) ) Add( node, 0, "", null, null, [] );
+        return rows;
+    }
+
+    private int Unused;
+
+    /// <summary>Opens everything above a node, along the first way to it.</summary>
+    private void Show( AvfxFile file, AvfxNode wanted ) {
+        var links = new EffectLinks( file );
+        var tried = new HashSet<AvfxNode>();
+        bool Find( AvfxNode node, string above ) {
+            if( node == wanted ) return true;
+            if( !tried.Add( node ) ) return false;
+            var key = KeyOf( above, node );
+            foreach( var (to, _) in links.Slots( node ).SelectMany( s => s.Links ).ToList() ) if( Find( to, key ) ) { Open[key] = true; return true; }
+            return false;
+        }
+        foreach( var root in EffectBatch.All( file ).OrderBy( n => n is not AvfxScheduler ).ToList() ) if( Find( root, "" ) ) return;
+    }
+
+    // ===== Making and moving nodes =====
+
+    private static readonly List<byte[]> Copied = [];
+
+    /// <summary>A node of each kind made from the editor's default, the same as its "+" in the editor.</summary>
+    private static void New( AvfxFile file, string kind ) {
+        file.Import( kind switch {
+            "emitter" => file.EmitterView.GetDefaultPath(),
+            "particle" => file.ParticleView.GetDefaultPath(),
+            "binder" => file.BinderView.GetDefaultPath(),
+            "effector" => file.EffectorView.GetDefaultPath(),
+            "timeline" => file.TimelineView.GetDefaultPath(),
+            _ => file.TextureView.GetDefaultPath(),
+        } );
+    }
+
+    private void CopyNodes() {
+        Copied.Clear();
+        foreach( var node in selection.Nodes ) {
+            using var stream = new System.IO.MemoryStream();
+            node.Write( new System.IO.BinaryWriter( stream ) );
+            Copied.Add( stream.ToArray() );
+        }
+        selection.Say( $"已复制 {Copied.Count} 个，可粘贴到这个或别的特效¦Copied {Copied.Count}; paste here or into another effect" );
+    }
+
+    private void PasteNodes( AvfxFile file ) {
+        foreach( var data in Copied ) {
+            using var reader = new System.IO.BinaryReader( new System.IO.MemoryStream( data ) );
+            file.Import( reader, data.Length, false, null );
+        }
+        selection.Touch();
+    }
+
+    private static readonly (string Kind, FontAwesomeIcon Icon, string Label)[] Kinds = [
+        ("emitter", FontAwesomeIcon.Bullseye, "新建发射器¦New emitter"), ("particle", FontAwesomeIcon.Star, "新建粒子¦New particle"), ("binder", FontAwesomeIcon.Link, "新建绑定点¦New binder"),
+        ("effector", FontAwesomeIcon.Lightbulb, "新建效果器（灯光等）¦New effector (light…)"), ("timeline", FontAwesomeIcon.Clock, "新建时间轴¦New timeline"),
+    ];
+
+    /// <summary>The row of buttons over the tree.</summary>
+    private void Toolbar( AvfxFile file ) {
+        foreach( var (kind, icon, label) in Kinds ) {
+            if( Gui.Tool( icon, label ) ) New( file, kind );
+            ImGui.SameLine();
+        }
+        ImGui.TextDisabled( "|" );
+        ImGui.SameLine();
+        void Do( FontAwesomeIcon icon, string label, bool can, Action action ) {
+            ImGui.BeginDisabled( !can );
+            if( Gui.Tool( icon, label ) ) action();
+            ImGui.EndDisabled();
+            ImGui.SameLine();
+        }
+        var any = selection.Nodes.Count > 0;
+        Do( FontAwesomeIcon.Copy, "复制（Ctrl+C）¦Copy (Ctrl+C)", any, CopyNodes );
+        Do( FontAwesomeIcon.Paste, "粘贴（Ctrl+V）¦Paste (Ctrl+V)", Copied.Count > 0, () => PasteNodes( file ) );
+        Do( FontAwesomeIcon.Clone, "复制一份（Shift+D）¦Duplicate (Shift+D)", any, () => selection.Duplicate() );
+        Do( FontAwesomeIcon.Trash, "删除（X）¦Delete (X)", any, selection.Delete );
+        ImGui.NewLine();
+    }
+
+    /// <summary>The menu's own part here: making nodes, copying and pasting.</summary>
+    private void MenuItems( AvfxFile file ) {
+        ImGui.Separator();
+        if( Gui.BeginMenu( "新建¦New" ) ) {
+            foreach( var (kind, _, label) in Kinds ) if( Gui.MenuItem( label ) ) New( file, kind );
+            ImGui.EndMenu();
+        }
+        if( Gui.MenuItem( "复制到剪贴板¦Copy", "Ctrl+C", false, selection.Nodes.Count > 0 ) ) CopyNodes();
+        if( Gui.MenuItem( "粘贴¦Paste", "Ctrl+V", false, Copied.Count > 0 ) ) PasteNodes( file );
+    }
+
+    private void DrawBody( AvfxFile file ) {
+        Toolbar( file );
+        ImGui.SetNextItemWidth( -1 );
+        Gui.InputTextWithHint( "##query", "筛选¦Filter", ref Query, 64 );
+        bool Shown( AvfxNode n ) => Query.Length == 0 || $"{n.GetText()} {EffectSelection.NameOf( n )} {Detail( n )}".Contains( Query, StringComparison.OrdinalIgnoreCase );
+        var all = EffectBatch.All( file ).ToList();
+        var rows = Rows( file, all, Shown );
+        if( selection.Active != Seen ) {
+            Seen = selection.Active;
+            if( Seen != null && !Clicked ) {
+                if( !rows.Any( r => r.Node == Seen ) ) { Show( file, Seen ); rows = Rows( file, all, Shown ); }
+                Reveal = true;
             }
         }
-        Apply( ImGui.EndMultiSelect(), rows );
+        Clicked = false;
+
+        var panel = selection.Nodes.Count > 0 ? ImGui.GetFrameHeightWithSpacing() * 10.5f : ImGui.GetTextLineHeightWithSpacing() * 3;
+        ImGui.BeginChild( "##nodes", new Vector2( 0, -panel ), ImGuiChildFlags.Borders, ImGuiWindowFlags.HorizontalScrollbar );
+        var nodes = rows.ConvertAll( r => r.Node );
+        var flags = ImGuiMultiSelectFlags.ClearOnEscape | ImGuiMultiSelectFlags.BoxSelect1D | ImGuiMultiSelectFlags.ClearOnClickVoid;
+        Apply( ImGui.BeginMultiSelect( flags, selection.Nodes.Count, rows.Count ), nodes );
+        for( var i = 0; i < rows.Count; i++ ) {
+            if( i == Unused ) Gui.SeparatorText( "没有用到¦Not used" );
+            DrawRow( file, rows[i], i );
+        }
+        Apply( ImGui.EndMultiSelect(), nodes );
+        // A right click on the empty part: the same menu, to make something new
+        if( ImGui.IsWindowHovered() && !ImGui.IsAnyItemHovered() && ImGui.IsMouseReleased( ImGuiMouseButton.Right ) ) Menu.Open( [] );
         ImGui.EndChild();
+        Menu.Draw( () => nodes.Distinct(), () => MenuItems( file ) );
+        if( Dropped is { } drop ) {
+            Dropped = null;
+            Move( file, rows, drop.To, drop.Share );
+        }
 
         if( ImGui.IsWindowFocused( ImGuiFocusedFlags.RootAndChildWindows ) && Renaming == null ) {
-            selection.HandleKeys( () => open, out _ );
+            selection.HandleKeys( () => nodes.Distinct(), out _ );
+            if( !ImGui.GetIO().WantTextInput && EffectSelection.Key( ImGuiKey.C, ctrl: true ) && selection.Nodes.Count > 0 ) CopyNodes();
+            if( !ImGui.GetIO().WantTextInput && EffectSelection.Key( ImGuiKey.V, ctrl: true ) && Copied.Count > 0 ) PasteNodes( file );
             if( EffectSelection.Key( ImGuiKey.F2 ) && selection.Active is { } active && !ImGui.GetIO().WantTextInput ) {
                 (Renaming, NewName, FocusRename) = (active, active.GetRenamed() ?? "", true);
             }
@@ -85,20 +231,58 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
                 for( var row = Math.Min( request.RangeFirstItem, request.RangeLastItem ); row <= Math.Max( request.RangeFirstItem, request.RangeLastItem ) && row < rows.Count; row++ ) {
                     selection.Nodes.Remove( rows[( int )row] );
                     if( request.Selected != 0 ) selection.Nodes.Add( rows[( int )row] );
+                    Clicked = true;
                 }
             }
         }
     }
 
-    private void DrawRow( AvfxFile file, AvfxNode node, int index ) {
+    private bool Clicked; // chosen here, so there is no need to scroll to it
+    private (AvfxNode To, bool Share)? Dropped;
+
+    /// <summary>Gives what is selected another parent. Textures, models and binders are shared: they stay where they are too.</summary>
+    private void Move( AvfxFile file, List<Row> rows, AvfxNode to, bool share ) {
+        var moved = 0;
+        try {
+            file.Command.ExecuteAutomation( () => {
+                foreach( var node in selection.Nodes.Where( n => n != to ).ToList() ) {
+                    var slots = new EffectLinks( file ).Slots( to ).Where( s => s.Accepts( node ) ).ToList();
+                    if( slots.Count == 0 || slots.Any( s => s.Links.Any( l => l.To == node ) ) ) continue;
+                    if( !share && node is AvfxParticle or AvfxEmitter or AvfxEffector or AvfxTimeline ) rows.FirstOrDefault( r => r.Node == node && r.Cut != null )?.Cut!();
+                    ( slots.FirstOrDefault( s => s.Links.Count == 0 ) ?? slots[0] ).Connect( node );
+                    moved++;
+                }
+            } );
+        }
+        catch( Exception e ) { selection.Say( e.Message ); return; }
+        if( moved > 0 ) Open[rows.First( r => r.Node == to ).Key] = true;
+        selection.Say( moved > 0 ? $"已移到 {EffectSelection.NameOf( to )} 下面¦Moved under {EffectSelection.NameOf( to )}" : "不能放在它下面¦It does not go under that" );
+        selection.Touch();
+    }
+
+    private void DrawRow( AvfxFile file, Row row, int index ) {
+        var node = row.Node;
         ImGui.PushID( index );
         var visible = EffectBatch.Visible( file, node );
         var box = visible == true;
-        ImGui.BeginDisabled( visible == null );
-        if( ImGui.Checkbox( "##visible", ref box ) ) { new EffectBatch( file, selection.Has( node ) ? selection.Nodes : [node] ).Show( box ); selection.Touch(); }
-        ImGui.EndDisabled();
-        if( ImGui.IsItemHovered() ) ImGui.SetTooltip( "显示 / 隐藏（H） Show or hide" );
-        ImGui.SameLine();
+        if( visible == null ) ImGui.Dummy( new Vector2( ImGui.GetFrameHeight() ) );
+        else if( Gui.Checkbox( "##visible", ref box ) ) { new EffectBatch( file, selection.Has( node ) ? selection.Nodes : [node] ).Show( box ); selection.Touch(); }
+        if( visible != null && ImGui.IsItemHovered() ) Gui.SetTooltip( "显示 / 隐藏（H）¦Show or hide" );
+        ImGui.SameLine( 0, 4 + row.Depth * 14 * ImGuiHelpers.GlobalScale );
+        var side = ImGui.GetFrameHeight();
+        var at = ImGui.GetCursorScreenPos();
+        if( ImGui.InvisibleButton( "##open", new Vector2( side * 0.8f, side ) ) && row.Any ) Open[row.Key] = !row.Open;
+        var draw = ImGui.GetWindowDrawList();
+        var middle = at + new Vector2( side * 0.4f, side * 0.5f );
+        var r = side * 0.2f;
+        var ink = ImGui.IsItemHovered() ? 0xFFFFFFFF : 0xFFA0A0A0;
+        if( row.Any && row.Open ) draw.AddTriangleFilled( middle + new Vector2( -r, -r * 0.6f ), middle + new Vector2( r, -r * 0.6f ), middle + new Vector2( 0, r ), ink );
+        else if( row.Any ) draw.AddTriangleFilled( middle + new Vector2( -r * 0.6f, -r ), middle + new Vector2( r, 0 ), middle + new Vector2( -r * 0.6f, r ), ink );
+        ImGui.SameLine( 0, 0 );
+        at = ImGui.GetCursorScreenPos();
+        draw.AddRectFilled( at + new Vector2( 0, side * 0.32f ), at + new Vector2( side * 0.36f, side * 0.68f ), node.GraphColor | 0xFF000000, 2 );
+        ImGui.Dummy( new Vector2( side * 0.5f, side ) );
+        ImGui.SameLine( 0, 0 );
         if( Renaming == node ) {
             ImGui.SetNextItemWidth( -1 );
             if( FocusRename ) ImGui.SetKeyboardFocusHere();
@@ -109,11 +293,24 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         }
         else {
             ImGui.SetNextItemSelectionUserData( index );
-            ImGui.Selectable( node.GetText(), selection.Has( node ), ImGuiSelectableFlags.AllowDoubleClick );
-            if( ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked( ImGuiMouseButton.Left ) ) file.SelectItem( node ); // opens it in the editor
+            ImGui.Selectable( $"{EffectSelection.NameOf( node )}###node", selection.Has( node ), ImGuiSelectableFlags.AllowDoubleClick );
+            if( Reveal && node == selection.Active ) { ImGui.SetScrollHereY( 0.5f ); Reveal = false; }
+            if( selection.Has( node ) && ImGui.BeginDragDropSource() ) {
+                ImGui.SetDragDropPayload( "EffectNodes", null, 0 );
+                Gui.TextUnformatted( selection.Nodes.Count > 1 ? $"{selection.Nodes.Count} 个节点¦{selection.Nodes.Count} nodes" : EffectSelection.NameOf( node ) );
+                Gui.TextDisabled( "放到新的上级；按住 Ctrl 两边都保留¦Drop on its new parent; Ctrl keeps the old one too" );
+                ImGui.EndDragDropSource();
+            }
+            if( ImGui.BeginDragDropTarget() ) {
+                if( ImGui.AcceptDragDropPayload( "EffectNodes" ).Handle != null ) Dropped = (node, ImGui.GetIO().KeyCtrl);
+                ImGui.EndDragDropTarget();
+            }
+            if( ImGui.IsItemHovered() && ImGui.IsMouseReleased( ImGuiMouseButton.Right ) ) Menu.Open( [node] );
+            // One click opens it in the editor (with Ctrl or Shift it only joins the selection)
+            if( ImGui.IsItemClicked( ImGuiMouseButton.Left ) && !ImGui.GetIO().KeyCtrl && !ImGui.GetIO().KeyShift ) file.SelectItem( node );
             if( Detail( node ) is { Length: > 0 } detail ) {
                 ImGui.SameLine();
-                ImGui.TextDisabled( detail );
+                Gui.TextDisabled( detail );
             }
         }
         ImGui.PopID();
@@ -121,45 +318,81 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
 
     private void DrawPanel( AvfxFile file ) {
         if( selection.Nodes.Count == 0 ) {
-            ImGui.TextDisabled( selection.Note.Length > 0 ? selection.Note : "Ctrl / Shift 点选、拖动框选，A 全选；双击打开编辑" );
-            ImGui.TextDisabled( "Click with Ctrl or Shift, or drag a box; double-click to edit" );
+            Gui.TextWrapped( selection.Note.Length > 0 ? selection.Note : "Ctrl / Shift 点选，A 全选；选中后拖到别的节点上，就换到它下面¦Ctrl / Shift click to select, A for all; drag what is selected onto another node to put it there" );
             return;
         }
-        ImGui.TextUnformatted( $"已选 {selection.Nodes.Count} 个 selected" );
+        Gui.TextUnformatted( $"已选 {selection.Nodes.Count} 个¦{selection.Nodes.Count} selected" );
         ImGui.SameLine();
-        if( ImGui.SmallButton( "复制 Duplicate" ) ) selection.Duplicate();
+        if( Gui.SmallButton( "复制¦Duplicate" ) ) selection.Duplicate();
         ImGui.SameLine();
-        if( ImGui.SmallButton( "删除 Delete" ) ) { selection.Delete(); return; }
-        if( selection.Note.Length > 0 ) { ImGui.SameLine(); ImGui.TextDisabled( selection.Note ); }
+        if( Gui.SmallButton( "删除¦Delete" ) ) { selection.Delete(); return; }
+        if( selection.Note.Length > 0 ) { ImGui.SameLine(); Gui.TextDisabled( selection.Note ); }
 
-        var third = ( ImGui.GetContentRegionAvail().X - 110 * ImGuiHelpers.GlobalScale ) / 2;
+        var third = ( ImGui.GetContentRegionAvail().X - ( Gui.Modern ? 64 : 110 ) * ImGuiHelpers.GlobalScale ) / 2;
         void Pair( string idA, ref float a, float minA, float maxA, string formatA, string idB, ref float b, float minB, float maxB, string formatB, Action apply ) {
             ImGui.SetNextItemWidth( third );
-            ImGui.SliderFloat( idA, ref a, minA, maxA, formatA );
+            Gui.SliderFloat( idA, ref a, minA, maxA, formatA );
             ImGui.SameLine();
             ImGui.SetNextItemWidth( third );
-            ImGui.SliderFloat( idB, ref b, minB, maxB, formatB );
+            Gui.SliderFloat( idB, ref b, minB, maxB, formatB );
             ImGui.SameLine();
-            if( ImGui.Button( $"应用##{idA}" ) ) apply();
+            if( Gui.Button( $"应用¦Apply##{idA}" ) ) apply();
         }
-        Pair( "##hue", ref Hue, -180, 180, "色相 hue %.0f", "##sat", ref Saturation, 0, 2, "饱和 sat %.2f", () => { selection.Batch.Recolor( Hue, Saturation, 1, 1 ); (Hue, Saturation) = (0, 1); } );
-        Pair( "##bri", ref Brightness, 0, 4, "亮度 bright %.2f", "##alpha", ref Alpha, 0, 2, "透明 alpha %.2f", () => { selection.Batch.Recolor( 0, 1, Brightness, Alpha ); (Brightness, Alpha) = (1, 1); } );
-        Pair( "##size", ref Size, 0.1f, 5, "大小 size ×%.2f", "##speed", ref Speed, 0.1f, 5, "速度 speed ×%.2f", () => {
+        Pair( "##hue", ref Hue, -180, 180, "色相 %.0f¦hue %.0f", "##sat", ref Saturation, 0, 2, "饱和 %.2f¦sat %.2f", () => { selection.Batch.Recolor( Hue, Saturation, 1, 1 ); (Hue, Saturation) = (0, 1); } );
+        Pair( "##bri", ref Brightness, 0, 4, "亮度 %.2f¦bright %.2f", "##alpha", ref Alpha, 0, 2, "透明 %.2f¦alpha %.2f", () => { selection.Batch.Recolor( 0, 1, Brightness, Alpha ); (Brightness, Alpha) = (1, 1); } );
+        Pair( "##size", ref Size, 0.1f, 5, "大小 ×%.2f¦size ×%.2f", "##speed", ref Speed, 0.1f, 5, "速度 ×%.2f¦speed ×%.2f", () => {
             if( Size != 1 ) selection.Movable.Scale( new Vector3( Size ) );
             if( Speed != 1 ) selection.Batch.Speed( Speed );
             (Size, Speed) = (1, 1);
         } );
+        ImGui.SetNextItemWidth( MathF.Max( third, 100 * ImGuiHelpers.GlobalScale ) );
+        Gui.InputInt( "##delay", ref Delay );
+        ImGui.SameLine();
+        if( Gui.Button( "推迟（帧）¦Delay frames" ) ) { selection.Batch.Delay( Delay ); Delay = 0; }
+        ImGui.SameLine();
+        if( Gui.Button( "循环错开¦Offset loops" ) && !selection.Batch.Offset( Delay ) ) selection.Say( "没有循环的曲线，或帧数是 0¦No looping curves, or 0 frames" );
+        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "循环的关键帧整体偏移；选中多个时，每个比前一个多偏这么多帧¦Moves looping keys round; each node by this much more than the one before" );
+        if( Gui.Button( "圆周运动…¦Circle…" ) ) Gui.OpenPopup( "##circle" );
+        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "自动 K 帧：按半径和速度转圈¦Writes the keys to go round, by radius and speed" );
+        if( ImGui.BeginPopup( "##circle" ) ) {
+            if( ShapePanel.DrawOrbit( Circle, null ) && !selection.Batch.Circle( Circle, Spread ) ) selection.Say( "选粒子、发射器或灯光¦Select particles, emitters or lights" );
+            if( selection.Nodes.Count > 1 ) Gui.Checkbox( "沿圆周均匀分布¦Spread evenly round the circle", ref Spread );
+            ImGui.EndPopup();
+        }
+        // Every key of the curve moves by the same amount
+        ImGui.SetNextItemWidth( third * 0.7f );
+        string[] whats = ["位置¦Position", "旋转°¦Rotation°", "缩放¦Scale"];
+        if( Gui.BeginCombo( "##offsetwhat", whats[OffsetWhat] ) ) {
+            for( var i = 0; i < whats.Length; i++ ) if( Gui.Selectable( whats[i], i == OffsetWhat ) ) OffsetWhat = i;
+            ImGui.EndCombo();
+        }
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth( third * 1.3f );
+        VfxEditor.Standalone.Editor.Scrub.Float3( "##offsetby", ref OffsetBy );
+        ImGui.SameLine();
+        if( Gui.Button( "每帧加上¦Add to all keys" ) ) {
+            if( !selection.Batch.AddToKeys( OffsetWhat, OffsetBy ) ) selection.Say( "选粒子、发射器或灯光¦Select particles, emitters or lights" );
+            OffsetBy = Vector3.Zero;
+        }
+        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "所有关键帧都加上这个 xyz，动画形状不变¦Adds this xyz to every key; the motion keeps its shape" );
+        ImGui.SetNextItemWidth( third * 0.7f );
+        Gui.InputInt( "##endframe", ref EndFrame );
+        ImGui.SameLine();
+        if( Gui.Button( "结束帧¦End frame" ) && !selection.Batch.End( EndFrame, -1 ) ) selection.Say( "没有播放它们的时间轴条目¦No timeline entry plays them" );
+        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "时间轴里播放选中项的条目，结束帧都改成这个¦The timeline entries that play the selection end at this frame" );
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth( third * 0.7f );
+        VfxEditor.Standalone.Editor.Scrub.Float( "##life", ref Life, "%.0f" );
+        ImGui.SameLine();
+        if( Gui.Button( "寿命¦Life" ) ) selection.Batch.End( -1, Life );
+        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "粒子和发射器的寿命（帧），-1 为一直存在¦Life of particles and emitters in frames; -1 for ever" );
+        Gui.ColorEdit3( "##tint", ref Tint, ImGuiColorEditFlags.NoInputs );
+        ImGui.SameLine();
+        if( Gui.Button( "统一颜色¦Tint" ) ) selection.Batch.Tint( Tint );
+        ImGui.SameLine();
         ImGui.SetNextItemWidth( third );
-        ImGui.InputInt( "##delay", ref Delay );
-        ImGui.SameLine();
-        if( ImGui.Button( "推迟（帧） Delay frames" ) ) { selection.Batch.Delay( Delay ); Delay = 0; }
-        ImGui.ColorEdit3( "##tint", ref Tint, ImGuiColorEditFlags.NoInputs );
-        ImGui.SameLine();
-        if( ImGui.Button( "统一颜色 Tint" ) ) selection.Batch.Tint( Tint );
-        ImGui.SameLine();
-        ImGui.SetNextItemWidth( third );
-        if( ImGui.BeginCombo( "##blend", "混合 Blend" ) ) {
-            foreach( var mode in Enum.GetValues<DrawMode>() ) if( ImGui.Selectable( mode.ToString() ) ) selection.Batch.Blend( mode );
+        if( Gui.BeginCombo( "##blend", "混合¦Blend" ) ) {
+            foreach( var mode in Enum.GetValues<DrawMode>() ) if( Gui.Selectable( Gui.Choice( mode ) ?? mode.ToString() ) ) selection.Batch.Blend( mode );
             ImGui.EndCombo();
         }
     }

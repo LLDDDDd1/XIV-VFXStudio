@@ -40,19 +40,59 @@ namespace VfxEditor.Standalone.Core {
             if( !part.IsAssigned() ) Do( new AvfxAssignCommand( part, true ) );
         }
 
+        /// <summary>Gives curves new keys, all as one change that undoes together.</summary>
+        public static bool SetKeys( AvfxFile file, IEnumerable<(AvfxCurveData Curve, List<(KeyType Type, int Time, Vector3 Data)> Keys)> changes ) {
+            var batch = new EffectBatch( file, [] );
+            return batch.Run( () => {
+                foreach( var (curve, keys) in changes ) batch.Replace( curve, keys.OrderBy( k => k.Time ) );
+            } );
+        }
+
         // ===== Movement =====
 
-        private static (AvfxCurve3Axis Position, AvfxCurve3Axis Rotation, AvfxCurve3Axis Scale)? Transforms( AvfxNode node ) => node switch {
+        /// <summary>The curves that place a node; a binder's are those of its start.</summary>
+        public static (AvfxCurve3Axis Position, AvfxCurve3Axis Rotation, AvfxCurve3Axis Scale)? Transforms( AvfxNode node ) => node switch {
             AvfxParticle p => (p.Position, p.Rotation, p.Scale),
             AvfxEmitter e => (e.Position, e.Rotation, e.Scale),
+            AvfxEffector e when e.GetData() is AvfxEffectorDataPointLight light => (light.Position, light.Rotation, null),
+            AvfxBinder b => (b.PropStart.Position, null, null),
             _ => null,
         };
+
+        /// <summary>A curve's value at the first frame: its first key, or what it rests at.</summary>
+        public static Vector3 Rest( AvfxCurve3Axis curve, float rest ) {
+            static float At( AvfxCurveData axis, float rest ) => axis.IsAssigned() && axis.Keys.Count > 0 ? axis.Keys[0].Data.Value.Z : rest;
+            if( curve == null || !curve.IsAssigned() ) return new( rest );
+            AvfxCurveData[] axes = [curve.X, curve.Y, curve.Z];
+            var v = new Vector3( At( curve.X, rest ), At( curve.Y, rest ), At( curve.Z, rest ) );
+            var connect = curve.AxisConnectType.IsAssigned() ? curve.AxisConnectType.Value : AxisConnect3.None;
+            if( connect != AxisConnect3.None && connect.ToString() is var name && name.Length > 2 ) {
+                var driver = At( axes["XYZ".IndexOf( name[0] )], rest );
+                foreach( var c in name[2..] ) v["XYZ".IndexOf( c )] = driver;
+            }
+            return v;
+        }
 
         /// <summary>Moves by metres in each node's own space.</summary>
         public bool Move( Func<AvfxNode, Vector3> by ) => Run( () => Shift( by ) );
 
         private void Shift( Func<AvfxNode, Vector3> by ) {
             foreach( var node in Nodes ) if( Transforms( node ) is { } t ) Add( t.Position, by( node ), 0 );
+        }
+
+        /// <summary>Fills in a new point light. For use inside another change.</summary>
+        internal void Light( Vector3 position, Vector3 color, float power, float range ) {
+            foreach( var light in Nodes.OfType<AvfxEffector>().Select( e => e.GetData() ).OfType<AvfxEffectorDataPointLight>() ) {
+                static (KeyType, int, Vector3)[] One( float value ) => [(KeyType.Linear, 0, new Vector3( 1, 1, value ))];
+                Assign( light.Position );
+                Assign( light.Color );
+                Replace( light.Position.X, One( position.X ) );
+                Replace( light.Position.Y, One( position.Y ) );
+                Replace( light.Position.Z, One( position.Z ) );
+                Replace( light.Color.RGB, [(KeyType.Linear, 0, color)] );
+                Replace( light.Color.Bri, One( power ) );
+                Replace( light.DistanceScale, One( range ) );
+            }
         }
 
         /// <summary>Makes a new particle something to see: a glowing picture at chest height, facing the camera. For use inside another change.</summary>
@@ -67,12 +107,51 @@ namespace VfxEditor.Standalone.Core {
             Shift( _ => Vector3.UnitY );
         }
 
+        /// <summary>Sends each node round a circle; several start evenly spread over it when asked.</summary>
+        public bool Circle( Orbit orbit, bool spread = false ) => Run( () => {
+            var moving = Nodes.Where( n => Transforms( n ) != null ).ToList();
+            var start = orbit.Start;
+            try {
+                foreach( var node in moving ) {
+                    var position = Transforms( node )!.Value.Position;
+                    Assign( position );
+                    foreach( var command in CurveShapes.Apply( orbit, position.X, position.Y, position.Z, position.AxisConnectType ) ) Do( command );
+                    if( spread ) orbit.Start += 360f / moving.Count;
+                }
+            }
+            finally { orbit.Start = start; }
+        } );
+
         public bool Rotate( Vector3 degrees ) => Run( () => {
-            foreach( var node in Nodes ) if( Transforms( node ) is { } t ) Add( t.Rotation, degrees * ( MathF.PI / 180 ), 0 );
+            foreach( var node in Nodes ) if( Transforms( node ) is { Rotation: not null } t ) Add( t.Rotation, degrees * ( MathF.PI / 180 ), 0 );
         } );
 
         public bool Scale( Vector3 by ) => Run( () => {
-            foreach( var node in Nodes ) if( Transforms( node ) is { } t ) Axes( t.Scale, by.X == by.Y && by.Y == by.Z, 1, ( axis, v ) => v * by[axis], axis => by[axis] != 1 );
+            foreach( var light in Nodes.OfType<AvfxEffector>().Select( e => e.GetData() ).OfType<AvfxEffectorDataPointLight>() ) if( by.X != 1 ) {
+                if( light.DistanceScale.IsAssigned() && light.DistanceScale.Keys.Count > 0 ) Map( light.DistanceScale, k => k with { Z = k.Z * by.X } );
+                else Replace( light.DistanceScale, [(KeyType.Linear, 0, new Vector3( 1, 1, by.X ))] );
+            }
+            foreach( var node in Nodes ) if( Transforms( node ) is { Scale: not null } t ) Axes( t.Scale, by.X == by.Y && by.Y == by.Z, 1, ( axis, v ) => v * by[axis], axis => by[axis] != 1 );
+        } );
+
+        /// <summary>Adds the same xyz to every key of position (0), rotation in degrees (1) or scale (2), all frames alike.</summary>
+        public bool AddToKeys( int what, Vector3 by ) => Run( () => {
+            foreach( var node in Nodes ) if( Transforms( node ) is { } t ) {
+                if( what == 0 ) Add( t.Position, by, 0 );
+                else if( what == 1 ) { if( t.Rotation != null ) Add( t.Rotation, by * ( MathF.PI / 180 ), 0 ); }
+                else if( t.Scale != null ) Add( t.Scale, by, 1 );
+            }
+        } );
+
+        /// <summary>Sets where the selected things stop: the end frame of the timeline entries that play them, and their life when asked.</summary>
+        public bool End( int endFrame, float life ) => Run( () => {
+            if( endFrame >= 0 ) foreach( var item in Played() ) Set( item.EndTime.Parsed, Math.Max( endFrame, item.StartTime.Value ) );
+            if( life >= 0 ) foreach( var node in Nodes ) {
+                var at = node switch { AvfxParticle p => p.Life, AvfxEmitter e => e.Life, _ => null };
+                if( at == null ) continue;
+                if( !at.IsAssigned() ) Do( new AvfxAssignCommand( at, true ) );
+                Set( at.Value.Parsed, life );
+            }
         } );
 
         private void Add( AvfxCurve3Axis curve, Vector3 by, float rest ) => Axes( curve, false, rest, ( axis, v ) => v + by[axis], axis => MathF.Abs( by[axis] ) > 1e-6f );
@@ -104,9 +183,55 @@ namespace VfxEditor.Standalone.Core {
             Do( new ListSetCommand<AvfxCurveKey>( curve.Keys, next, curve.Cleanup ) );
         }
 
+        // ===== Sprite sheets =====
+
+        /// <summary>Frames a particle lives, or a fallback when its life is not set.</summary>
+        public static int LifeOf( AvfxParticle p, int fallback = 60 ) => p.Life.IsAssigned() && p.Life.Value.IsAssigned() && p.Life.Value.Value > 0 ? ( int )MathF.Ceiling( p.Life.Value.Value ) : fallback;
+
+        /// <summary>
+        /// Plays a sprite sheet on each particle's first texture: its UV set shows one cell at a time (scale = one cell),
+        /// and the scroll steps to the next cell every few frames, left to right and then down. With loop it starts over
+        /// until the particle's life ends.
+        /// </summary>
+        public bool Flipbook( int columns, int rows, int count, int framesEach, bool loop ) => Run( () => {
+            columns = Math.Max( 1, columns );
+            rows = Math.Max( 1, rows );
+            count = Math.Clamp( count <= 0 ? columns * rows : count, 1, columns * rows );
+            framesEach = Math.Max( 1, framesEach );
+            foreach( var p in Nodes.OfType<AvfxParticle>() ) {
+                var tc1 = p.TC1;
+                var index = tc1.UvSetIdx.IsAssigned() ? Math.Clamp( tc1.UvSetIdx.Value, 0, 3 ) : 0;
+                while( p.UvSets.Count <= index ) Do( new AvfxItemSplitViewAddCommand<AvfxParticleUvSet>( p.UvView, p.UvSets ) );
+                Assign( tc1 );
+                Assign( tc1.UvSetIdx );
+                Set( tc1.UvSetIdx.Parsed, index );
+                var uv = p.UvSets[index];
+                Assign( uv.Scale );
+                Assign( uv.Scale.AxisConnectType );
+                Set( uv.Scale.AxisConnectType.Parsed, AxisConnect2.None );
+                Replace( uv.Scale.X, [(KeyType.Linear, 0, new Vector3( 1, 1, 1f / columns ))] );
+                Replace( uv.Scale.Y, [(KeyType.Linear, 0, new Vector3( 1, 1, 1f / rows ))] );
+                Assign( uv.Scroll );
+                Assign( uv.Scroll.AxisConnectType );
+                Set( uv.Scroll.AxisConnectType.Parsed, AxisConnect2.None );
+                var end = loop ? Math.Max( LifeOf( p ), count * framesEach ) : count * framesEach;
+                var xs = new List<(KeyType, int, Vector3)>();
+                var ys = new List<(KeyType, int, Vector3)>();
+                for( int frame = 0, i = 0; frame < end; frame += framesEach, i++ ) {
+                    var cell = i % count;
+                    // Cell centre minus the texture centre: the UV set scales about the middle, then scrolls
+                    xs.Add( (KeyType.Step, frame, new Vector3( 1, 1, ( cell % columns + 0.5f ) / columns - 0.5f )) );
+                    ys.Add( (KeyType.Step, frame, new Vector3( 1, 1, ( cell / columns + 0.5f ) / rows - 0.5f )) );
+                    if( !loop && i == count - 1 ) break;
+                }
+                Replace( uv.Scroll.X, xs );
+                Replace( uv.Scroll.Y, ys );
+            }
+        } );
+
         // ===== Colour =====
 
-        private static AvfxCurveColor ColorOf( AvfxNode node ) => node switch { AvfxParticle p => p.Color, AvfxEmitter e => e.Color, _ => null };
+        private static AvfxCurveColor ColorOf( AvfxNode node ) => node switch { AvfxParticle p => p.Color, AvfxEmitter e => e.Color, AvfxEffector { } e => e.GetData() switch { AvfxEffectorDataPointLight l => l.Color, AvfxEffectorDataDirectionalLight l => l.Color, _ => null }, _ => null };
 
         /// <summary>Turns the hue (degrees) and multiplies saturation, brightness and opacity.</summary>
         public bool Recolor( float hue, float saturation, float brightness, float alpha ) => Run( () => {
@@ -175,7 +300,7 @@ namespace VfxEditor.Standalone.Core {
             }
         } );
 
-        private static IEnumerable<AvfxBase> Children( AvfxBase part ) =>
+        public static IEnumerable<AvfxBase> Children( AvfxBase part ) =>
             typeof( AvfxBase ).GetMethod( "GetChildren", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic )?.Invoke( part, null ) is IEnumerable<AvfxBase> children ? children.Where( c => c != null ) : [];
 
         /// <summary>Timeline entries that start the selected emitters, or the ones that create the selected particles.</summary>
@@ -190,6 +315,22 @@ namespace VfxEditor.Standalone.Core {
                 var by = Math.Max( frames, -item.StartTime.Value );
                 Set( item.StartTime.Parsed, item.StartTime.Value + by );
                 if( item.EndTime.Value > 0 ) Set( item.EndTime.Parsed, item.EndTime.Value + by );
+            }
+        } );
+
+        /// <summary>Moves what loops by frames without changing its form; several nodes each by that much more than the one before.</summary>
+        public bool Offset( int frames ) => Run( () => {
+            void Turn( AvfxBase part, int by, int depth ) {
+                if( part is AvfxCurveData curve ) {
+                    if( curve.IsAssigned() && curve.Keys.Count > 1 && CurveShapes.Loops( curve ) ) foreach( var command in CurveShapes.Offset( curve, by, curve.Keys[0].Time.Value, curve.Keys[^1].Time.Value ) ) Do( command );
+                }
+                else if( depth < 6 ) foreach( var child in Children( part ) ) if( child is not AvfxNode ) Turn( child, by, depth + 1 );
+            }
+            var moving = Nodes.Where( n => n is AvfxParticle or AvfxEmitter or AvfxEffector or AvfxBinder ).ToList();
+            for( var i = 0; i < moving.Count; i++ ) {
+                var by = frames * ( moving.Count == 1 ? 1 : i );
+                Turn( moving[i], by, 0 );
+                if( moving[i] is AvfxParticle particle ) foreach( var uv in particle.UvSets ) Turn( uv, by, 1 );
             }
         } );
 
@@ -220,7 +361,7 @@ namespace VfxEditor.Standalone.Core {
                 foreach( var item in emitter.Emitters.Where( i => i.EmitterSelect.Selected is { } s && gone.Contains( s ) ).ToList() ) Do( new AvfxItemSplitViewRemoveCommand<AvfxEmitterItem>( emitter.EmitterSplit, emitter.Emitters, item ) );
             }
             foreach( var timeline in file.Main.Timelines.Where( t => !gone.Contains( t ) ) )
-                foreach( var item in timeline.Items.Where( i => i.EmitterSelect.Selected is { } s && gone.Contains( s ) ).ToList() ) Do( new UiTimelineItemRemoveCommand( timeline.ItemSplit, item ) );
+                foreach( var item in timeline.Items.Where( i => i.EmitterSelect.Selected is { } s && gone.Contains( s ) || i.EmitterSelect.Selected == null && i.EffectorSelect.Selected is { } f && gone.Contains( f ) ).ToList() ) Do( new UiTimelineItemRemoveCommand( timeline.ItemSplit, item ) );
             foreach( var node in Nodes ) {
                 ICommand remove = node switch {
                     AvfxTimeline n => new AvfxNodeViewRemoveCommand<AvfxTimeline>( file.TimelineView, file.TimelineView.GetGroup(), n ),
@@ -278,6 +419,12 @@ namespace VfxEditor.Standalone.Core {
                 foreach( var timeline in file.Main.Timelines.ToList() ) {
                     if( copies.ContainsKey( timeline ) ) continue;
                     foreach( var item in timeline.Items.ToList() ) {
+                        if( item.EmitterSelect.Selected == null && item.EffectorSelect.Selected is { } light && copies.TryGetValue( light, out var lightCopy ) ) {
+                            var entry = item;
+                            if( !copies.ContainsValue( timeline ) ) Do( AddItem( timeline, entry = item.Copy() ) );
+                            Do( new AvfxNodeSelectCommand<AvfxEffector>( entry.EffectorSelect, ( AvfxEffector )lightCopy ) );
+                            continue;
+                        }
                         if( item.EmitterSelect.Selected is not { } used || !copies.TryGetValue( used, out var copy ) ) continue;
                         var target = item;
                         if( !copies.ContainsValue( timeline ) ) {

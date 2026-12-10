@@ -82,6 +82,7 @@ namespace VfxEditor.Formats.AvfxFormat.Curve.Lines {
         }
 
         public void Draw() {
+            if( Standalone.Playback.Wide ) { DrawEditor(); return; } // standalone: settings beside the graph
             ConnectType?.Draw();
             DrawTable();
             using( ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, ImGui.GetStyle().ItemInnerSpacing ) ) {
@@ -224,7 +225,19 @@ namespace VfxEditor.Formats.AvfxFormat.Curve.Lines {
         }
 
         public unsafe void DrawEditor() {
+            var wide = Standalone.Playback.Wide; // standalone
+            if( wide ) {
+                ImGui.BeginChild( "Side", new Vector2( Math.Min( 400 * global::Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale, ImGui.GetContentRegionAvail().X * 0.5f ), 0 ) );
+                ConnectType?.Draw();
+                DrawTable();
+            }
             DrawControls( out var fit );
+            StandaloneTools(); // standalone: shapes, and one row of tools
+            if( wide ) {
+                PrimaryKey?.Draw( this );
+                ImGui.EndChild();
+                ImGui.SameLine();
+            }
 
             using var _ = ImRaii.PushId( "##Lines" );
 
@@ -235,7 +248,8 @@ namespace VfxEditor.Formats.AvfxFormat.Curve.Lines {
                 DrawOnce = true;
             }
 
-            var height = ImGui.GetContentRegionAvail().Y - ( 4 * ImGui.GetFrameHeightWithSpacing() + 5 );
+            var height = wide ? ImGui.GetContentRegionAvail().Y : ImGui.GetContentRegionAvail().Y - ( 4 * ImGui.GetFrameHeightWithSpacing() + 5 );
+            StandaloneView(); // standalone: zooming one axis
             if( fit ) ImPlot.SetNextAxesToFit();
             ImPlot.PushStyleVar( ImPlotStyleVar.FitPadding, new Vector2( 0.5f, 0.5f ) );
             using( var plot = ImRaii.Plot( $"##CurveEditor{RenderId}", new Vector2( -1, height ), ImPlotFlags.NoMenus | ImPlotFlags.NoTitle ) ) {
@@ -269,7 +283,7 @@ namespace VfxEditor.Formats.AvfxFormat.Curve.Lines {
 
                         ImPlot.SetNextLineStyle( lineColor, Plugin.Configuration.CurveEditorLineWidth );
 
-                        ImPlot.PlotLine( curve.Name, ref xs[0], ref ys[0], xs.Length );
+                        ImPlot.PlotLine( UiText.Text( curve.Name ), ref xs[0], ref ys[0], xs.Length );
 
                         DrawGradient();
 
@@ -343,6 +357,7 @@ namespace VfxEditor.Formats.AvfxFormat.Curve.Lines {
             }
 
             ImPlot.PopStyleVar( 1 );
+            if( wide ) return; // standalone
 
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
             PrimaryKey?.Draw( this );
@@ -369,6 +384,7 @@ namespace VfxEditor.Formats.AvfxFormat.Curve.Lines {
             else {
                 var selectedCurves = Selected.Select( x => x.Item1 ).Distinct(); // add to currently selected curve
                 if( selectedCurves.Count() == 1 ) NewPoint( selectedCurves.First(), point );
+                else if( NearestCurve( point ) is { } near ) NewPoint( near, point ); // standalone: no need to ask
                 else { // need to create popup to pick
                     SavedPoint = point;
                     ImGui.OpenPopup( UiText.Label( "NewPointPopup" ) );
@@ -448,12 +464,15 @@ namespace VfxEditor.Formats.AvfxFormat.Curve.Lines {
             }
             else {
                 foreach( var (name, keys) in CopiedKeys ) {
-                    if( !AssignedCurves.FindFirst( x => x.GetAvfxName() == name, out var curve ) ) continue;
+                    // standalone: X goes to X, also from the value to its random (X → RX) and back
+                    if( !AssignedCurves.FindFirst( x => x.GetAvfxName() == name, out var curve ) && !AssignedCurves.FindFirst( x => Axis( x.GetAvfxName() ) == Axis( name ) && Axis( name ) != ' ', out curve ) ) continue;
                     action( commands, keys, curve );
                 }
             }
             CommandManager.Add( new CompoundCommand( commands, OnUpdate ) );
         }
+
+        private static char Axis( string name ) => name.Replace( "R", "" ) is { Length: 1 } axis && "XYZ".Contains( axis[0] ) ? axis[0] : ' '; // X, and its random XR
 
         private void Clear() {
             CommandManager.Add( new CompoundCommand( AssignedCurves.Select( curve => new ListSetCommand<AvfxCurveKey>( curve.Keys, [] ) ), OnUpdate ) );

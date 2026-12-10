@@ -74,6 +74,7 @@ namespace VfxEditor.DirectX {
 
                 for( var index = 0; index < modelIndexes.Count; index++ ) { // each face
                     var indexes = new int[] { modelIndexes[index].I1, modelIndexes[index].I2, modelIndexes[index].I3 };
+                    if( Array.Exists( indexes, i => i < 0 || i >= modelVertexes.Count ) ) indexes = [0, 0, 0]; // standalone: a broken face shows as nothing
                     for( var j = 0; j < indexes.Length; j++ ) { // push all 3 vertices per face
                         var vertex = modelVertexes[indexes[j]];
                         var normal = new Vector3( vertex.Normal[0], vertex.Normal[1], vertex.Normal[2] );

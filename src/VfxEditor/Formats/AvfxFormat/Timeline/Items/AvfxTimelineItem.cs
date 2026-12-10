@@ -64,10 +64,18 @@ namespace VfxEditor.AvfxFormat {
         }
 
         // standalone: a copy for the same timeline, pointing at the same nodes
-        public AvfxTimelineItem Copy() {
+        public AvfxTimelineItem Copy() => FromBytes( Timeline, ToBytes(), true );
+
+        public byte[] ToBytes() {
             using var stream = new MemoryStream();
             Write( new BinaryWriter( stream ) );
-            var copy = new AvfxTimelineItem( Timeline, true, stream.ToArray() );
+            return stream.ToArray();
+        }
+
+        // Another effect's nodes have other numbers, so there it points at nothing.
+        public static AvfxTimelineItem FromBytes( AvfxTimeline timeline, byte[] data, bool sameFile ) {
+            var copy = new AvfxTimelineItem( timeline, true, data );
+            if( !sameFile ) copy.BinderIdx.Value = copy.EmitterIdx.Value = copy.EffectorIdx.Value = -1;
             foreach( var select in new AvfxNodeSelect[] { copy.BinderSelect, copy.EmitterSelect, copy.EffectorSelect } ) select.Initialize();
             return copy;
         }

@@ -27,6 +27,8 @@ internal sealed class InputScript {
         foreach( var (_, action, value) in Steps.Where( s => s.Frame == frame ) ) {
             switch( action ) {
                 case "move": Mouse = new( float.Parse( value.Split( ',' )[0] ), float.Parse( value.Split( ',' )[1] ) ); break;
+                case "text": foreach( var c in value ) io.AddInputCharacter( c ); break;
+                case "wheel": io.AddMouseWheelEvent( 0, float.Parse( value ) ); break;
                 case "down" or "up": io.AddMouseButtonEvent( int.Parse( value ), action == "down" ); break;
                 default:
                     foreach( var name in value.Split( '+' ) )

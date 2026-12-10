@@ -1,3 +1,4 @@
+using System;
 using Dalamud.Interface;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
@@ -86,7 +87,7 @@ namespace VfxEditor.AvfxFormat {
             node.Selectors.Add( this );
         }
 
-        public override void UpdateLiteral() => Literal.Value = Selected != null ? Selected.GetIdx() : -1; // an item was removed from the group, for example
+        public override void UpdateLiteral() => Literal.Value = Selected != null ? Selected.GetIdx() : Math.Min( Literal.Value, -1 ); // standalone: the game also writes -2. An item was removed from the group, for example
 
         public override void Initialize() {
             var value = Literal.Value;
@@ -210,10 +211,11 @@ namespace VfxEditor.AvfxFormat {
 
             if( ImGui.Selectable( UiText.Label( "[NONE]" ), Selected == null ) ) CommandManager.Add( new AvfxNodeSelectCommand<T>( this, null ) ); // "None" selector
             foreach( var item in Group.Items ) {
+                using var id = ImRaii.PushId( item.GetIdx() ); // standalone: names can repeat
                 var cycle = Node.IsChildOf( item );
                 using var disabled = ImRaii.Disabled( cycle );
 
-                if( ImGui.Selectable( UiText.Label( item.GetText() ), Selected == item ) && !cycle ) CommandManager.Add( new AvfxNodeSelectCommand<T>( this, item ) );
+                if( ImGui.Selectable( UiText.Label( Group.Distinct( item ) ), Selected == item ) && !cycle ) CommandManager.Add( new AvfxNodeSelectCommand<T>( this, item ) );
                 if( ImGui.IsItemHovered() ) item.ShowTooltip();
             }
         }

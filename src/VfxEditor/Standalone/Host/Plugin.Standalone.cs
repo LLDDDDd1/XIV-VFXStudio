@@ -212,6 +212,7 @@ namespace VfxEditor {
         }
 
         public static void DrawFileMenu( FileManagerBase manager, FileManagerGroupBase group ) {
+            if( Standalone.Gui.Modern ) return; // the main menu has these
             using var _ = ImRaii.PushId( "Menu" );
 
             if( ImGui.BeginMenu( UiText.Label( "File" ) ) ) {
@@ -253,6 +254,7 @@ namespace VfxEditor {
         }
 
         public static void DrawManagersMenu( IFileManager currentManager ) {
+            if( Standalone.Gui.Modern ) return;
             using var _ = ImRaii.PushId( "Menu" );
             var categories = new List<IFileManagerGroup[]> {
                 new IFileManagerGroup[]{ AvfxManager, TextureManager },
@@ -314,8 +316,20 @@ namespace VfxEditor {
 namespace VfxEditor {
     public partial class Plugin {
         // Public entry points for the desktop host's menu (upstream keeps these private and drives them from its own menu).
+        public static void HostSettings() => ConfigWindow?.Show();
         public static void HostNewWorkspace() => NewWorkspace();
         public static void HostOpenWorkspace() => OpenWorkspace( true );
+
+        /// <summary>Opens a .vfxworkspace made in VFXEditor. Nothing is written next to it.</summary>
+        public static void HostOpenWorkspace( string path, bool reset ) {
+            var temp = Path.Combine( Path.GetTempPath(), $"vfx-workspace-{System.Guid.NewGuid():N}" );
+            try {
+                System.IO.Compression.ZipFile.ExtractToDirectory( path, temp );
+                if( !OpenWorkspaceFolder( temp, reset ) ) throw new InvalidDataException( "不是 VFXEditor 的工程 / not a VFXEditor workspace" );
+                Configuration.AddRecentWorkspace( path );
+            }
+            finally { if( Directory.Exists( temp ) ) Directory.Delete( temp, true ); }
+        }
         public static void HostSaveWorkspace() => SaveWorkspace();
         public static void HostSaveAsWorkspace() => SaveAsWorkspace();
     }

@@ -33,11 +33,21 @@ internal sealed class ViewportTools( EffectSelection selection, OrbitCamera came
     private Vector2? BoxFrom;
     private Vector2 Down;
     private bool Pressed;
+    private Vector2? RightFrom;
+    private readonly SelectionMenu Menu = new( selection );
+
+    /// <summary>The particles that show at a place in the picture (0..1).</summary>
+    public Func<Vector2, List<AvfxNode>> Seen = _ => [];
+
+    /// <summary>Takes clicks while something is being placed: a line from the eye, and where that is on screen.</summary>
+    public Action<Vector3, Vector3, Vector2>? Place;
+    /// <summary>Drawn over the picture.</summary>
+    public Action<ImDrawListPtr>? Overlay;
 
     /// <summary>The mouse belongs to a tool, not to the camera.</summary>
     public bool Busy => Current != Mode.None || Boxing;
 
-    private Vector2? Screen( Vector3 world ) {
+    public Vector2? Screen( Vector3 world ) {
         var p = Vector4.Transform( new Vector4( world, 1 ), ViewProjection );
         return p.W < 0.01f ? null : Corner + new Vector2( p.X / p.W * 0.5f + 0.5f, 0.5f - p.Y / p.W * 0.5f ) * Size;
     }
@@ -49,9 +59,28 @@ internal sealed class ViewportTools( EffectSelection selection, OrbitCamera came
         foreach( var p in runtime.Particles ) if( p.Node != null ) Points.Add( (p.Node, p.Position, runtime.FrameOf( p )) );
         foreach( var e in runtime.Emitters ) if( e.Node != null && !e.Dead ) Points.Add( (e.Node, e.Position, runtime.FrameOf( e )) );
 
+        foreach( var (node, at, frame) in runtime.LightPlaces() ) Points.Add( (node, at, frame) );
+
         var draw = ImGui.GetWindowDrawList();
         draw.PushClipRect( corner, corner + size, true );
-        foreach( var (node, world, _) in Points ) if( selection.Has( node ) && Screen( world ) is { } at ) draw.AddCircle( at, node is AvfxEmitter ? 9 : 6, node == selection.Active ? Bright : Orange, 0, 2 );
+        foreach( var (node, world, _) in Points ) if( node is AvfxEffector && Screen( world ) is { } lamp ) {
+            // A little sun where each light is.
+            draw.AddCircleFilled( lamp, 4, 0xFF60D8FF );
+            for( var i = 0; i < 8; i++ ) if( new Vector2( MathF.Cos( i * MathF.PI / 4 ), MathF.Sin( i * MathF.PI / 4 ) ) is var ray ) draw.AddLine( lamp + ray * 6, lamp + ray * 9, 0xFF60D8FF, 1.5f );
+        }
+        Overlay?.Invoke( draw );
+        foreach( var (node, world, _) in Points ) if( selection.Has( node ) && Screen( world ) is { } at ) draw.AddCircle( at, node is AvfxParticle ? 6 : node is AvfxEmitter ? 9 : 12, node == selection.Active ? Bright : Orange, 0, 2 );
+
+        Menu.Draw( Everything, () => {
+            ImGui.Separator();
+            var any = selection.Nodes.Count > 0;
+            if( Gui.MenuItem( "移动¦Move", "G", false, any ) ) Begin( Mode.Move );
+            if( Gui.MenuItem( "旋转¦Rotate", "R", false, any ) ) Begin( Mode.Rotate );
+            if( Gui.MenuItem( "缩放¦Scale", "S", false, any ) ) Begin( Mode.Scale );
+            if( Gui.MenuItem( "对准选中¦Look at selection", ".", false, any ) ) Focus();
+            if( Gui.MenuItem( "框选¦Box select", "B" ) ) Boxing = true;
+        } );
+        if( Menu.Hot is { } hot ) foreach( var (node, world, _) in Points ) if( node == hot && Screen( world ) is { } at ) draw.AddCircle( at, 14, 0xFFFFFFFF, 0, 3 );
 
         if( Current != Mode.None ) Transform( draw );
         else {
@@ -63,14 +92,14 @@ internal sealed class ViewportTools( EffectSelection selection, OrbitCamera came
     }
 
     private void Caption( ImDrawListPtr draw, string text ) {
-        var size = ImGui.CalcTextSize( text );
+        var size = Gui.CalcTextSize( text );
         draw.AddRectFilled( Corner + new Vector2( 6, 6 ), Corner + new Vector2( 18, 12 ) + size, Shade, 4 );
-        draw.AddText( Corner + new Vector2( 12, 9 ), 0xFFFFFFFF, text );
+        draw.AddText( Corner + new Vector2( 12, 9 ), 0xFFFFFFFF, Gui.T( text ) );
     }
 
     // ===== Selecting =====
 
-    private IEnumerable<AvfxNode> Everything() => EffectBatch.All( selection.File! ).Where( n => n is AvfxParticle or AvfxEmitter );
+    private IEnumerable<AvfxNode> Everything() => EffectBatch.All( selection.File! ).Where( n => n is AvfxParticle or AvfxEmitter or AvfxEffector );
 
     private void Keys() {
         if( selection.HandleKeys( Everything, out var duplicated ) ) {
@@ -78,7 +107,7 @@ internal sealed class ViewportTools( EffectSelection selection, OrbitCamera came
             return;
         }
         if( EffectSelection.Key( ImGuiKey.B ) ) Boxing = true;
-        else if( EffectSelection.Key( ImGuiKey.Escape ) ) { Boxing = false; BoxFrom = null; }
+        else if( EffectSelection.Key( ImGuiKey.Escape ) ) { Boxing = false; BoxFrom = null; Place = null; }
         else if( EffectSelection.Key( ImGuiKey.G ) ) Begin( Mode.Move );
         else if( EffectSelection.Key( ImGuiKey.R ) ) Begin( Mode.Rotate );
         else if( EffectSelection.Key( ImGuiKey.S ) ) Begin( Mode.Scale );
@@ -101,7 +130,7 @@ internal sealed class ViewportTools( EffectSelection selection, OrbitCamera came
             if( Boxing ) BoxFrom = mouse;
         }
         if( Boxing ) {
-            draw.AddText( mouse + new Vector2( 14, 10 ), 0xFFFFFFFF, "拖动框选 box" );
+            draw.AddText( mouse + new Vector2( 14, 10 ), 0xFFFFFFFF, Gui.T( "拖动框选¦Drag a box" ) );
             if( BoxFrom is { } from ) {
                 Vector2 low = Vector2.Min( from, mouse ), high = Vector2.Max( from, mouse );
                 draw.AddRectFilled( low, high, 0x202C9CFF );
@@ -115,21 +144,54 @@ internal sealed class ViewportTools( EffectSelection selection, OrbitCamera came
             }
             return;
         }
+        // A right click opens the menu; a right drag moves the view.
+        if( hovered && ImGui.IsMouseClicked( ImGuiMouseButton.Right ) ) RightFrom = mouse;
+        if( RightFrom is { } pressed && !ImGui.IsMouseDown( ImGuiMouseButton.Right ) ) {
+            RightFrom = null;
+            if( hovered && Vector2.Distance( mouse, pressed ) <= 4 ) Menu.Open( Under( mouse ) );
+        }
         if( !Pressed || ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) return;
         Pressed = false;
         if( !hovered || Vector2.Distance( mouse, Down ) > 4 ) return; // that was a drag
-        var near = Points.Select( p => (p.Node, Distance: Screen( p.World ) is { } at ? Vector2.Distance( at, mouse ) : float.MaxValue) ).Where( p => p.Distance < 28 )
-            .OrderBy( p => p.Distance + ( p.Node is AvfxEmitter ? 6 : 0 ) ).Select( p => p.Node ).Distinct().ToList();
+        if( Place != null ) {
+            if( !Matrix4x4.Invert( ViewProjection, out var back ) ) return;
+            var flat = new Vector2( ( mouse.X - Corner.X ) / Size.X * 2 - 1, 1 - ( mouse.Y - Corner.Y ) / Size.Y * 2 );
+            var far = Vector4.Transform( new Vector4( flat, 0.9f, 1 ), back );
+            Place( camera.Eye, Vector3.Normalize( new Vector3( far.X, far.Y, far.Z ) / far.W - camera.Eye ), mouse );
+            return;
+        }
+        var near = Under( mouse );
         // Clicking the same spot again takes the next one underneath.
         var next = near.Count == 0 ? null : selection.Nodes.Count == 1 && near.IndexOf( selection.Nodes[0] ) is var i and >= 0 && !io.KeyShift ? near[( i + 1 ) % near.Count] : near[0];
         if( next != null || !io.KeyShift ) selection.Click( next, io.KeyShift );
     }
 
+    /// <summary>Lights by their suns, particles by their picture, then whatever has its centre there.</summary>
+    private List<AvfxNode> Under( Vector2 mouse ) {
+        var near = Points.Select( p => (p.Node, Distance: Screen( p.World ) is { } at ? Vector2.Distance( at, mouse ) : float.MaxValue) ).Where( p => p.Distance < 28 )
+            .OrderBy( p => p.Distance + ( p.Node is AvfxEmitter ? 6 : 0 ) ).ToList();
+        return [.. near.Where( p => p.Node is AvfxEffector && p.Distance < 12 ).Select( p => p.Node ).Concat( Seen( ( mouse - Corner ) / Size ) ).Concat( near.Select( p => p.Node ) ).Distinct()];
+    }
+
+    /// <summary>Moves what is selected, as a whole, to a place.</summary>
+    public bool MoveTo( Vector3 target ) {
+        var there = Points.Where( p => selection.Has( p.Node ) ).GroupBy( p => p.Node ).Select( g => g.First() ).ToList();
+        if( there.Count == 0 ) return false;
+        var by = target - there.Aggregate( Vector3.Zero, ( a, p ) => a + p.World ) / there.Count;
+        return selection.Movable.Move( n => there.FirstOrDefault( p => p.Node == n ) is { Node: not null } p && Matrix4x4.Invert( p.Frame, out var local ) ? Vector3.TransformNormal( by, local ) : by );
+    }
+
     // ===== Moving, rotating, scaling =====
 
+    /// <summary>Starts moving (1), rotating (2) or scaling (3) from a button, as the keys do.</summary>
+    public void Begin( int mode ) => Begin( ( Mode )mode );
+
+    /// <summary>Where the preview shows a node now.</summary>
+    public Vector3? WorldOf( AvfxNode node ) => Points.Where( p => p.Node == node ).Select( p => ( Vector3? )p.World ).FirstOrDefault();
+
     private void Begin( Mode mode ) {
-        var chosen = selection.Nodes.Where( n => n is AvfxParticle or AvfxEmitter ).ToList();
-        if( chosen.Count == 0 ) { selection.Say( "先选择粒子或发射器 / Select particles or emitters first" ); return; }
+        var chosen = selection.Nodes.Where( n => n is AvfxParticle or AvfxEmitter or AvfxEffector ).ToList();
+        if( chosen.Count == 0 ) { selection.Say( "先选择粒子、发射器或灯光¦Select particles, emitters or lights first" ); return; }
         var there = Points.Where( p => selection.Has( p.Node ) ).ToList();
         Frames = there.GroupBy( p => p.Node ).ToDictionary( g => g.Key, g => g.First().Frame );
         Pivot = there.Count > 0 ? there.Aggregate( Vector3.Zero, ( a, p ) => a + p.World ) / there.Count : new Vector3( 0, 1, 0 );
@@ -157,7 +219,7 @@ internal sealed class ViewportTools( EffectSelection selection, OrbitCamera came
         switch( Current ) {
             case Mode.Move: {
                 var by = Movement( mouse, centre, typed, io.KeyCtrl );
-                text = $"移动 Move  {by.X:0.###}, {by.Y:0.###}, {by.Z:0.###} m";
+                text = $"{Gui.T( "移动¦Move" )}  {by.X:0.###}, {by.Y:0.###}, {by.Z:0.###} m";
                 apply = () => selection.Movable.Move( n => Frames.TryGetValue( n, out var frame ) && Matrix4x4.Invert( frame, out var local ) ? Vector3.TransformNormal( by, local ) : by );
                 break;
             }
@@ -168,7 +230,7 @@ internal sealed class ViewportTools( EffectSelection selection, OrbitCamera came
                 Vector2 a = Start - centre, b = mouse - centre;
                 var degrees = typed ?? -MathF.IEEERemainder( ( MathF.Atan2( b.Y, b.X ) - MathF.Atan2( a.Y, a.X ) ) * ( 180 / MathF.PI ), 360 ) * ( toEye[axis] >= 0 ? 1 : -1 );
                 if( io.KeyCtrl && typed == null ) degrees = MathF.Round( degrees / 5 ) * 5;
-                text = $"旋转 Rotate  {"XYZ"[axis]} {degrees:0.#}°";
+                text = $"{Gui.T( "旋转¦Rotate" )}  {"XYZ"[axis]} {degrees:0.#}°";
                 apply = () => selection.Movable.Rotate( Units[axis] * degrees );
                 break;
             }
@@ -177,13 +239,13 @@ internal sealed class ViewportTools( EffectSelection selection, OrbitCamera came
                 if( io.KeyCtrl && typed == null ) factor = MathF.Round( factor * 10 ) / 10;
                 var by = Vector3.One * factor;
                 if( Axis >= 0 ) for( var i = 0; i < 3; i++ ) if( i == Axis == Plane ) by[i] = 1;
-                text = $"缩放 Scale  ×{by.X:0.###}, {by.Y:0.###}, {by.Z:0.###}";
+                text = $"{Gui.T( "缩放¦Scale" )}  ×{by.X:0.###}, {by.Y:0.###}, {by.Z:0.###}";
                 apply = () => selection.Movable.Scale( by );
                 break;
             }
         }
         if( Axis >= 0 && Current != Mode.None ) for( var i = 0; i < 3; i++ ) if( i == Axis != Plane && Screen( Pivot - Units[i] * 20 ) is { } from && Screen( Pivot + Units[i] * 20 ) is { } to ) draw.AddLine( from, to, AxisColors[i], 1.5f );
-        Caption( draw, $"{text}{( Typed.Length > 0 ? $"  [{Typed}]" : "" )}    X Y Z 锁定轴，输入数字，Ctrl 吸附；左键/回车确认，右键/Esc 取消" );
+        Caption( draw, $"{text}{( Typed.Length > 0 ? $"  [{Typed}]" : "" )}    " + Gui.T( "X Y Z 锁定轴，输入数字，Ctrl 吸附；左键/回车确认，右键/Esc 取消¦X Y Z locks an axis, type a number, Ctrl snaps; left click or Enter confirms, right click or Esc cancels" ) );
 
         // The change is live: what the last frame did is taken back and done anew, so it stays one undo step.
         if( text != Applying ) {

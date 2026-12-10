@@ -38,7 +38,7 @@ internal static unsafe class Program {
         catch( Exception e ) {
             var log = Path.Combine( AppContext.BaseDirectory, "crash.log" );
             File.WriteAllText( log, e.ToString() );
-            MessageBox( 0, e.Message + "\n\n" + log, "VFX Editor", 0x10 );
+            MessageBox( 0, e.Message + "\n\n" + log, "FFXIV VFX Studio", 0x10 );
             return 1;
         }
     }
@@ -61,9 +61,12 @@ internal static unsafe class Program {
 
         var configDir = GetArg( args, "--config" ) ?? Path.Combine( Environment.GetFolderPath( Environment.SpecialFolder.ApplicationData ), "VfxEditorStandalone" );
         Directory.CreateDirectory( configDir );
-        var firstRun = !File.Exists( Path.Combine( configDir, "imgui.ini" ) );
+        var layout = Path.Combine( configDir, "imgui.ini" );
+        var firstRun = !File.Exists( layout ) || !File.ReadAllText( layout ).Contains( "[Window][###LivePreview]" ); // the classic windows
         var io = ImGui.GetIO();
         io.ConfigFlags |= ImGuiConfigFlags.NavEnableKeyboard | ImGuiConfigFlags.DockingEnable;
+        // Windows may leave the main one. A self-test's input is in the main window's own coordinates.
+        if( GetArg( args, "--input" ) == null ) io.ConfigFlags |= ImGuiConfigFlags.ViewportsEnable;
         // Upstream was written against Dalamud's ImGui build, which tolerates some API misuse (e.g. SetCursorPos used to
         // grow a window). Recover from such user errors and log them instead of aborting the process.
         io.ConfigErrorRecovery = true;
@@ -86,11 +89,11 @@ internal static unsafe class Program {
         // Editor core: shares our device, uses our texture service and key state.
         var gamePath = GetArg( args, "--game" ) ?? GameLocator.Find();
         Dalamud.TextureProvider = new D3DTextureProvider( Device );
-        var logPath = Path.Combine( configDir, "VfxStudio.log" );
+        var logPath = Path.Combine( configDir, "FFXIV-VFX-Studio.log" );
         File.WriteAllText( logPath, $"=== {DateTime.Now:O}\n" );
         var logLock = new object();
         Dalamud.OnLog += ( level, message ) => { lock( logLock ) File.AppendAllText( logPath, $"{DateTime.Now:HH:mm:ss.fff} [{level}] {message}\n" ); };
-        Dalamud.KeyState.Query = key => ( Win32.GetAsyncKeyState( ( int )key ) & 0x8000 ) != 0 && Win32.GetForegroundWindow() == Hwnd;
+        Dalamud.KeyState.Query = key => ( Win32.GetAsyncKeyState( ( int )key ) & 0x8000 ) != 0 && Win32.Ours( Win32.GetForegroundWindow() );
         Plugin.Initialize( new StandaloneOptions {
             RootLocation = AppContext.BaseDirectory,
             ConfigDirectory = configDir,
@@ -101,16 +104,34 @@ internal static unsafe class Program {
         } );
 
         var preview = new PreviewWindow( Device, Hwnd );
-        Ui = new HostUi( gamePath, Hwnd, firstRun, preview );
+        Ui = new HostUi( gamePath, Hwnd, firstRun, preview, DpiScale, args.Contains( "--modern" ) ? true : args.Contains( "--classic" ) ? false : null );
         foreach( var file in args.Where( ( a, i ) => !a.StartsWith( "--" ) && ( i == 0 || args[i - 1] is not ("--capture" or "--export") ) && File.Exists( a ) ) ) OpenDropped( file );
-        var openGame = GetArg( args, "--open" );
-        if( openGame != null ) Ui.OpenGameFile( openGame );
+        // --open a|b opens several files
+        var opening = 0;
+        foreach( var openGame in GetArg( args, "--open" )?.Split( '|', StringSplitOptions.RemoveEmptyEntries ) ?? [] ) {
+            if( File.Exists( openGame ) ) OpenDropped( openGame );
+            else Ui.OpenGameFile( openGame, newTab: opening > 0 );
+            opening++;
+        }
         if( args.Contains( "--show-source" ) ) Ui.ShowSourcePicker();
         // Self-test: --capture out.png [--frames N] renders N frames, saves the window image and exits.
+        if( args.Contains( "--materials" ) ) Ui.OpenMaterials();
         if( GetArg( args, "--skill" ) is { } skill ) preview.PlaySkill( skill );
         if( GetArg( args, "--set" )?.Split( '=', 2 ) is [var parameter, var value] && Plugin.AvfxManager.Managers.SelectMany( m => m.Documents ).FirstOrDefault( d => d.File != null )?.File is { } edited )
-            new global::VfxEditor.Automation.EditorParameter( edited, parameter ).Set( edited, new JsonObject { ["value"] = JsonNode.Parse( value ) } );
+            try { new global::VfxEditor.Automation.EditorParameter( edited, parameter ).Set( edited, new JsonObject { ["value"] = JsonNode.Parse( value ) } ); }
+            catch( Exception e ) { Dalamud.Error( e, "--set " + parameter ); } // a wrong path is reported, not a crash
         if( GetArg( args, "--replace" ) is { } pair ) Ui.OpenReplace( pair );
+        if( GetArg( args, "--spec" ) is { } specs ) foreach( var spec in specs.Split( ';' ) ) Ui.OpenSpec( spec );
+        if( GetArg( args, "--lights" ) is { } stage ) Ui.OpenLights( stage );
+        if( args.Contains( "--pose" ) ) {
+            Ui.OpenPose( GetArg( args, "--pose" ) is { } pose && ( pose.EndsWith( ".json" ) || pose.EndsWith( ".pose" ) ) ? pose : null );
+        }
+        if( args.Contains( "--arrange" ) ) Ui.OpenArrange();
+        if( args.Contains( "--library" ) ) {
+            // A folder of its own instead of Penumbra's (self-test)
+            if( GetArg( args, "--library" ) is { } root && Directory.Exists( root ) ) VfxEditor.Standalone.Core.PenumbraLibrary.Override = root;
+            Ui.OpenLibrary();
+        }
         if( args.Contains( "--export" ) ) Ui.OpenExport( GetArg( args, "--export" ) is { } target && target.EndsWith( ".pmp" ) ? target : null );
         var capturePath = GetArg( args, "--capture" );
         var captureFrames = int.TryParse( GetArg( args, "--frames" ), out var cf ) ? cf : 90;
@@ -138,16 +159,13 @@ internal static unsafe class Program {
                 Thread.Sleep( 50 );
                 continue;
             }
-            if( PendingWidth > 0 && PendingHeight > 0 ) {
-                ResizeSwapChain( PendingWidth, PendingHeight );
-                PendingWidth = PendingHeight = 0;
-            }
+            if( PendingWidth > 0 && PendingHeight > 0 && ResizeSwapChain( PendingWidth, PendingHeight ) ) PendingWidth = PendingHeight = 0;
 
             ImGuiImplD3D11.NewFrame();
             ImGuiImplWin32.NewFrame();
             script?.Play( frame );
             ImGui.NewFrame();
-            Win32.UseInputMethod( Hwnd, ImGui.GetIO().WantTextInput );
+            if( Win32.GetForegroundWindow() is var front && Win32.Ours( front ) ) Win32.UseInputMethod( front, ImGui.GetIO().WantTextInput );
 
             Dalamud.Framework.Tick();
             if( DroppedFiles.Count > 0 ) {
@@ -161,6 +179,15 @@ internal static unsafe class Program {
             ctx.OutputMerger.SetRenderTargets( BackBufferView );
             ctx.ClearRenderTargetView( BackBufferView, new SharpDX.Mathematics.Interop.RawColor4( 0.09f, 0.09f, 0.1f, 1f ) );
             ImGuiImplD3D11.RenderDrawData( ImGui.GetDrawData() );
+            if( ( ImGui.GetIO().ConfigFlags & ImGuiConfigFlags.ViewportsEnable ) != 0 ) {
+                ImGui.UpdatePlatformWindows();
+                ref var windows = ref ImGui.GetPlatformIO().Viewports;
+                for( var i = 1; i < windows.Size; i++ ) {
+                    Win32.DarkTitle( ( nint )windows.Data[i].PlatformHandleRaw );
+                    Win32.TakeText( ( nint )windows.Data[i].PlatformHandleRaw );
+                }
+                ImGui.RenderPlatformWindowsDefault();
+            }
             if( capturePath != null && ++frame == captureFrames ) {
                 using( var backBuffer = SwapChain.GetBackBuffer<Texture2D>( 0 ) ) FrameCapture.SavePng( Device, backBuffer, capturePath );
                 Running = false;
@@ -206,10 +233,11 @@ internal static unsafe class Program {
             lpszClassName = className,
         };
         if( Win32.RegisterClassEx( ref wc ) == 0 ) throw new InvalidOperationException( "RegisterClassEx failed" );
-        Hwnd = Win32.CreateWindowEx( 0, "VfxEditorStandalone", "VFX Editor Standalone", Win32.WS_OVERLAPPEDWINDOW,
+        Hwnd = Win32.CreateWindowEx( 0, "VfxEditorStandalone", "FFXIV VFX Studio", Win32.WS_OVERLAPPEDWINDOW,
             Win32.CW_USEDEFAULT, Win32.CW_USEDEFAULT, 1600, 960, 0, 0, instance, 0 );
         if( Hwnd == 0 ) throw new InvalidOperationException( "CreateWindowEx failed" );
         Win32.DragAcceptFiles( Hwnd, true );
+        Win32.DarkTitle( Hwnd );
     }
 
     private static void CreateDevice() {
@@ -234,10 +262,26 @@ internal static unsafe class Program {
         BackBufferView = new RenderTargetView( Device, backBuffer );
     }
 
-    private static void ResizeSwapChain( int width, int height ) {
+    /// <summary>
+    /// The window's new size. Nothing may still point at the old back buffer (the render target bound last frame
+    /// included), or DXGI refuses with InvalidCall; then the next frame tries again instead of the program stopping.
+    /// </summary>
+    private static bool ResizeSwapChain( int width, int height ) {
+        var context = Device.ImmediateContext;
+        context.OutputMerger.SetRenderTargets( ( SharpDX.Direct3D11.RenderTargetView )null );
+        context.ClearState();
+        context.Flush();
         BackBufferView?.Dispose();
-        SwapChain.ResizeBuffers( 0, width, height, Format.Unknown, SwapChainFlags.None );
-        CreateBackBufferView();
+        BackBufferView = null;
+        try {
+            SwapChain.ResizeBuffers( 0, width, height, Format.Unknown, SwapChainFlags.None );
+            return true;
+        }
+        catch( SharpDX.SharpDXException e ) {
+            Dalamud.Error( $"Resize to {width}x{height} failed, trying again: {e.Message}" );
+            return false;
+        }
+        finally { CreateBackBufferView(); }
     }
 
     private static bool Scripted; // a self-test is at the controls

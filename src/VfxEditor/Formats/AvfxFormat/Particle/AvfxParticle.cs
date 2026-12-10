@@ -271,6 +271,7 @@ namespace VfxEditor.AvfxFormat {
         }
 
         public override void WriteContents( BinaryWriter writer ) {
+            Standalone.Core.EffectRepair.Complete( this ); // standalone: the game crashes without some layers
             UvSetCount.Value = UvSets.Count;
             WriteNested( writer, Parsed );
 
@@ -311,6 +312,7 @@ namespace VfxEditor.AvfxFormat {
 
         public override void Draw() {
             using var _ = ImRaii.PushId( "Particle" );
+            Standalone.Editor.SimpleAnimSync.Check( this ); // standalone: the switch and the block go together
             DrawRename();
             Type.Draw();
             Data?.DrawEnableCheckbox();
@@ -326,7 +328,7 @@ namespace VfxEditor.AvfxFormat {
             DrawData();
 
             using( var tab = ImRaii.TabItem( UiText.Label( "Animation" ) ) ) {
-                if( tab ) AnimationSplitDisplay.Draw();
+                if( tab && !Standalone.Playback.Elsewhere( Standalone.Playback.CurvesBelow, "曲线正在“曲线”面板里显示¦The curves are shown in their own panel", Standalone.Playback.ShowCurves ) ) AnimationSplitDisplay.Draw(); // standalone: or in their panel
             }
 
             using( var tab = ImRaii.TabItem( UiText.Label( "UV Sets" ) ) ) {

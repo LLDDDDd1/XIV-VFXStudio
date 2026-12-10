@@ -119,8 +119,8 @@ public sealed class McpTools( EditorSession session ) {
     [McpServerTool( Name = "vfx_batch", Destructive = false, OpenWorld = false )]
     [Description( "Change many nodes at once, as one undo step: recolour, resize, speed up, delay, hide, copy or delete part of an effect or all of it / 批量修改节点" )]
     public string Batch( string documentId, [Description( "Such as [\"particle:0\", \"particle:3\"] or [\"particle:*\", \"emitter:*\"]" )] string[] nodes,
-        [Description( "move, rotate, scale, recolor, tint, speed, delay, show, hide, delete, duplicate" )] string action,
-        [Description( "move: metres x,y,z; rotate: degrees x,y,z; scale: factor, or x,y,z; recolor: hue degrees, saturation, brightness, opacity factors; tint: r,g,b; speed: factor; delay: frames" )] float[]? values = null ) => Out( session.Batch( documentId, nodes, action, values ) );
+        [Description( "move, rotate, circle, scale, recolor, tint, speed, delay, offset, show, hide, delete, duplicate" )] string action,
+        [Description( "move: metres x,y,z; rotate: degrees x,y,z; circle (keys for going round): plane 0 XY / 1 XZ / 2 YZ, radius in metres, degrees per second, start angle, metres gained each turn; scale: factor, or x,y,z; recolor: hue degrees, saturation, brightness, opacity factors; tint: r,g,b; speed: factor; delay: frames; offset: frames that looping keys go round by (each further node by that much more)" )] float[]? values = null ) => Out( session.Batch( documentId, nodes, action, values ) );
 
     [McpServerTool( Name = "vfx_add_item", Destructive = false, OpenWorld = false )]
     [Description( "Add an entry to a list inside a node: Main.Emitters[0].Particles (what it creates), Main.Emitters[0].Emitters, Main.Timelines[0].Items, Main.Schedulers[0].Items, Main.Particles[0].UvSets. Then fill it in with vfx_set / 在节点的列表里新增一项" )]
@@ -255,6 +255,28 @@ public sealed class McpTools( EditorSession session ) {
         [Description( "Fill empty slots with the bare body / 空槽位使用基础身体" )] bool? baseBody = null,
         [Description( "Mods underneath everything, replacing the list: custom skeletons (IVCS), body replacements; [] for none / 基础模组（骨架、身体）" )] string[]? baseMods = null ) =>
         Out( session.Character( preset, race, mod, attachSlot, parts, clearSlots, baseBody, baseMods ) );
+
+    [McpServerTool( Name = "vfx_make_texture", Destructive = false, OpenWorld = false )]
+    [Description( "Make an effect texture (flare, ring, fire, smoke, lightning, magic circle, noise…) with a generator and return it as PNG with the generator's settings. An unknown type lists all of them. Can save it, or add it to an open effect and put it on particles / 生成特效贴图（光晕、火焰、魔法阵、噪声等），可直接用到粒子上" )]
+    public CallToolResult MakeTexture(
+        [Description( "Generator, e.g. Flare, Fire, MagicCircle; 'list' for all / 生成器" )] string type,
+        [Description( "Settings by name, e.g. {\"Radius\":0.8} / 参数" )] Dictionary<string, float>? settings = null,
+        [Description( "8..2048" )] int size = 256,
+        [Description( "Moment of animated generators, seconds / 时间" )] float time = 1.4f,
+        [Description( "r,g,b factors / 染色" )] float[]? tint = null,
+        [Description( "Dark parts become transparent / 黑色变透明" )] bool alpha = true,
+        [Description( "Bend into a circle / 绕成圆形" )] bool polar = false,
+        [Description( "Make it tile / 无缝平铺" )] bool tiling = false,
+        [Description( "Turn into a normal map / 法线贴图" )] bool normal = false,
+        [Description( "More than 1: a sheet of frames, that many a row / 序列帧每行帧数" )] int columns = 1,
+        [Description( "Seconds between frames of a sheet" )] float step = 0.1f,
+        [Description( "Optional .png to write" )] string output = "",
+        [Description( "Optional effect to add the texture to" )] string documentId = "",
+        [Description( "Particles of that effect that show it" )] int[]? particles = null ) =>
+        Image( () => session.MakeTexture( new VfxEditor.Standalone.Preview.TextureRecipe {
+            Type = type, Values = settings ?? [], Size = size, Time = time, Tint = tint is { Length: >= 3 } ? new( tint[0], tint[1], tint[2] ) : System.Numerics.Vector3.One,
+            Alpha = alpha, Polar = polar, Tiling = tiling, Normal = normal, Columns = columns, Step = step,
+        }, output, documentId, particles ) );
 
     [McpServerTool( Name = "vfx_render_frame", ReadOnly = true, Idempotent = true, OpenWorld = false )]
     [Description( "Render one frame of an open .avfx in the approximate preview (caster at origin facing +Z, target ahead) and return a PNG plus particle counts. Use after vfx_set to see the effect of an edit / 离屏渲染一帧预览，返回 PNG 和粒子统计；改完参数后用它查看效果" )]

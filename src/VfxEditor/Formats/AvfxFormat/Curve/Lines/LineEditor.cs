@@ -27,6 +27,7 @@ namespace VfxEditor.Formats.AvfxFormat.Curve.Lines {
             using var _ = ImRaii.PushId( Name );
 
             if( Groups.Count == 1 ) {
+                Groups[0].Owner = Name; // standalone
                 Groups[0].Draw();
                 return;
             }
@@ -47,6 +48,7 @@ namespace VfxEditor.Formats.AvfxFormat.Curve.Lines {
                 style.Dispose();
 
                 using var __ = ImRaii.PushId( group.Name );
+                group.Owner = Name; // standalone
                 group.Draw();
             }
         }

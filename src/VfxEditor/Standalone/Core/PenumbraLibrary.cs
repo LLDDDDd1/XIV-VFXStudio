@@ -1,0 +1,171 @@
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+
+namespace VfxEditor.Standalone.Core {
+    /// <summary>
+    /// Penumbra's mod folder on this computer, found through the Dalamud config: the mods in it with the folders
+    /// Penumbra sorts them into, and making new ones there.
+    /// </summary>
+    public static class PenumbraLibrary {
+        public sealed record Mod( string Folder, string Name, string Author, string Version, string Description, string Sort, DateTime Changed );
+
+        /// <summary>Penumbra's mod folder, or "" when it is not set up.</summary>
+        public static string Root => Override is { Length: > 0 } o ? o : Plugin.PenumbraIpc?.GetModDirectory() ?? "";
+        public static string Override = "";
+
+        /// <summary>Penumbra's own config folder beside its .json (sort_order.json lives there).</summary>
+        private static string ConfigFolder() {
+            var appData = Environment.GetFolderPath( Environment.SpecialFolder.ApplicationData );
+            foreach( var launcher in new[] { "XIVLauncherCN", "XIVLauncher" } ) {
+                var path = Path.Combine( appData, launcher, "pluginConfigs", "Penumbra" );
+                if( Directory.Exists( path ) ) return path;
+            }
+            return null;
+        }
+
+        public static List<Mod> List() {
+            var root = Root;
+            if( root.Length == 0 || !Directory.Exists( root ) ) return [];
+            var sort = new Dictionary<string, string>( StringComparer.OrdinalIgnoreCase );
+            var folders = new Dictionary<string, string>( StringComparer.OrdinalIgnoreCase );
+            try {
+                if( ConfigFolder() is { } config ) {
+                    if( File.Exists( Path.Combine( config, "sort_order.json" ) ) && JObject.Parse( File.ReadAllText( Path.Combine( config, "sort_order.json" ) ) )["Data"] is JObject data )
+                        foreach( var (key, value) in data ) sort[key] = value?.ToString() ?? "";
+                    else if( File.Exists( Path.Combine( config, "mod_data.db" ) ) ) folders = FoldersOf( Path.Combine( config, "mod_data.db" ) );
+                }
+            }
+            catch( Exception e ) { Dalamud.Error( e, "Penumbra sort order" ); }
+            var mods = new List<Mod>();
+            foreach( var folder in Directory.GetDirectories( root ) ) {
+                var name = Path.GetFileName( folder );
+                var meta = Path.Combine( folder, "meta.json" );
+                if( !File.Exists( meta ) ) continue;
+                try {
+                    var json = JObject.Parse( File.ReadAllText( meta ) );
+                    var title = json["Name"]?.ToString() is { Length: > 0 } n ? n : name;
+                    var place = sort.GetValueOrDefault( name ) ?? ( folders.GetValueOrDefault( name ) is { Length: > 0 } f ? $"{f}/{title}" : title );
+                    mods.Add( new( folder, title, json["Author"]?.ToString() ?? "", json["Version"]?.ToString() ?? "", json["Description"]?.ToString() ?? "",
+                        place, File.GetLastWriteTime( meta ) ) );
+                }
+                catch { mods.Add( new( folder, name, "", "", "", sort.GetValueOrDefault( name, name ), DateTime.MinValue ) ); }
+            }
+            return [.. mods.OrderBy( m => m.Sort, StringComparer.CurrentCultureIgnoreCase )];
+        }
+
+        /// <summary>
+        /// Newer Penumbra keeps each mod's folder in a LiteDB file: documents of _id (the mod's directory) and Folder.
+        /// Read without a database library by walking the BSON strings; Penumbra may have it open, so it is shared.
+        /// </summary>
+        private static Dictionary<string, string> FoldersOf( string path ) {
+            var result = new Dictionary<string, string>( StringComparer.OrdinalIgnoreCase );
+            byte[] data;
+            using( var stream = new FileStream( path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete ) ) {
+                data = new byte[stream.Length];
+                stream.ReadExactly( data );
+            }
+            static string StringAt( byte[] data, int at, out int end ) {
+                end = at;
+                if( at + 4 > data.Length ) return null;
+                var length = BitConverter.ToInt32( data, at );
+                if( length < 1 || length > 1024 || at + 4 + length > data.Length || data[at + 3 + length] != 0 ) return null;
+                end = at + 4 + length;
+                return Encoding.UTF8.GetString( data, at + 4, length - 1 );
+            }
+            byte[] id = [2, .. "_id"u8.ToArray(), 0];
+            byte[] folder = [2, .. "Folder"u8.ToArray(), 0];
+            string current = null;
+            for( var i = 0; i < data.Length - 8; i++ ) {
+                if( data.AsSpan( i ).StartsWith( id ) ) {
+                    current = StringAt( data, i + id.Length, out var end );
+                    if( current != null ) i = end - 1;
+                }
+                else if( current != null && data.AsSpan( i ).StartsWith( folder ) ) {
+                    if( StringAt( data, i + folder.Length, out var end ) is { } place ) { result[current] = place; i = end - 1; }
+                    current = null;
+                }
+            }
+            return result;
+        }
+
+        private static string FolderName( string name ) {
+            var clean = string.Concat( name.Trim().Select( c => Path.GetInvalidFileNameChars().Contains( c ) ? '_' : c ) ).TrimEnd( '.', ' ' );
+            if( clean.Length == 0 ) clean = "New Mod";
+            var path = Path.Combine( Root, clean );
+            for( var i = 2; Directory.Exists( path ); i++ ) path = Path.Combine( Root, $"{clean} ({i})" );
+            return path;
+        }
+
+        private static void WriteJson( string path, JToken json ) => File.WriteAllText( path, json.ToString( Formatting.Indented ), new UTF8Encoding( false ) );
+
+        /// <summary>An empty mod in Penumbra's folder; Penumbra picks it up after "Reload mods" or a restart.</summary>
+        public static string Create( string name, string author, string description ) {
+            if( !Directory.Exists( Root ) ) throw new DirectoryNotFoundException( "没有找到 Penumbra 模组目录 / Penumbra's mod folder was not found" );
+            var folder = FolderName( name );
+            Directory.CreateDirectory( folder );
+            WriteJson( Path.Combine( folder, "meta.json" ), new JObject {
+                ["FileVersion"] = 3, ["Name"] = name.Trim().Length > 0 ? name.Trim() : Path.GetFileName( folder ), ["Author"] = author, ["Description"] = description,
+                ["Version"] = "1.0.0", ["Website"] = "", ["ModTags"] = new JArray(),
+            } );
+            WriteJson( Path.Combine( folder, "default_mod.json" ), new JObject {
+                ["Version"] = 0, ["Files"] = new JObject(), ["FileSwaps"] = new JObject(), ["Manipulations"] = new JArray(),
+            } );
+            return folder;
+        }
+
+        /// <summary>Unpacks a .pmp into Penumbra's folder, as Penumbra's own import does.</summary>
+        public static string Install( string pmp ) {
+            if( !Directory.Exists( Root ) ) throw new DirectoryNotFoundException( "没有找到 Penumbra 模组目录 / Penumbra's mod folder was not found" );
+            using var zip = ZipFile.OpenRead( pmp );
+            var name = Path.GetFileNameWithoutExtension( pmp );
+            if( zip.GetEntry( "meta.json" ) is { } meta ) {
+                using var reader = new StreamReader( meta.Open() );
+                try { name = JObject.Parse( reader.ReadToEnd() )["Name"]?.ToString() is { Length: > 0 } n ? n : name; } catch { }
+            }
+            var folder = FolderName( name );
+            var full = Path.GetFullPath( folder ) + Path.DirectorySeparatorChar;
+            foreach( var entry in zip.Entries ) {
+                if( entry.FullName.EndsWith( '/' ) ) continue;
+                var target = Path.GetFullPath( Path.Combine( folder, entry.FullName.Replace( '\\', '/' ) ) );
+                if( !target.StartsWith( full, StringComparison.OrdinalIgnoreCase ) ) continue; // no paths out of the folder
+                Directory.CreateDirectory( Path.GetDirectoryName( target )! );
+                entry.ExtractToFile( target, true );
+            }
+            return folder;
+        }
+
+        /// <summary>Puts files into the default option of a mod folder, replacing what it had for those game paths.</summary>
+        public static int AddFiles( string folder, IEnumerable<(string GamePath, byte[] Data)> files ) {
+            var path = Path.Combine( folder, "default_mod.json" );
+            var metaPath = Path.Combine( folder, "meta.json" );
+            JObject owner, defaults;
+            // Newer mods keep the default option in meta.json
+            var meta = File.Exists( metaPath ) ? JObject.Parse( File.ReadAllText( metaPath ) ) : null;
+            if( !File.Exists( path ) && meta?["DefaultData"] is JObject inMeta ) (owner, defaults) = (meta, inMeta);
+            else {
+                defaults = File.Exists( path ) ? JObject.Parse( File.ReadAllText( path ) ) : new JObject { ["Version"] = 0, ["FileSwaps"] = new JObject(), ["Manipulations"] = new JArray() };
+                owner = defaults;
+            }
+            if( defaults["Files"] is not JObject list ) defaults["Files"] = list = new JObject();
+            var count = 0;
+            foreach( var (gamePath, data) in files ) {
+                var game = gamePath.Trim().Replace( '\\', '/' ).ToLowerInvariant();
+                if( game.Length == 0 ) continue;
+                var relative = "files/" + game;
+                var target = Path.Combine( folder, relative );
+                Directory.CreateDirectory( Path.GetDirectoryName( target )! );
+                File.WriteAllBytes( target, data );
+                list[game] = relative.Replace( '/', '\\' );
+                count++;
+            }
+            WriteJson( owner == meta ? metaPath : path, owner );
+            return count;
+        }
+    }
+}

@@ -107,7 +107,7 @@ namespace VfxEditor.Formats.PbdFormat {
             if( !table ) return;
             style.Dispose();
 
-            ImGui.TableSetupColumn( UiText.Label( "##Left" ), ImGuiTableColumnFlags.WidthFixed, 200f ); // standalone: float width, not Hexa userId overload
+            ImGui.TableSetupColumn( UiText.Label( "##Left" ), ImGuiTableColumnFlags.WidthFixed, 260f ); // standalone: float width, not Hexa userId overload
             ImGui.TableSetupColumn( UiText.Label( "##Right" ), ImGuiTableColumnFlags.WidthStretch );
 
             ImGui.TableNextRow();
@@ -140,6 +140,7 @@ namespace VfxEditor.Formats.PbdFormat {
                 if( UiUtils.IconButton( FontAwesomeIcon.Trash, "Delete" ) ) Delete( Selected );
             }
 
+            Standalone.Editor.PbdNames.Explain( Selected ); // standalone: who the entry is for
             Selected?.Item.Draw();
         }
 
@@ -155,7 +156,7 @@ namespace VfxEditor.Formats.PbdFormat {
             if( isLeaf ) flags |= ImGuiTreeNodeFlags.Leaf | ImGuiTreeNodeFlags.NoTreePushOnOpen;
             if( Selected == connection ) flags |= ImGuiTreeNodeFlags.Selected;
 
-            var nodeOpen = ImGui.TreeNodeEx( UiText.Label( $"{connection.Item.SkeletonId.Value}" ), flags );
+            var nodeOpen = ImGui.TreeNodeEx( UiText.Label( Standalone.Editor.PbdNames.Label( connection.Item.SkeletonId.Value ) + $"##{connection.Item.SkeletonId.Value}" ), flags ); // standalone: with the race
 
             DragDrop( connection );
 

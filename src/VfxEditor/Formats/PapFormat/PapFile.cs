@@ -169,7 +169,7 @@ namespace VfxEditor.PapFormat {
         }
 
         private void DrawAnimations() {
-            using var tabItem = ImRaii.TabItem( UiText.Label( "Animations" ) );
+            using var tabItem = ImRaii.TabItem( UiText.Label( "Animations" ), Standalone.Editor.PapMotionPanel.Front( this ) ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None ); // standalone
             if( !tabItem ) return;
 
             if( EmptyHavok ) {
@@ -177,6 +177,7 @@ namespace VfxEditor.PapFormat {
                 return;
             }
 
+            Standalone.Editor.PapMotionPanel.Choose( this ); // standalone: show the animation it was opened for
             AnimationsDropdown.Draw();
         }
 

@@ -39,10 +39,13 @@ namespace Dalamud.Interface.Windowing {
         public ImGuiCond CollapsedCondition { get; set; }
         public ImGuiWindowFlags Flags { get; set; }
         public float? BgAlpha { get; set; }
-        private bool BringToFrontRequested;
+        private int BringToFrontFrames;
+
+        /// <summary>The dock a window starts in (0 = none left); null for windows that stay free.</summary>
+        public static Func<Window, uint?> DockTo { get; set; } = _ => null;
 
         public virtual void Toggle() => IsOpen = !IsOpen;
-        public virtual void BringToFront() => BringToFrontRequested = true;
+        public virtual void BringToFront() => BringToFrontFrames = VfxEditor.Standalone.Gui.Modern ? 3 : 1; // a new tab joins its dock a frame late
         public virtual bool DrawConditions() => true;
         public virtual void PreOpenCheck() { }
         public virtual void PreDraw() { }
@@ -65,18 +68,25 @@ namespace Dalamud.Interface.Windowing {
             if( !WasOpen ) { WasOpen = true; OnOpen(); }
 
             PreDraw();
-            if( Position.HasValue ) ImGui.SetNextWindowPos( Position.Value, PositionCondition );
-            if( Size.HasValue ) ImGui.SetNextWindowSize( Size.Value, SizeCondition );
+            var dock = VfxEditor.Standalone.Gui.Modern ? DockTo( this ) : null;
+            if( dock is > 0 ) ImGui.SetNextWindowDockID( dock.Value, ImGuiCond.FirstUseEver );
+            if( dock == null && Position.HasValue ) ImGui.SetNextWindowPos( Position.Value, PositionCondition );
+            if( dock == null && Size.HasValue ) ImGui.SetNextWindowSize( Size.Value, SizeCondition );
             if( Collapsed.HasValue ) ImGui.SetNextWindowCollapsed( Collapsed.Value, CollapsedCondition );
             if( SizeConstraints.HasValue ) ImGui.SetNextWindowSizeConstraints( SizeConstraints.Value.MinimumSize, SizeConstraints.Value.MaximumSize );
             if( BgAlpha.HasValue ) ImGui.SetNextWindowBgAlpha( BgAlpha.Value );
-            if( BringToFrontRequested ) { ImGui.SetNextWindowFocus(); BringToFrontRequested = false; }
+            if( BringToFrontFrames > 0 ) { ImGui.SetNextWindowFocus(); BringToFrontFrames--; }
 
             var open = IsOpen;
-            var visible = ShowCloseButton ? ImGui.Begin( WindowName, ref open, Flags ) : ImGui.Begin( WindowName, Flags );
+            var name = VfxEditor.Standalone.Gui.Window( WindowName );
+            var flags = dock == null ? VfxEditor.Standalone.Gui.Apart( Flags ) : Flags & ~ImGuiWindowFlags.NoDocking;
+            VfxEditor.Standalone.Gui.BeforeWindow( WindowName );
+            var visible = ShowCloseButton ? ImGui.Begin( name, ref open, flags ) : ImGui.Begin( name, flags );
+            VfxEditor.Standalone.Gui.AfterWindow( WindowName );
             IsFocused = ImGui.IsWindowFocused( ImGuiFocusedFlags.RootAndChildWindows );
             try {
-                if( visible ) Draw();
+                // Docks can be narrower than the editors' fixed columns, which must not become negative.
+                if( visible && ( !ImGui.IsWindowDocked() || ImGui.GetContentRegionAvail().X > 330 ) ) VfxEditor.Standalone.Safely.Draw( WindowName, Draw );
             }
             finally {
                 ImGui.End();

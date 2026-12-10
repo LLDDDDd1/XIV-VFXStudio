@@ -307,9 +307,10 @@ namespace VfxEditor.Standalone.Preview {
                     return (Vector3.Lerp( start, goal, u ), Facing( goal - start ));
                 }
                 case AvfxBinderDataSpline: {
-                    var p1 = PropertyPoint( binder.Prop1, age );
-                    var p2 = PropertyPoint( binder.Prop2, age );
                     var goal = PropertyPoint( binder.PropGoal, age );
+                    // Control points left out lie on the straight way, so the path still reaches the goal evenly
+                    var p1 = binder.Prop1.IsAssigned() ? PropertyPoint( binder.Prop1, age ) : Vector3.Lerp( start, goal, 1 / 3f );
+                    var p2 = binder.Prop2.IsAssigned() ? PropertyPoint( binder.Prop2, age ) : Vector3.Lerp( start, goal, 2 / 3f );
                     var w = 1 - u;
                     var pos = w * w * w * start + 3 * w * w * u * p1 + 3 * w * u * u * p2 + u * u * u * goal;
                     return (pos, Facing( goal - start ));

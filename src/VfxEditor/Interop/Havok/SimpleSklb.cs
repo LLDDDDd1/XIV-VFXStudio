@@ -32,6 +32,12 @@ namespace VfxEditor.Interop.Havok {
             HavokData = reader.ReadBytes( ( int )( size - havokOffset ) );
         }
 
+        // standalone
+        public string[] BoneNames() {
+            var container = System.Linq.Enumerable.First( VfxEditor.Standalone.Core.HavokTagFile.Read( HavokData, 0 ), o => o.Type == "hkaAnimationContainer" );
+            return System.Linq.Enumerable.First( System.Linq.Enumerable.OfType<VfxEditor.Standalone.Core.HavokTagFile.HkObject>( container.List( "skeletons" ) ) ) is { } skeleton ? VfxEditor.Standalone.Core.HavokSkeleton.FromHkaSkeleton( skeleton ).Names : [];
+        }
+
         public void SaveHavokData( string path ) => File.WriteAllBytes( path, HavokData );
 
         public static SimpleSklb LoadFromLocal( string path ) {

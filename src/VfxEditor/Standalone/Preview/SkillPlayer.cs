@@ -27,7 +27,12 @@ namespace VfxEditor.Standalone.Preview {
         /// <summary>Called with every sound the skill or its effects start.</summary>
         public Action<string, int> Heard;
         private int Next, NextSound;
-        private PhysicsSway Sway;
+        public PhysicsSway Sway { get; private set; }
+        /// <summary>Starts over without a break, so that hair keeps moving.</summary>
+        public bool Endless;
+        /// <summary>How much the body is swung about, to see physics at work.</summary>
+        public float Shake;
+        private float Swung;
         private readonly Dictionary<AvfxRuntime, float> Ends = [];
         private readonly List<(SkillTimeline.Summon Event, WeaponMount Mount)> Summoned = [];
 
@@ -64,7 +69,7 @@ namespace VfxEditor.Standalone.Preview {
 
         /// <summary>Hair and clothes hang still before the skill starts.</summary>
         private void Settle() {
-            Sway = Scene.Caster.Skeleton == null || Skill.Actor != null ? null : new PhysicsSway( Scene.Caster.Skeleton );
+            Sway = Scene.Caster.Skeleton == null ? null : new PhysicsSway( Scene.Caster.Skeleton );
             if( Sway != null && PhysicsSway.Enabled ) for( var i = 0; i < 60; i++ ) Pose( 0, true );
             Pose( 0 );
         }
@@ -80,6 +85,7 @@ namespace VfxEditor.Standalone.Preview {
             foreach( var effect in Effects ) effect.Step();
             Effects.RemoveAll( e => e.Finished );
             Time += 1;
+            if( Endless && Time >= Skill.Length ) Time -= Skill.Length;
         }
 
         private void Start( SkillTimeline.Effect e ) {
@@ -122,6 +128,12 @@ namespace VfxEditor.Standalone.Preview {
                 var weight = Math.Clamp( Math.Min( ( age + 1 ) / BlendFrames, 1 - ( age - face.Length ) / BlendFrames ), 0, 1 );
                 for( var i = 0; i < pose.Length; i++ ) pose[i] = BoneTransform.Blend( pose[i], next[i], weight );
             }
+            if( Shake > 0 && pose.Length > 0 ) {
+                if( advance ) Swung += MathF.Tau / 45; // once in a second and a half
+                pose[0].Translation += new Vector3( MathF.Sin( Swung ) * 0.3f * Shake, 0, 0 );
+                pose[0].Rotation = Quaternion.Normalize( Quaternion.CreateFromAxisAngle( Vector3.UnitY, MathF.Sin( Swung + 1 ) * Shake ) * pose[0].Rotation );
+            }
+            PoseLayer.Apply( pose, skeleton, time ); // posed by hand
             if( PhysicsSway.Enabled && Sway != null ) {
                 if( advance ) Sway.Advance( pose );
                 Sway.Apply( pose );

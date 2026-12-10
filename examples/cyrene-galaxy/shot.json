@@ -1,0 +1,1600 @@
+{
+ "format": "ffxiv-vfx-spec",
+ "version": 1,
+ "name": "cyrene_shot",
+ "replaces": "vfx/limitbreak/lbk_bard_lv3/eff/lbk_bard_lv3c0c.avfx",
+ "elements": [
+  {
+   "name": "音效",
+   "model": "../starfall/quad.glb",
+   "texture": "../starfall/glow.png",
+   "start": 0,
+   "end": 298,
+   "scale": [
+    0.01,
+    0.01,
+    0.01
+   ],
+   "alpha": 0,
+   "sound": "sound/vfx/lbk/SE_VFX_LBK_Brd_Lv3_Hatsudo_c1.scd"
+  },
+  {
+   "name": "星空穹顶",
+   "model": "../starfall/dome.glb",
+   "texture": "parts/sky.png",
+   "start": 0,
+   "end": 126,
+   "blend": "Blend",
+   "priority": 0,
+   "scroll": [
+    0.004,
+    0
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 100,
+     "value": 1
+    },
+    {
+     "time": 126,
+     "value": 0
+    }
+   ],
+   "brightness": [
+    {
+     "time": 0,
+     "value": 1.2
+    },
+    {
+     "time": 70,
+     "value": 1.2
+    },
+    {
+     "time": 80,
+     "value": 0.9
+    }
+   ]
+  },
+  {
+   "name": "爆光核心",
+   "model": "../starfall/quad.glb",
+   "texture": "../starfall/glow.png",
+   "start": 70,
+   "end": 82,
+   "facing": "CameraBillboard",
+   "position": [
+    0,
+    2.0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.4,
+      0.4,
+      1
+     ]
+    },
+    {
+     "time": 4,
+     "value": [
+      3.4,
+      3.4,
+      1
+     ]
+    },
+    {
+     "time": 12,
+     "value": [
+      1,
+      1,
+      1
+     ]
+    }
+   ],
+   "color": [
+    0.85,
+    0.8,
+    1
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 3,
+     "value": 1
+    },
+    {
+     "time": 6,
+     "value": 1
+    },
+    {
+     "time": 12,
+     "value": 0
+    }
+   ],
+   "brightness": 2.2
+  },
+  {
+   "name": "流星1",
+   "model": "parts/流星1.glb",
+   "texture": "parts/meteor.png",
+   "start": 70,
+   "end": 82,
+   "blend": "Add",
+   "priority": 8,
+   "color": [
+    0.45,
+    0.65,
+    1
+   ],
+   "brightness": 2.8,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      0,
+      13,
+      -14
+     ]
+    },
+    {
+     "time": 12,
+     "value": [
+      0.0,
+      -1.0000000000000018,
+      11.454545454545453
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 8,
+     "value": 1
+    },
+    {
+     "time": 12,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星1星",
+   "model": "parts/流星1_head.glb",
+   "texture": "parts/eff_glow_614.png",
+   "start": 70,
+   "end": 82,
+   "blend": "Add",
+   "priority": 9,
+   "color": [
+    0.8,
+    0.85,
+    1
+   ],
+   "brightness": 3.36,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      0,
+      13,
+      -14
+     ]
+    },
+    {
+     "time": 12,
+     "value": [
+      0.0,
+      -1.0000000000000018,
+      11.454545454545453
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 8,
+     "value": 1
+    },
+    {
+     "time": 12,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "横向光晕",
+   "model": "../starfall/quad.glb",
+   "texture": "../starfall/flare.png",
+   "start": 71,
+   "end": 84,
+   "facing": "CameraBillboard",
+   "position": [
+    0,
+    2.0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      2,
+      0.8,
+      1
+     ]
+    },
+    {
+     "time": 3,
+     "value": [
+      9,
+      1.6,
+      1
+     ]
+    },
+    {
+     "time": 13,
+     "value": [
+      7,
+      0.5,
+      1
+     ]
+    }
+   ],
+   "color": [
+    0.6,
+    0.6,
+    1
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 13,
+     "value": 0
+    }
+   ],
+   "brightness": 2.5
+  },
+  {
+   "name": "流星2",
+   "model": "parts/流星2.glb",
+   "texture": "parts/meteor.png",
+   "start": 72,
+   "end": 86,
+   "blend": "Add",
+   "priority": 8,
+   "color": [
+    0.7,
+    0.5,
+    1
+   ],
+   "brightness": 2.8,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      -3.0,
+      16,
+      -14
+     ]
+    },
+    {
+     "time": 14,
+     "value": [
+      -3.0,
+      -1.0,
+      16.909090909090907
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 10,
+     "value": 1
+    },
+    {
+     "time": 14,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星2星",
+   "model": "parts/流星2_head.glb",
+   "texture": "parts/eff_glow_614.png",
+   "start": 72,
+   "end": 86,
+   "blend": "Add",
+   "priority": 9,
+   "color": [
+    0.8,
+    0.85,
+    1
+   ],
+   "brightness": 3.36,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      -3.0,
+      16,
+      -14
+     ]
+    },
+    {
+     "time": 14,
+     "value": [
+      -3.0,
+      -1.0,
+      16.909090909090907
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 10,
+     "value": 1
+    },
+    {
+     "time": 14,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "天光1",
+   "model": "parts/quad.glb",
+   "texture": "parts/haze.png",
+   "start": 72,
+   "end": 114,
+   "blend": "Add",
+   "priority": 2,
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   },
+   "position": [
+    0,
+    8.5,
+    14
+   ],
+   "rotation": [
+    90,
+    0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      8,
+      6,
+      1
+     ]
+    },
+    {
+     "time": 20,
+     "value": [
+      40,
+      26,
+      1
+     ]
+    }
+   ],
+   "color": [
+    0.25,
+    0.75,
+    1
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 8,
+     "value": 0.8
+    },
+    {
+     "time": 30,
+     "value": 0.7
+    },
+    {
+     "time": 42,
+     "value": 0
+    }
+   ],
+   "brightness": 1.2
+  },
+  {
+   "name": "天光2",
+   "model": "parts/quad.glb",
+   "texture": "parts/haze.png",
+   "start": 72,
+   "end": 114,
+   "blend": "Add",
+   "priority": 2,
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   },
+   "position": [
+    0,
+    7.0,
+    26
+   ],
+   "rotation": [
+    90,
+    0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      8,
+      6,
+      1
+     ]
+    },
+    {
+     "time": 20,
+     "value": [
+      40,
+      26,
+      1
+     ]
+    }
+   ],
+   "color": [
+    0.5,
+    0.45,
+    1
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 8,
+     "value": 0.8
+    },
+    {
+     "time": 30,
+     "value": 0.7
+    },
+    {
+     "time": 42,
+     "value": 0
+    }
+   ],
+   "brightness": 1.2
+  },
+  {
+   "name": "粉色光雾",
+   "model": "../starfall/quad.glb",
+   "texture": "../starfall/glow.png",
+   "start": 73,
+   "end": 82,
+   "facing": "CameraBillboard",
+   "position": [
+    0,
+    2.0,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      2,
+      2,
+      1
+     ]
+    },
+    {
+     "time": 9,
+     "value": [
+      7,
+      4,
+      1
+     ]
+    }
+   ],
+   "color": [
+    0.95,
+    0.4,
+    0.95
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 0.9
+    },
+    {
+     "time": 9,
+     "value": 0
+    }
+   ],
+   "brightness": 1.8
+  },
+  {
+   "name": "流星3",
+   "model": "parts/流星3.glb",
+   "texture": "parts/meteor.png",
+   "start": 74,
+   "end": 84,
+   "blend": "Add",
+   "priority": 8,
+   "color": [
+    0.4,
+    0.85,
+    1
+   ],
+   "brightness": 2.8,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      2.6,
+      11,
+      -14
+     ]
+    },
+    {
+     "time": 10,
+     "value": [
+      2.6,
+      -1.0,
+      7.818181818181813
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 6,
+     "value": 1
+    },
+    {
+     "time": 10,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星3星",
+   "model": "parts/流星3_head.glb",
+   "texture": "parts/eff_glow_614.png",
+   "start": 74,
+   "end": 84,
+   "blend": "Add",
+   "priority": 9,
+   "color": [
+    0.8,
+    0.85,
+    1
+   ],
+   "brightness": 3.36,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      2.6,
+      11,
+      -14
+     ]
+    },
+    {
+     "time": 10,
+     "value": [
+      2.6,
+      -1.0,
+      7.818181818181813
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 6,
+     "value": 1
+    },
+    {
+     "time": 10,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星4",
+   "model": "parts/流星4.glb",
+   "texture": "parts/meteor.png",
+   "start": 76,
+   "end": 92,
+   "blend": "Add",
+   "priority": 8,
+   "color": [
+    0.95,
+    0.6,
+    1
+   ],
+   "brightness": 2.8,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      1.0,
+      18,
+      -14
+     ]
+    },
+    {
+     "time": 16,
+     "value": [
+      1.0,
+      -1.0,
+      20.54545454545454
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 12,
+     "value": 1
+    },
+    {
+     "time": 16,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星4星",
+   "model": "parts/流星4_head.glb",
+   "texture": "parts/eff_glow_614.png",
+   "start": 76,
+   "end": 92,
+   "blend": "Add",
+   "priority": 9,
+   "color": [
+    0.8,
+    0.85,
+    1
+   ],
+   "brightness": 3.36,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      1.0,
+      18,
+      -14
+     ]
+    },
+    {
+     "time": 16,
+     "value": [
+      1.0,
+      -1.0,
+      20.54545454545454
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 12,
+     "value": 1
+    },
+    {
+     "time": 16,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星5",
+   "model": "parts/流星5.glb",
+   "texture": "parts/meteor.png",
+   "start": 78,
+   "end": 90,
+   "blend": "Add",
+   "priority": 8,
+   "color": [
+    0.45,
+    0.65,
+    1
+   ],
+   "brightness": 2.8,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      -4.2,
+      14,
+      -14
+     ]
+    },
+    {
+     "time": 12,
+     "value": [
+      -4.2,
+      -1.0,
+      13.272727272727266
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 8,
+     "value": 1
+    },
+    {
+     "time": 12,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星5星",
+   "model": "parts/流星5_head.glb",
+   "texture": "parts/eff_glow_614.png",
+   "start": 78,
+   "end": 90,
+   "blend": "Add",
+   "priority": 9,
+   "color": [
+    0.8,
+    0.85,
+    1
+   ],
+   "brightness": 3.36,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      -4.2,
+      14,
+      -14
+     ]
+    },
+    {
+     "time": 12,
+     "value": [
+      -4.2,
+      -1.0,
+      13.272727272727266
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 8,
+     "value": 1
+    },
+    {
+     "time": 12,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星6",
+   "model": "parts/流星6.glb",
+   "texture": "parts/meteor.png",
+   "start": 80,
+   "end": 91,
+   "blend": "Add",
+   "priority": 8,
+   "color": [
+    0.7,
+    0.5,
+    1
+   ],
+   "brightness": 2.8,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      3.8,
+      12,
+      -14
+     ]
+    },
+    {
+     "time": 11,
+     "value": [
+      3.8,
+      -1.0,
+      9.636363636363633
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 7,
+     "value": 1
+    },
+    {
+     "time": 11,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星6星",
+   "model": "parts/流星6_head.glb",
+   "texture": "parts/eff_glow_614.png",
+   "start": 80,
+   "end": 91,
+   "blend": "Add",
+   "priority": 9,
+   "color": [
+    0.8,
+    0.85,
+    1
+   ],
+   "brightness": 3.36,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      3.8,
+      12,
+      -14
+     ]
+    },
+    {
+     "time": 11,
+     "value": [
+      3.8,
+      -1.0,
+      9.636363636363633
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 7,
+     "value": 1
+    },
+    {
+     "time": 11,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星7",
+   "model": "parts/流星7.glb",
+   "texture": "parts/meteor.png",
+   "start": 83,
+   "end": 98,
+   "blend": "Add",
+   "priority": 8,
+   "color": [
+    0.4,
+    0.85,
+    1
+   ],
+   "brightness": 2.8,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      -0.8,
+      17,
+      -14
+     ]
+    },
+    {
+     "time": 15,
+     "value": [
+      -0.8,
+      -1.0000000000000036,
+      18.727272727272727
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 11,
+     "value": 1
+    },
+    {
+     "time": 15,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星7星",
+   "model": "parts/流星7_head.glb",
+   "texture": "parts/eff_glow_614.png",
+   "start": 83,
+   "end": 98,
+   "blend": "Add",
+   "priority": 9,
+   "color": [
+    0.8,
+    0.85,
+    1
+   ],
+   "brightness": 3.36,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      -0.8,
+      17,
+      -14
+     ]
+    },
+    {
+     "time": 15,
+     "value": [
+      -0.8,
+      -1.0000000000000036,
+      18.727272727272727
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 11,
+     "value": 1
+    },
+    {
+     "time": 15,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星8",
+   "model": "parts/流星8.glb",
+   "texture": "parts/meteor.png",
+   "start": 86,
+   "end": 98,
+   "blend": "Add",
+   "priority": 8,
+   "color": [
+    0.95,
+    0.6,
+    1
+   ],
+   "brightness": 2.8,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      1.8,
+      13,
+      -14
+     ]
+    },
+    {
+     "time": 12,
+     "value": [
+      1.8,
+      -1.0000000000000018,
+      11.454545454545453
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 8,
+     "value": 1
+    },
+    {
+     "time": 12,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星8星",
+   "model": "parts/流星8_head.glb",
+   "texture": "parts/eff_glow_614.png",
+   "start": 86,
+   "end": 98,
+   "blend": "Add",
+   "priority": 9,
+   "color": [
+    0.8,
+    0.85,
+    1
+   ],
+   "brightness": 3.36,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      1.8,
+      13,
+      -14
+     ]
+    },
+    {
+     "time": 12,
+     "value": [
+      1.8,
+      -1.0000000000000018,
+      11.454545454545453
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 8,
+     "value": 1
+    },
+    {
+     "time": 12,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星9",
+   "model": "parts/流星9.glb",
+   "texture": "parts/meteor.png",
+   "start": 89,
+   "end": 102,
+   "blend": "Add",
+   "priority": 8,
+   "color": [
+    0.45,
+    0.65,
+    1
+   ],
+   "brightness": 2.8,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      -2.2,
+      15,
+      -14
+     ]
+    },
+    {
+     "time": 13,
+     "value": [
+      -2.2,
+      -1.0000000000000036,
+      15.09090909090909
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 9,
+     "value": 1
+    },
+    {
+     "time": 13,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星9星",
+   "model": "parts/流星9_head.glb",
+   "texture": "parts/eff_glow_614.png",
+   "start": 89,
+   "end": 102,
+   "blend": "Add",
+   "priority": 9,
+   "color": [
+    0.8,
+    0.85,
+    1
+   ],
+   "brightness": 3.36,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      -2.2,
+      15,
+      -14
+     ]
+    },
+    {
+     "time": 13,
+     "value": [
+      -2.2,
+      -1.0000000000000036,
+      15.09090909090909
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 9,
+     "value": 1
+    },
+    {
+     "time": 13,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星10",
+   "model": "parts/流星10.glb",
+   "texture": "parts/meteor.png",
+   "start": 93,
+   "end": 104,
+   "blend": "Add",
+   "priority": 8,
+   "color": [
+    0.7,
+    0.5,
+    1
+   ],
+   "brightness": 2.8,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      3.0,
+      12,
+      -14
+     ]
+    },
+    {
+     "time": 11,
+     "value": [
+      3.0,
+      -1.0,
+      9.636363636363633
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 7,
+     "value": 1
+    },
+    {
+     "time": 11,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星10星",
+   "model": "parts/流星10_head.glb",
+   "texture": "parts/eff_glow_614.png",
+   "start": 93,
+   "end": 104,
+   "blend": "Add",
+   "priority": 9,
+   "color": [
+    0.8,
+    0.85,
+    1
+   ],
+   "brightness": 3.36,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      3.0,
+      12,
+      -14
+     ]
+    },
+    {
+     "time": 11,
+     "value": [
+      3.0,
+      -1.0,
+      9.636363636363633
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 7,
+     "value": 1
+    },
+    {
+     "time": 11,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星11",
+   "model": "parts/流星11.glb",
+   "texture": "parts/meteor.png",
+   "start": 97,
+   "end": 111,
+   "blend": "Add",
+   "priority": 8,
+   "color": [
+    0.4,
+    0.85,
+    1
+   ],
+   "brightness": 2.8,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      0.4,
+      16,
+      -14
+     ]
+    },
+    {
+     "time": 14,
+     "value": [
+      0.4,
+      -1.0,
+      16.909090909090907
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 10,
+     "value": 1
+    },
+    {
+     "time": 14,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  },
+  {
+   "name": "流星11星",
+   "model": "parts/流星11_head.glb",
+   "texture": "parts/eff_glow_614.png",
+   "start": 97,
+   "end": 111,
+   "blend": "Add",
+   "priority": 9,
+   "color": [
+    0.8,
+    0.85,
+    1
+   ],
+   "brightness": 3.36,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      0.4,
+      16,
+      -14
+     ]
+    },
+    {
+     "time": 14,
+     "value": [
+      0.4,
+      -1.0,
+      16.909090909090907
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 10,
+     "value": 1
+    },
+    {
+     "time": 14,
+     "value": 0
+    }
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": false
+   }
+  }
+ ]
+}

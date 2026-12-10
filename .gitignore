@@ -6,3 +6,6 @@ obj/
 /out/
 
 __pycache__/
+/exports/
+/examples/cyrene-skill01/parts/
+/examples/cyrene-galaxy/parts/

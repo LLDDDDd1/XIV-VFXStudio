@@ -1,4 +1,4 @@
-# VFX Editor Standalone
+# FFXIV VFX Studio
 
 FF14 VFX editor that runs without the game. Built on the upstream VFXEditor format code (MIT) with a
 standalone host: game files are read straight from the install with Lumina, edits go through the upstream
@@ -12,7 +12,7 @@ Overall plan: see the "FF14 独立特效编辑器 总体方案" doc.
 | `src/VfxEditor/` | Upstream VFXEditor source + `Standalone/` (compat layer, host, headless core). See `Standalone/UPSTREAM.md`. |
 | `src/VfxEditor.Automation.Core/` | Upstream AI-edition snapshot/parameter helpers (JSON envelope, bounded inspection). |
 | `src/VfxEditor.Cli/` | `vfx.exe`: CLI and MCP server. |
-| `src/VfxEditor.App/` | `VfxStudio.exe`: desktop editor (Win32 + D3D11 + Dear ImGui host around the upstream editor windows). |
+| `src/VfxEditor.App/` | `FFXIV-VFX-Studio.exe`: desktop editor (Win32 + D3D11 + Dear ImGui host around the upstream editor windows). |
 | `blender/` | Blender add-on and the effect description format. |
 | `bridge/` | Dalamud plugin that shows edits in the running game. |
 | `tests/` | `regression.ps1` (round-trip + MCP), `VfxEditor.McpSmoke` (end-to-end MCP test). |
@@ -34,18 +34,31 @@ The game install is found from XIVLauncher / XIVLauncherCN settings; override wi
 ## Desktop editor
 
 ```powershell
-.\src\VfxEditor.App\bin\x64\Debug\net10.0-windows\VfxStudio.exe
+.\src\VfxEditor.App\bin\x64\Debug\net10.0-windows\FFXIV-VFX-Studio.exe
 ```
 
 - All upstream editors (AVFX, TMB, SCD, ULD, physics, materials, …) open inside one window; File → Open game file
   (Ctrl+G) searches the bundled path lists, File → Open local file (Ctrl+O) or drag-and-drop opens local files.
 - The upstream pickers (game items, actions, emotes, Penumbra, recent) read the game's Excel sheets and icons
   through Lumina.
-- Settings, window layout (`imgui.ini`), log (`VfxStudio.log`) and temp files live in `%APPDATA%\VfxEditorStandalone`.
-- Self-test: `VfxStudio.exe --open <game path> [--show-source] --capture out.png --frames 200` renders, saves the
+- Settings, window layout (`imgui.ini`), log (`FFXIV-VFX-Studio.log`) and temp files live in `%APPDATA%\VfxEditorStandalone`.
+- Self-test: `FFXIV-VFX-Studio.exe --open <game path> [--show-source] --capture out.png --frames 200` renders, saves the
   window as PNG and exits.
 - "Update"/"spawn" buttons that push into the running game do nothing; use 推送到游戏 in the export window with the bridge plugin.
 - All `.pap` and `.sklb` editing works without the game: embedded timelines, adding and removing animations, moving and adding bones.
+
+### Two interfaces
+
+The docked interface is the default: outliner left, preview in the middle, node graph and timeline below, settings and curves right. What is selected shows in the editor on the
+right. `经典界面 / Classic interface` at the right end of the menu bar switches to the classic one (floating windows, Chinese and English together) and back.
+The outliner is a tree of what uses what; drag selected nodes onto another to give them a new parent (Ctrl keeps the old one). The timeline and curve panels carry the
+preview's controls and its playhead: drag the ruler to scrub, `[` and `]` trim to the playhead, K keys there. A right click in the node graph
+adds, connects and cuts. Pickers and the material library are windows of their own with a place on the task bar (界面 → 弹出窗口用独立窗口 turns that off).
+Every window can be dragged by its title or tab into the main window and out again, or placed by a right click on it; the layout is remembered. A fault in one window is shown there and does not end the program.
+Switching takes effect at once and keeps open files, unsaved edits and undo. The choice is remembered, and each interface has its own layout.
+
+`界面 View` picks the language of each interface (中文, English or both) and resets the docked layout. Hold F4 to see the original English names.
+`--modern` and `--classic` pick an interface at start. Settings are in `interface.json` in the config directory.
 
 ### Live preview (approximate)
 
@@ -147,7 +160,51 @@ dots, Shift+A adds nodes, Ctrl+right-drag cuts, and the selected node's settings
 many and recolour, resize, speed up, delay, hide, copy or delete them together. In the preview, click or B selects and G / R / S move, rotate
 and scale, as in Blender. Curve keys and timeline rows can be box- or multi-selected too. F1 lists all keys. MCP: `vfx_batch`.
 
+### Curves and automatic movement
+
+- The curve editor draws the line the game follows. Selected keys have Bezier handles; the buttons above the graph smooth, ease, flip and loop.
+- `圆周运动 Circle` (there and in the outliner) writes the keys for going round: plane, radius, speed, centre, swings, helixes. Several nodes can be spread over the circle.
+  `波形 Wave` writes sine, cosine, tangent, triangle, square, saw and random curves. AI clients have `vfx_batch` `circle`.
+- Frame, X, Y, Z and Enter add keys on all axes; `I` adds them at the mouse. Ctrl+C / V / X work on keys and on timeline entries.
+- Wheel zooms, Ctrl+wheel only time, Shift+wheel only values.
+
+### Lights
+
+`编辑器 → 灯光 Lights` shows a model (.mdl from disk or the game, FBX, glTF) where the effect plays and places point lights at its bones and bind points, or where it
+is clicked. A timeline starts the lights directly and each holds its own position, as in the game's scenery effects, so no emitter carries them. Lights can also follow the
+nearest bind point of the character. They show as little suns in the preview and move with G, S, Shift+D and X like everything else. Bones without a skeleton are estimated
+from the mesh (marked ~).
+
+### Example: `examples/starfall`
+
+A limit break made from a description: `make.py` writes its textures, meshes and `starfall.json` / `starfall_hit.json`, and `vfx spec starfall.json starfall_hit.json --out x.pmp` packs both
+into a mod that replaces the bard's Sagittarius Arrow. Open the descriptions with File → Open effect description to edit and preview it.
+
+### How many particles
+
+An emitter stops with its row in the timeline, or before that when its life is over; the timeline darkens the rest of the row. In a row without an end it goes on
+whatever its life says. No more children than its child limit
+(子对象上限, `ClCn`) are there at once: the preview keeps to it, says when one is reached, and raises it with a click. −1 is no limit. The preview itself stops at 20000.
+
+### Selecting in the preview
+
+A click picks the particle that shows there, not its centre; clicking again takes the next one underneath. A right click (preview, outliner, node graph) lists
+everything under the mouse and selects by type, blending, texture or what emits what. A right drag still pans.
+
+### Material library
+
+编辑器 → 素材库 makes 68 kinds of effect textures (flares, fire, smoke, lightning, magic circles, noise) and puts them on the selected particles; they are
+exported with the effect. `vfx texture` and the MCP tool `vfx_make_texture` do the same. The generators are those of
+[EffectTextureMaker](https://mebiusbox.github.io/contents/EffectTextureMaker/) (pixy.js, MIT), translated to HLSL by `tools/texture-maker`. About 40 of its shader
+files name Shadertoy entries as their source; check those before selling the program itself. Textures made with the tool are CC0.
+
 ### Physics
+
+Opening a `.phyb` shows it at work: the character wears the hair or gear it belongs to and moves, with chains and collision shapes drawn over it. Right click a
+bone to make a chain or a collision shape that fits the body, drag shapes to move and resize them, drag a chain to pull at it, and set its feel with the sliders
+on the left (`PhybEdit.cs`, `PhysicsView.cs`). M mirrors, X deletes. How it works: a chain is a row of bones plus a nameless tip; each point falls, is slowed
+by damping and drawn back to the animation, must stay in its cone, and is pushed out of the shapes its flags name. Those may come from another file: the
+game's hair uses the shoulders of the body's. Corrections also move the bone above, matched to measurements in the game.
 
 Skill playback sways hair and clothes by the skeleton's `.phyb` files (approximate, `PhysicsSway.cs`); 摇摆 Physics turns it off and the
 wind slider blows from the front. Open the character's `.phyb` in its editor and changes show while the skill plays.

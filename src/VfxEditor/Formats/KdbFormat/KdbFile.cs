@@ -202,13 +202,10 @@ namespace VfxEditor.Formats.KdbFormat {
         }
 
         public unsafe void UpdateSkeleton( SimpleSklb sklbFile ) {
-            sklbFile.SaveHavokData( SklbTempPath );
-            var bones = new HavokBones( SklbTempPath, true );
+            // standalone: read without the game's Havok
             BoneList.Clear();
-            var skeleton = bones.AnimationContainer->Skeletons[0].ptr;
-            for( var i = 0; i < skeleton->Bones.Length; i++ ) BoneList.Add( skeleton->Bones[i].Name.String );
+            BoneList.AddRange( sklbFile.BoneNames() );
             foreach( var node in Nodes ) node.UpdateBones( BoneList );
-            bones.RemoveReference();
         }
 
         public override void Write( BinaryWriter writer ) {
@@ -423,6 +420,7 @@ namespace VfxEditor.Formats.KdbFormat {
             // chara/human/c0401/skeleton/hair/h0004/skl_c0401h0004.sklb
             // chara/human/c0401/skeleton/face/f0202/skl_c0401f0202.sklb
 
+            if( !System.Text.RegularExpressions.Regex.IsMatch( sourcePath ?? "", @"_[a-z]\d{4}[a-z]\d{4}\.kdb$" ) ) return ""; // standalone: local files may be called anything
             var combined = sourcePath.Split( "_" )[^1].Split( "." )[0]; // .../kdi_c1701f0002.kdb 0> c1701f0002
             var part1 = combined[..5]; // c1701
             var part2 = combined.Substring( 5, 5 ); // f0002
@@ -440,7 +438,7 @@ namespace VfxEditor.Formats.KdbFormat {
                 'h' => "hair",
                 't' => "top",
                 'm' => "met",
-                _ => "base'"
+                _ => "base" // standalone: was "base'"
             };
 
             return $"chara/{string1}/{part1}/skeleton/{string2}/{part2}/skl_{combined}.sklb";

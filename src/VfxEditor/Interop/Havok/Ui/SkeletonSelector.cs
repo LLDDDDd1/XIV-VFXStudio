@@ -35,7 +35,8 @@ namespace VfxEditor.Interop.Havok.Ui {
         private void Resolve() {
             if( Plugin.SklbManager.GetSimpleSklb( SklbPreviewPath, out var simple, out var source ) ) {
                 Source = source;
-                OnUpdate.Invoke( simple );
+                try { OnUpdate.Invoke( simple ); } // standalone: a skeleton that cannot be read must not take the editor down
+                catch( Exception e ) { Dalamud.Error( e, $"Could not read {SklbPreviewPath}" ); }
             }
         }
 

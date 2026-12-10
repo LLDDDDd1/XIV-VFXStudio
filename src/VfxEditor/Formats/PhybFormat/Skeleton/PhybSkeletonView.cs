@@ -43,7 +43,7 @@ namespace VfxEditor.PhybFormat.Skeleton {
             }
 
             var boneList = Bones.BoneList.Select( x => x.Name ).ToList();
-            if( File.Extended != null ) {
+            if( File.Extended?.Table != null ) {
                 foreach( var bone in File
                     .Extended
                     .Table

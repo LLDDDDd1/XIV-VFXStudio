@@ -49,7 +49,7 @@ namespace VfxEditor.Utils {
         public static string GetArticle( string input ) => "aeiouAEIOU".Contains( input[0] ) ? "an" : "a";
 
         public static bool EnumComboBox<T>( string label, T[] options, T currentValue, out T newValue ) =>
-            EnumComboBox( label, $"{currentValue}", options, currentValue, out newValue );
+            EnumComboBox( label, Standalone.Gui.Choice( currentValue ) ?? $"{currentValue}", options, currentValue, out newValue );
 
         public static bool EnumComboBox<T>( string label, string text, T[] options, T currentValue, out T newValue ) {
             newValue = currentValue;
@@ -58,7 +58,7 @@ namespace VfxEditor.Utils {
 
             foreach( var option in options ) {
                 var selected = currentValue.Equals( option );
-                if( ImGui.Selectable( UiText.Label( $"{option}" ), selected ) ) {
+                if( ImGui.Selectable( Standalone.Gui.Choice( option ) is { } name ? $"{name}###{option}" : UiText.Label( $"{option}" ), selected ) ) {
                     newValue = option;
                     return true;
                 }
@@ -268,11 +268,11 @@ namespace VfxEditor.Utils {
 
         private delegate bool DrawRadiansInputDelegate<T>( string label, ref T value );
 
-        public static bool DrawRadians( string name, float oldValue, out float newValue ) => DrawRadians( name, oldValue, out newValue, ToDegrees, ToRadians, ( label, ref value ) => ImGui.InputFloat( UiText.Label( label ), ref value ) );
+        public static bool DrawRadians( string name, float oldValue, out float newValue ) => DrawRadians( name, oldValue, out newValue, ToDegrees, ToRadians, ( label, ref value ) => Standalone.Editor.Scrub.Float( UiText.Label( label ), ref value ) /* standalone: dragged */ );
 
-        public static bool DrawRadians3( string name, Vector3 oldValue, out Vector3 newValue ) => DrawRadians( name, oldValue, out newValue, ToDegrees, ToRadians, ( label, ref value ) => ImGui.InputFloat3( UiText.Label( label ), ref value ) );
+        public static bool DrawRadians3( string name, Vector3 oldValue, out Vector3 newValue ) => DrawRadians( name, oldValue, out newValue, ToDegrees, ToRadians, ( label, ref value ) => Standalone.Editor.Scrub.Float3( UiText.Label( label ), ref value ) /* standalone: dragged */ );
 
-        public static bool DrawRadians4( string name, Vector4 oldValue, out Vector4 newValue ) => DrawRadians( name, oldValue, out newValue, ToDegrees, ToRadians, ( label, ref value ) => ImGui.InputFloat4( UiText.Label( label ), ref value ) );
+        public static bool DrawRadians4( string name, Vector4 oldValue, out Vector4 newValue ) => DrawRadians( name, oldValue, out newValue, ToDegrees, ToRadians, ( label, ref value ) => Standalone.Editor.Scrub.Float4( UiText.Label( label ), ref value ) /* standalone: dragged */ );
 
         private static bool DrawRadians<T>( string name, T oldValue, out T newValue, Func<T, T> toDegrees, Func<T, T> toRadians, DrawRadiansInputDelegate<T> input ) {
             newValue = oldValue;
@@ -295,7 +295,7 @@ namespace VfxEditor.Utils {
             var value = needToConvert ? ToRadians( oldValue ) : oldValue;
 
             ImGui.SetNextItemWidth( GetOffsetInputSize( 15 + ImGui.GetStyle().ItemInnerSpacing.X ) );
-            if( ImGui.InputFloat3( UiText.Label( "##Input" ), ref value ) ) {
+            if( Standalone.Editor.Scrub.Float3( UiText.Label( "##Input" ), ref value ) /* standalone: dragged */ ) {
                 newValue = needToConvert ? ToDegrees( value ) : value;
                 return true;
             }

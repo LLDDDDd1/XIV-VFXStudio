@@ -59,11 +59,15 @@ namespace VfxEditor.AvfxFormat {
             T deleteEntry = null;
             var newItemAdded = false;
 
+            if( Standalone.Playback.Elsewhere( Standalone.Playback.TimelineBelow, "时间轴在下方的“时间轴”面板里¦The timeline is in its panel below", Standalone.Playback.ShowTimeline ) ) return; // standalone
+            Standalone.Playback.DrawBar(); // standalone
             ImGui.BeginGroup();
             var drawList = ImGui.GetWindowDrawList();
             var canvasPos = ImGui.GetCursorScreenPos();
             var canvasSize = ImGui.GetContentRegionAvail();
-            canvasSize.Y = 400;
+            if( Standalone.Playback.BarsOnly ) canvasSize = new( Math.Max( 200, canvasSize.X ), Math.Max( 120, canvasSize.Y - 4 ) ); // standalone: bars only
+            else if( Standalone.Playback.Wide ) canvasSize = new( Math.Max( 320, canvasSize.X - SideWidth - 8 ), Math.Max( 120, canvasSize.Y - 4 ) ); // standalone: the settings go beside it
+            else canvasSize.Y = Math.Clamp( Items.Count * ItemHeight + 62, 150, Math.Max( 220, canvasSize.Y - 270 ) ); // standalone: as high as its rows, with room for the settings below
 
             var count = Items.Count;
             var controlHeight = count * ItemHeight;
@@ -76,7 +80,9 @@ namespace VfxEditor.AvfxFormat {
                 frameMin = Math.Min( GetStart( item ), frameMin );
                 frameMax = Math.Max( GetEnd( item ), frameMax );
             }
+            frameMax = Math.Max( frameMax, Reach() ); // standalone
             var frameCount = Math.Max( frameMax - frameMin, 1 );
+            View( canvasPos, canvasSize, frameMin, frameMax ); // standalone: zooming, and all of it to begin with
 
             var visibleFrameCount = ( int )Math.Floor( ( canvasSize.X - LegendWidth ) / FramePixelWidth );
             var maxFrameVisible = firstFrameUsed + visibleFrameCount;
@@ -108,6 +114,7 @@ namespace VfxEditor.AvfxFormat {
 
             ImGui.InvisibleButton( "SeqTopBar", headerSize );
             focused |= ImGui.IsItemFocused();
+            Scrub( canvasPos ); // standalone
 
             drawList.AddRectFilled( canvasPos, canvasPos + headerSize, 0xFFFF0000, 0f );
             var childFramePos = ImGui.GetCursorScreenPos();
@@ -115,10 +122,12 @@ namespace VfxEditor.AvfxFormat {
             var childFramePosMax = childFramePos + childFrameSize;
             using var frameColor = ImRaii.PushColor( ImGuiCol.FrameBg, 0 );
 
+            ImGui.PushStyleVar( ImGuiStyleVar.FramePadding, Vector2.Zero ); // standalone: bars under their place on the ruler
             ImGui.BeginChildFrame( 889, childFrameSize );
+            ImGui.PopStyleVar();
             focused |= ImGui.IsItemFocused();
 
-            ImGui.InvisibleButton( "SeqContentBar", new Vector2( canvasSize.X, controlHeight ) );
+            ImGui.InvisibleButton( "SeqContentBar", new Vector2( canvasSize.X, Math.Max( controlHeight, ItemHeight ) ) ); // standalone: never empty
             focused |= ImGui.IsItemFocused();
 
             var contentMin = ImGui.GetItemRectMin();
@@ -206,14 +215,14 @@ namespace VfxEditor.AvfxFormat {
                 }
                 var textColor = item == Selected ? Plugin.Configuration.TimelineSelectedColor : new Vector4( 1 ); // Selected text color <-----------------
                 drawList.AddText( itemPos + new Vector2( 25, -1 ), ImGui.GetColorU32( textColor ), UiText.Text( text ) );
-                if( ImGui.IsMouseHoveringRect( itemPos + new Vector2( 25, 0 ), itemPosBase + new Vector2( LegendWidth - ItemHeight, ItemHeight ) ) )
+                if( !ImGui.IsPopupOpen( "##rows" ) && ImGui.IsMouseHoveringRect( itemPos + new Vector2( 25, 0 ), itemPosBase + new Vector2( LegendWidth - ItemHeight, ItemHeight ) ) )
                     ImGui.SetTooltip( UiText.Text( item.GetText() ) );
                 if( !newItemAdded && overCheck && ImGui.IsMouseClicked( ImGuiMouseButton.Left ) && UiUtils.MouseOver( childFramePos, childFramePosMax ) && focused ) {
                     ignoreSelected = true;
                     Toggle( item );
                 }
 
-                var overDelete = AddDeleteButton( drawList, new Vector2( contentMin.X + LegendWidth - ItemHeight + 2 - 10, itemPos.Y ), false );
+                var overDelete = AddDeleteButton( drawList, new Vector2( contentMin.X + LegendWidth - ItemHeight, itemPos.Y ), false );
                 if( !newItemAdded && overDelete && ImGui.IsMouseClicked( ImGuiMouseButton.Left ) && UiUtils.MouseOver( childFramePos, childFramePosMax ) && focused ) {
                     ignoreSelected = true;
                     deleteEntry = item;
@@ -251,7 +260,7 @@ namespace VfxEditor.AvfxFormat {
                 drawList.AddRectFilled(
                     new Vector2( contentMin.X, contentMin.Y + ItemHeight * Selected.GetIdx() ),
                     new Vector2( contentMin.X + canvasSize.X, contentMin.Y + ItemHeight * ( Selected.GetIdx() + 1 ) ),
-                    ImGui.GetColorU32( Plugin.Configuration.TimelineSelectedColor * new Vector4( 1, 1, 1, 0.75f ) ),
+                    ImGui.GetColorU32( Plugin.Configuration.TimelineSelectedColor * new Vector4( 1, 1, 1, 0.3f ) ),
                     1
                 );
             }
@@ -268,7 +277,8 @@ namespace VfxEditor.AvfxFormat {
                 var slotP2 = new Vector2( itemPos.X + end * FramePixelWidth + FramePixelWidth, itemPos.Y + ItemHeight - 2 );
                 var slotP3 = new Vector2( itemPos.X + end * FramePixelWidth + FramePixelWidth, itemPos.Y + ItemHeight - 2 );
 
-                var color = ImGui.GetColorU32( Plugin.Configuration.TimelineBarColor ); // <-------- Row color
+                var color = BarColor( item ); // standalone: by what it shows
+                var grip = Math.Clamp( ( slotP2.X - slotP1.X ) / 3, 1, Math.Max( 7, FramePixelWidth / 2 ) ); // standalone: ends that can be caught at any zoom
                 var slotColor = color | 0xFF000000;
                 var slotColorHalf = ( color & 0xFFFFFF ) | 0x40000000;
 
@@ -280,10 +290,10 @@ namespace VfxEditor.AvfxFormat {
                 var rects = new[] {
                     new Rect {
                         Min = slotP1,
-                        Max = new Vector2(slotP1.X + FramePixelWidth / 2, slotP2.Y)
+                        Max = new Vector2(slotP1.X + grip, slotP2.Y)
                     },
                     new Rect {
-                        Min = new Vector2(slotP2.X - FramePixelWidth / 2, slotP1.Y),
+                        Min = new Vector2(slotP2.X - grip, slotP1.Y),
                         Max = slotP2
                     },
                     new Rect {
@@ -322,6 +332,7 @@ namespace VfxEditor.AvfxFormat {
                     }
                 }
 
+                OverBar( item, slotP1, slotP2, childFramePos, childFramePosMax ); // standalone
                 if( infinite ) unsafe { drawList.AddText( UiBuilder.IconFont, 12, new Vector2( contentMax.X - 22, contentMin.Y + i * ItemHeight + 5 ), 0xFFFFFFFF, FontAwesomeIcon.Infinity.ToIconString() ); } // standalone: Hexa pointer overload
             }
 
@@ -460,16 +471,20 @@ namespace VfxEditor.AvfxFormat {
                 }
             }
 
+            DrawPlayhead( drawList, canvasPos, canvasSize ); // standalone
             ImGui.EndGroup();
 
+            StandaloneDone(); // standalone: what keys and menus asked for
             if( deleteEntry != null ) {
                 if( deleteEntry == Selected ) Selected = null;
                 OnDelete( deleteEntry );
             }
 
             // DRAW SELECTION
+            if( Standalone.Playback.BarsOnly ) return; // standalone: drawn in a column of its own
 
-            ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
+            if( Standalone.Playback.Wide ) ImGui.SameLine(); // standalone
+            else ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
             if( Selected != null ) {
                 using var child = ImRaii.Child( "Child" );
                 Selected.Draw();

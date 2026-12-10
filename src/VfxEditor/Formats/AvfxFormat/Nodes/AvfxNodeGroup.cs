@@ -39,6 +39,12 @@ namespace VfxEditor.AvfxFormat {
             for( var i = 0; i < Items.Count; i++ ) Items[i].SetIdx( i );
         }
 
+        // standalone: tells apart items with the same name
+        public string Distinct( T item ) {
+            var text = item.GetText();
+            return Items.Exists( x => !ReferenceEquals( x, item ) && x.GetText() == text ) ? $"{text} #{Items.IndexOf( item )}" : text;
+        }
+
         public void TriggerOnChange() => OnChange?.Invoke();
 
         public override void PreImport( bool hasDependencies ) {

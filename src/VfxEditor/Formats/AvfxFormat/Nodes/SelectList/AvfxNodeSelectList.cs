@@ -203,10 +203,11 @@ namespace VfxEditor.AvfxFormat {
 
             if( ImGui.Selectable( UiText.Label( "[NONE]" ), Selected[idx] == null ) ) CommandManager.Add( new AvfxNodeSelectListCommand<T>( this, null, idx ) ); // "None" selector
             foreach( var item in Group.Items ) {
+                using var id = ImRaii.PushId( item.GetIdx() ); // standalone: names can repeat
                 var cycle = Node.IsChildOf( item );
                 using var disabled = ImRaii.Disabled( cycle );
 
-                if( ImGui.Selectable( UiText.Label( item.GetText() ), Selected[idx] == item ) && !cycle ) CommandManager.Add( new AvfxNodeSelectListCommand<T>( this, item, idx ) );
+                if( ImGui.Selectable( UiText.Label( Group.Distinct( item ) ), Selected[idx] == item ) && !cycle ) CommandManager.Add( new AvfxNodeSelectListCommand<T>( this, item, idx ) );
                 if( ImGui.IsItemHovered() ) item.ShowTooltip();
             }
         }

@@ -31,7 +31,9 @@ Each patch is one line, marked with a `standalone:` comment.
 | Formats/AvfxFormat/Timeline/… (AvfxTimelineItem, UiTimelineItemSequencer) | `Copy`, `CopyCommand` | Shift+D on the timeline |
 | Formats/AvfxFormat/Assign/AvfxAssignCommand.cs | uses a texture layer's own node selects | new ones reset its texture later |
 | FileManager/FileManager.cs | no shortcuts while a text box is active | keys belong to the text |
-| Formats/PapFormat (PapFile, PapAnimation, PapAnimationDropdown) | keeps Havok data in memory; movement, add and delete go to `Standalone/Editor/PapMotionPanel.cs` | upstream edits the game's Havok objects |
+| Formats/PapFormat (PapFile, PapAnimation, PapAnimationDropdown) | keeps Havok data in memory; movement, add and delete go to `Standalone/Editor/PapMotionPanel.cs`, which also picks the animation a file was opened for | upstream edits the game's Havok objects |
+| Select/Tabs/Skeleton/SkeletonTabArmor | lists only gear that has the file (.phyb, .sklb, …) for some race | upstream lists every head and body piece, most with an empty path list |
+| Formats/PbdFormat (PbdFile, PbdDeformer) | the tree names races, the selected entry says who it is for, bones show what they change (`Standalone/Editor/PbdNames.cs`) | upstream shows bare skeleton ids and bone names |
 | Formats/SklbFormat/SklbFile.cs | writes through `HavokBones.HavokBytes`; no Mappings tab | same |
 | Interop/Havok/HavokBones.cs | reads and writes through `Standalone/Core/SkeletonEdit.cs` | same |
 | Utils/Gltf/GltfModel.cs | emitter vertices are numbered across meshes | numbers repeated with several meshes |
@@ -39,6 +41,16 @@ Each patch is one line, marked with a `standalone:` comment.
 | Formats/TmbFormat/TmbFile.cs | same | same |
 | Library/LibraryManager.cs | same | same |
 | Utils/UiUtils.cs | same | same |
+| Formats/AvfxFormat/Curve (AvfxCurveData, LineEditor, LineEditorGroup) | a few calls into `Standalone/Editor/CurveKeys.cs` and `Core/CurveShapes.cs` | tools, handles, zoom; draws what the game evaluates |
+| Formats/AvfxFormat/Nodes (AvfxNodeSelect, AvfxNodeSelectList, AvfxNodeGroup) | an id per choice; keeps -2 | nodes with the same name could not be chosen; -2 became -1 when a binder was added |
+| Formats/AvfxFormat/Views (Sequencer, Nodes) | the preview's controls and playhead, zoom, colours; which node is drawn | `Standalone/Editor/Playback.cs` |
+| Formats/AvfxFormat/Views/Sequencer, Timeline (AvfxTimelineItem, UiTimelineItemSequencer) | clipboard, changes after drawing, never an empty button | Ctrl+C / V; crashes |
+| FileManager/FileManager.cs | page copy / paste keys give way to lists and curves | same |
+| Formats/AvfxFormat/Particle/AvfxParticle.cs | `Standalone/Core/EffectRepair.cs` before writing | the game crashes without some texture layers |
+| Formats/AvfxFormat/Model (AvfxIndex), DirectX/Model/ModelPreview.cs | unsigned indexes; a broken face shows as nothing | models over 32767 vertices crashed the editor |
+| Formats/AvfxFormat/Emitter/AvfxEmitterItem.cs | `value: 0` | a new item's delay was written as one byte |
+| Localization/UiText.cs | caches the translation alone, shown through `Standalone.Gui.Upstream` | labels in one language |
+| Utils/UiUtils.cs (`EnumComboBox`), Parsing/Enums/ParsedEnum.cs | `Standalone.Gui.Choice` | proper Chinese names for choices |
 | Ui/Export/PenumbraDialog.cs | `new(…)` → `new System.Numerics.Vector2(…)` | target-typed `new` is ambiguous between Hexa overloads |
 
 ## Merging a new upstream release
@@ -46,6 +58,17 @@ Each patch is one line, marked with a `standalone:` comment.
 1. Copy the new upstream `VFXEditor/` over `src/VfxEditor/` (keep `Standalone/`, `VfxEditor.csproj`, `lib/game/`).
 2. Re-apply the patches above (search for `standalone:` in the old copy).
 3. Build; new Dalamud API uses show up as compile errors and are fixed in `Standalone/Compat`.
+
+### Kinedrivers (`.kdb`)
+
+`KdbFile.UpdateSkeleton` reads the bone names without the game's Havok (`SimpleSklb.BoneNames`); `GetSklbPath` found no base skeleton (a stray quote) and failed
+on local files with other names; `SkeletonSelector` survives a skeleton it cannot read.
+
+### Extended physics (`EPHB`)
+
+Upstream looked for the pack at the end of a file by padding to 16, though the game pads to 8, so every other `.phyb` lost its extended physics when written.
+`PackReader` now goes by the footer, `Pack.Write` counts the padding, and `PhybExtended` writes unchanged data back as it was (542 of 542 hair and gear files
+checked are read; those the schema cannot parse are kept as they are). Also in `PhybFile.cs` and `PhybSkeletonView.cs`.
 
 ### Integer column widths (`TableSetupColumn`)
 
@@ -59,3 +82,19 @@ SelectTab.cs, SelectListTab.cs, CommandTable.cs, ExportDialogCategory.cs, Penumb
 Other float-vs-integer overload pairs in Hexa (found by scanning the binding) were checked against upstream
 calls and need no change: `DragInt*` (upstream passes a float speed), `AddCircle`/`AddEllipse`
 (integer literal means segments in both bindings), `PlotLines`/`PlotHistogram` (unused).
+
+### Editor improvements from the feedback document
+
+- `AvfxNodeDropdownView.Draw()` selects the first item when nothing is selected, so a tab opens on something.
+- `AvfxParticle.Draw()` calls `SimpleAnimSync`: turning on "Use Simple Animation" also turns on the simple animation block, and the other way round.
+- `LineEditorGroup` paste falls back to matching curves by axis, so X/Y/Z can be pasted into the random XR/YR/ZR curves.
+- Number fields are dragged (`Standalone.Editor.Scrub`, marked `/* standalone: dragged */`): left and right with the mouse, up and down with the arrow keys.
+  ParsedFloat/2/3/4, ParsedDouble2/3/4, UiParsedFloat2/3/4, AvfxCurveKey value, AvfxMain combined scale and UiUtils angle fields.
+- `UiText.Text` asks `Standalone.UiPhrases.Find` first. That lookup starts with `Standalone.NaNames`, generated from the human translation in
+  VFXEditorNA (https://github.com/NotaNaruse/VFXEditorNA, `Utils/UiNames.cs` and `Utils/UiTabNames.cs`). Enum choices use its typed and plain enum tables.
+
+## AE-style timeline (standalone)
+
+- `Formats/AvfxFormat/Views/Sequencer/ImGuiSequencer.cs`: `BarsOnly` mode — the canvas takes the full width and the selected item is not drawn beside it (the App's timeline window shows it in its own column).
+- `Formats/AvfxFormat/Timeline/AvfxTimeline.cs`: `DrawSettings()` draws the binder select and the timeline's own items, for the App's settings tab.
+- `Standalone/Editor/Playback.cs` (`Elsewhere`): a button that opens the timeline or curves in the bottom panel.

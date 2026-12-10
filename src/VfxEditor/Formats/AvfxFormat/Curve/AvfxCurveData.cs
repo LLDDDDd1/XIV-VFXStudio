@@ -78,6 +78,7 @@ namespace VFXEditor.Formats.AvfxFormat.Curve {
         public void GetDrawLine( out List<double> xs, out List<double> ys ) {
             xs = [];
             ys = [];
+            if( !IsColor ) { VfxEditor.Standalone.Core.CurveShapes.Line( this, xs, ys ); return; } // standalone: the line the game follows
 
             if( Keys.Count > 0 ) {
                 xs.Add( Keys[0].DisplayX );

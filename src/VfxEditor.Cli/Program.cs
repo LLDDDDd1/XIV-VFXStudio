@@ -40,6 +40,7 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
           vfx roundtrip --list <file> [--limit N]   same, for paths listed in a file
           vfx mcp                             run the MCP server on stdio (for AI clients)
 
+          vfx texture [type] [--set Radius=0.8,…] [--size N --time T --out x.png]   make an effect texture, or list the generators
           vfx skill <action .tmb> [--out x.png --frames 0:0:9 --view caster]   list or render everything a skill plays
           vfx export --out <pmp> --name <name> <game path=file>...   write a mod (--into-mod with --use-mod: copy that mod with files replaced)
           vfx animation <pap> [--clip name] [--out x.glb]   list animations, or take one to Blender
@@ -177,6 +178,30 @@ switch( command ) {
         for( var i = 0; i < px.Length; i += 4 ) { r += px[i]; g += px[i + 1]; b += px[i + 2]; a += px[i + 3]; }
         var n = Math.Max( 1, px.Length / 4 );
         Console.WriteLine( $"{rest[0]}: {tex.Header.Format} {tex.Header.Width}x{tex.Header.Height} mean RGBA = {r / n} {g / n} {b / n} {a / n}" );
+        return 0;
+    }
+    case "texture": {
+        // vfx texture <type> [--size N] [--time T] [--set name=value,...] [--out x.png]; without a type: lists them, or makes every one into the folder --out
+        var session = new EditorSession();
+        string? target = Option( "--out" ), settings = Option( "--set" );
+        var moment = float.TryParse( Option( "--time" ), out var at ) ? at : 1.4f;
+        var pixels = int.TryParse( Option( "--size" ), out var side ) ? side : 256;
+        var opaque = Flag( "--opaque" );
+        var type = argList.Count > 1 ? argList[1] : null;
+        if( type == null && target == null ) {
+            foreach( var g in VfxEditor.Standalone.Preview.TextureMaker.All ) Console.WriteLine( $"{g.Id,-16} {g.Zh}" );
+            return 0;
+        }
+        VfxEditor.Standalone.Preview.TextureRecipe Recipe( string id, int size ) => new() {
+            Type = id, Size = size, Time = moment, Alpha = !opaque,
+            Values = ( settings ?? "" ).Split( ',', StringSplitOptions.RemoveEmptyEntries ).Select( s => s.Split( '=' ) ).ToDictionary( s => s[0], s => float.Parse( s[1], System.Globalization.CultureInfo.InvariantCulture ) ),
+        };
+        if( type == null ) {
+            Directory.CreateDirectory( target! );
+            foreach( var g in VfxEditor.Standalone.Preview.TextureMaker.All ) session.MakeTexture( Recipe( g.Id, 128 ), Path.Combine( target!, g.Id + ".png" ), "", [] );
+            return 0;
+        }
+        Console.WriteLine( session.MakeTexture( Recipe( type, pixels ), target ?? type + ".png", "", [] ).Info.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
         return 0;
     }
     case "render": {
@@ -331,7 +356,7 @@ switch( command ) {
         return motionResult["ok"]!.GetValue<bool>() ? 0 : 2;
     }
     case "spec": {
-        // vfx spec <x.json> [--out x.pmp|x.avfx] [--render x.png]: builds an effect from a description
+        // vfx spec <x.json> … [--out x.pmp|x.avfx] [--render x.png]: builds an effect from a description
         var (specOut, specRender, specOver) = (Option( "--out" ), Option( "--render" ), Flag( "--overwrite" ));
         var building = new EditorSession();
         if( argList[1].EndsWith( ".avfx" ) ) {
@@ -340,7 +365,10 @@ switch( command ) {
             Console.WriteLine( apart.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
             return apart["ok"]!.GetValue<bool>() ? 0 : 2;
         }
-        var built = building.ImportSpec( argList[1] );
+        // Several descriptions go into one mod.
+        JsonObject built = null;
+        foreach( var each in rest.Where( a => a.EndsWith( ".json" ) ) ) if( ( built = building.ImportSpec( each ) )["ok"]!.GetValue<bool>() != true ) break;
+        if( built == null ) throw new ArgumentException( "vfx spec x.json" );
         Console.WriteLine( built.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
         if( !built["ok"]!.GetValue<bool>() ) return 2;
         var builtId = built["data"]!["document"]!["id"]!.GetValue<string>();

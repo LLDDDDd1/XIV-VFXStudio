@@ -124,8 +124,8 @@ namespace VfxEditor.PapFormat {
             using var tabBar = ImRaii.TabBar( "AnimationTabs" );
             if( !tabBar ) return;
 
+            DrawMotion(); // standalone: first, with preview and skills; no DrawHavok, it edits the game runtime's objects
             DrawTmb();
-            DrawMotion(); // standalone: no DrawHavok, it edits the game runtime's objects
         }
 
         private void DrawTmb() {

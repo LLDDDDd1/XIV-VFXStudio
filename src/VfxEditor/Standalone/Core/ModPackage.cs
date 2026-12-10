@@ -20,6 +20,9 @@ namespace VfxEditor.Standalone.Core {
         public IReadOnlyList<Entry> Entries => entries;
 
         private readonly List<Entry> entries = [];
+        /// <summary>Changes to the game's tables that are on as the mod is first installed.</summary>
+        public readonly List<JObject> Manipulations = [];
+        private void AddSettings( JToken list ) { if( list is JArray all ) Manipulations.AddRange( all.OfType<JObject>() ); }
         private readonly ZipArchive Zip;
         private readonly string Folder;
 
@@ -52,11 +55,18 @@ namespace VfxEditor.Standalone.Core {
             if( meta != null ) {
                 var json = JObject.Parse( meta );
                 Name = json["Name"]?.ToString() ?? "";
-                if( json["DefaultData"] is JObject def ) AddFiles( def["Files"], "default", true );
+                if( json["DefaultData"] is JObject def ) {
+                    AddFiles( def["Files"], "default", true );
+                    AddSettings( def["Manipulations"] );
+                }
                 if( json["Groups"] is JArray groups ) foreach( var group in groups ) AddGroup( group );
             }
             var defaultMod = ReadText( "default_mod.json" );
-            if( defaultMod != null ) AddFiles( JObject.Parse( defaultMod )["Files"], "default", true );
+            if( defaultMod != null ) {
+                var json = JObject.Parse( defaultMod );
+                AddFiles( json["Files"], "default", true );
+                AddSettings( json["Manipulations"] );
+            }
             foreach( var name in ListJson().Where( n => n.StartsWith( "group_", StringComparison.OrdinalIgnoreCase ) ) ) {
                 var text = ReadText( name );
                 if( text != null ) AddGroup( JObject.Parse( text ) );
@@ -72,6 +82,7 @@ namespace VfxEditor.Standalone.Core {
             for( var i = 0; i < options.Count; i++ ) {
                 var chosen = multi ? i < 64 && ( settings & ( 1ul << i ) ) != 0 : settings == ( ulong )i;
                 AddFiles( options[i]["Files"], $"{groupName} / {options[i]["Name"]}", chosen );
+                if( chosen ) AddSettings( options[i]["Manipulations"] );
             }
         }
 

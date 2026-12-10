@@ -28,7 +28,7 @@ namespace VfxEditor.Parsing {
 
         protected override void DrawBody() {
             var value = Value;
-            if( ImGui.InputFloat3( UiText.Label( Name ), ref value, format: HighPrecision ? UiUtils.HIGH_PRECISION_FORMAT : "%.3f" ) ) Update( value );
+            if( Standalone.Editor.Scrub.Float3( UiText.Label( Name ), ref value, HighPrecision ? UiUtils.HIGH_PRECISION_FORMAT : "%.3f" ) /* standalone: dragged */ ) Update( value );
         }
     }
 }

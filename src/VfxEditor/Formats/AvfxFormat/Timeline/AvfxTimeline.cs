@@ -113,6 +113,12 @@ namespace VfxEditor.AvfxFormat {
             }
         }
 
+        /// <summary>The timeline's own settings without the tabs (standalone: the timeline panel's column).</summary>
+        public void DrawSettings() {
+            BinderSelect.Draw();
+            DrawItems( Display );
+        }
+
         private void DrawParameters() {
             using var tabItem = ImRaii.TabItem( UiText.Label( "Parameters" ) );
             if( !tabItem ) return;

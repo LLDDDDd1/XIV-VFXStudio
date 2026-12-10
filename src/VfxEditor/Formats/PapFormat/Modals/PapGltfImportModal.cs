@@ -106,7 +106,7 @@ namespace VfxEditor.PapFormat {
                     }
 
                     foreach( var item in Plugin.Configuration.ExcludedBones ) {
-                        if( ImGui.Selectable( UiText.Label( item.Name ), SelectedExcludeList == item ) ) SelectedExcludeList = item;
+                        if( ImGui.Selectable( UiText.Label( item.Name ) + $"##{item.GetHashCode()}", SelectedExcludeList == item ) ) SelectedExcludeList = item;
                     }
 
                     ImGui.EndCombo();

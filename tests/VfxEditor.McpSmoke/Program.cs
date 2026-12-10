@@ -246,6 +246,18 @@ await Call( "vfx_undo", new() { ["documentId"] = tid } );
 var undoneRender = await Render( "vfx_render_frame", new() { ["documentId"] = tid, ["frame"] = 120, ["width"] = 320, ["height"] = 240 } );
 Check( undoneRender.Png.AsSpan().SequenceEqual( beforeEdit.Png ), "undo restores the original rendered frame exactly" );
 
+// A made texture, put on a particle, changes what is seen.
+var made = await Render( "vfx_make_texture", new() { ["type"] = "MagicCircle", ["size"] = 128, ["documentId"] = tid, ["particles"] = new[] { 0 } } );
+var painted = await Render( "vfx_render_frame", new() { ["documentId"] = tid, ["frame"] = 120, ["width"] = 320, ["height"] = 240 } );
+Check( IsPng( made.Png ) && made.Info["data"]?["texture"]?["path"] != null && !painted.Png.AsSpan().SequenceEqual( beforeEdit.Png ), $"vfx_make_texture puts {made.Info["data"]?["texture"]?["path"]} on a particle" );
+// A sheet of frames put on a particle keys its UV set to step through the cells.
+var flipbook = await Render( "vfx_make_texture", new() { ["type"] = "MagicCircle", ["size"] = 128, ["columns"] = 4, ["documentId"] = tid, ["particles"] = new[] { 0 } } );
+var uvSet = await Call( "vfx_inspect", new() { ["documentId"] = tid, ["path"] = "Main.Particles[0].UvSets[0].Scroll.X", ["depth"] = 3 } );
+var scrollKeys = uvSet["data"]?["snapshot"]?["KeyList"]?["Keys"]?["count"]?.GetValue<int>() ?? 0;
+Check( flipbook.Info["data"]?["keyed"]?.GetValue<int>() == 16 && scrollKeys >= 16, $"a 4x4 sheet of frames keys the particle's UV scroll ({scrollKeys} keys)" );
+var unknownTexture = await client.CallToolAsync( "vfx_make_texture", new Dictionary<string, object?> { ["type"] = "list" } );
+Check( unknownTexture.IsError == true && unknownTexture.Content.OfType<TextContentBlock>().First().Text.Contains( "Fire" ), "an unknown generator lists them all" );
+
 // Reference character: list presets, switch, switch back (restores the user's setting).
 var presets = await Call( "vfx_character_presets", new() );
 Check( presets["ok"]!.GetValue<bool>() && presets["data"]!["presets"]!.AsArray().Count > 0, $"vfx_character_presets lists {presets["data"]?["presets"]?.AsArray().Count} presets" );

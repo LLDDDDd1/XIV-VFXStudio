@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Textures.TextureWraps;
 using Hexa.NET.ImGui;
@@ -23,21 +24,35 @@ public sealed class D3DTextureWrap : IDalamudTextureWrap {
     public D3DTextureWrap( Device device, int width, int height, int pitch, Format format, ReadOnlySpan<byte> data ) {
         Width = width;
         Height = height;
-        unsafe {
-            fixed( byte* ptr = data ) {
-                Texture = new Texture2D( device, new Texture2DDescription {
-                    Width = width,
-                    Height = height,
-                    MipLevels = 1,
-                    ArraySize = 1,
-                    Format = format,
-                    SampleDescription = new SampleDescription( 1, 0 ),
-                    Usage = ResourceUsage.Immutable,
-                    BindFlags = BindFlags.ShaderResource,
-                }, new SharpDX.DataRectangle( ( nint )ptr, pitch ) );
-            }
+        // Smaller copies for far away, as the game's files have: without them thin lines flicker.
+        var levels = new List<(byte[] Data, int Pitch)> { (data[..( pitch * height )].ToArray(), pitch) };
+        if( pitch == width * 4 && format is Format.R8G8B8A8_UNorm or Format.B8G8R8A8_UNorm )
+            for( int w = width, h = height; w > 1 || h > 1; w = Math.Max( 1, w / 2 ), h = Math.Max( 1, h / 2 ) ) levels.Add( (Half( levels[^1].Data, w, h ), Math.Max( 1, w / 2 ) * 4) );
+        var pins = levels.Select( l => GCHandle.Alloc( l.Data, GCHandleType.Pinned ) ).ToList();
+        try {
+            Texture = new Texture2D( device, new Texture2DDescription {
+                Width = width,
+                Height = height,
+                MipLevels = levels.Count,
+                ArraySize = 1,
+                Format = format,
+                SampleDescription = new SampleDescription( 1, 0 ),
+                Usage = ResourceUsage.Immutable,
+                BindFlags = BindFlags.ShaderResource,
+            }, [.. levels.Select( ( l, i ) => new SharpDX.DataRectangle( pins[i].AddrOfPinnedObject(), l.Pitch ) )] );
         }
+        finally { foreach( var pin in pins ) pin.Free(); }
         View = new ShaderResourceView( device, Texture );
+    }
+
+    private static byte[] Half( byte[] from, int width, int height ) {
+        int w = Math.Max( 1, width / 2 ), h = Math.Max( 1, height / 2 );
+        var to = new byte[w * h * 4];
+        for( var y = 0; y < h; y++ ) for( var x = 0; x < w; x++ ) {
+            int x0 = Math.Min( x * 2, width - 1 ), x1 = Math.Min( x0 + 1, width - 1 ), y0 = Math.Min( y * 2, height - 1 ), y1 = Math.Min( y0 + 1, height - 1 );
+            for( var c = 0; c < 4; c++ ) to[( y * w + x ) * 4 + c] = ( byte )( ( from[( y0 * width + x0 ) * 4 + c] + from[( y0 * width + x1 ) * 4 + c] + from[( y1 * width + x0 ) * 4 + c] + from[( y1 * width + x1 ) * 4 + c] + 2 ) / 4 );
+        }
+        return to;
     }
 
     public void Dispose() {

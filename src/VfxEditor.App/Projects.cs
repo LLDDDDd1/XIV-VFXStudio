@@ -26,14 +26,23 @@ internal sealed class Projects( EditorSession session, nint owner, Action<string
     }
 
     public void Save( bool ask ) {
-        var path = !ask && Current.Length > 0 ? Current : NativeDialogs.SaveFile( owner, "特效工程 / VFX project", "vfxproj", Current.Length > 0 ? Path.GetFileNameWithoutExtension( Current ) : "我的特效" );
-        if( path != null && Do( session.SaveProject( path, true ), $"工程已保存 Saved: {path}" ) ) Current = path;
+        var path = !ask && Current.Length > 0 ? Current : NativeDialogs.SaveFile( owner, "特效工程¦VFX project", "vfxproj", Current.Length > 0 ? Path.GetFileNameWithoutExtension( Current ) : "我的特效" );
+        if( path != null && Do( session.SaveProject( path, true ), $"工程已保存: {path}¦Saved: {path}" ) ) Current = path;
     }
 
     public void Open( string path ) {
         Keep( true ); // what was open is still in the automatic copies
+        if( path.EndsWith( ".vfxworkspace", StringComparison.OrdinalIgnoreCase ) ) {
+            try {
+                Plugin.HostOpenWorkspace( path, true );
+                Current = ""; // saved as a project of its own
+                notify( $"已打开 VFXEditor 工程: {path}¦Opened VFXEditor workspace: {path}" );
+            }
+            catch( Exception e ) { notify( $"打不开工程: {e.Message}¦Could not open: {e.Message}" ); }
+            return;
+        }
         var result = session.OpenProject( path );
-        if( !Do( result, $"已打开工程 Opened: {path}" ) ) return;
+        if( !Do( result, $"已打开工程: {path}¦Opened: {path}" ) ) return;
         Current = path.StartsWith( Folder, StringComparison.OrdinalIgnoreCase ) ? "" : path;
         if( result["data"]!["problems"]!.AsArray() is { Count: > 0 } problems ) notify( string.Join( "；", problems.Select( p => p!.ToString() ) ) );
     }
@@ -41,19 +50,19 @@ internal sealed class Projects( EditorSession session, nint owner, Action<string
     private List<FileInfo> Kept() => Directory.Exists( Folder ) ? [.. new DirectoryInfo( Folder ).GetFiles( "*.vfxproj" ).OrderByDescending( f => f.LastWriteTimeUtc )] : [];
 
     public void DrawMenu() {
-        if( ImGui.MenuItem( "打开工程… Open project" ) && NativeDialogs.OpenFile( owner, "特效工程 / VFX project", "*.vfxproj" ) is { } path ) Open( path );
-        if( ImGui.MenuItem( "保存工程 Save project", "Ctrl+S" ) ) Save( false );
-        if( ImGui.MenuItem( "工程另存为… Save project as", "Ctrl+Shift+S" ) ) Save( true );
-        if( ImGui.BeginMenu( "自动保存的副本 Automatic copies" ) ) {
-            foreach( var file in Kept() ) if( ImGui.MenuItem( $"{file.LastWriteTime:MM-dd HH:mm:ss}   {file.Length / 1024} KB" ) ) {
+        if( Gui.MenuItem( "打开工程…¦Open project" ) && NativeDialogs.OpenFile( owner, "特效工程¦VFX project", "*.vfxproj;*.vfxworkspace" ) is { } path ) Open( path );
+        if( Gui.MenuItem( "保存工程¦Save project", "Ctrl+S" ) ) Save( false );
+        if( Gui.MenuItem( "工程另存为…¦Save project as", "Ctrl+Shift+S" ) ) Save( true );
+        if( Gui.BeginMenu( "自动保存的副本¦Automatic copies" ) ) {
+            foreach( var file in Kept() ) if( Gui.MenuItem( $"{file.LastWriteTime:MM-dd HH:mm:ss}   {file.Length / 1024} KB" ) ) {
                 Open( file.FullName );
                 break;
             }
             ImGui.EndMenu();
         }
-        if( ImGui.BeginMenu( "旧版工作区 Old workspace" ) ) {
-            if( ImGui.MenuItem( "打开 Open" ) ) Plugin.HostOpenWorkspace();
-            if( ImGui.MenuItem( "保存 Save" ) ) Plugin.HostSaveWorkspace();
+        if( Gui.BeginMenu( "旧版工作区¦Old workspace" ) ) {
+            if( Gui.MenuItem( "打开¦Open" ) ) Plugin.HostOpenWorkspace();
+            if( Gui.MenuItem( "保存¦Save" ) ) Plugin.HostSaveWorkspace();
             ImGui.EndMenu();
         }
     }
@@ -94,18 +103,17 @@ internal sealed class Projects( EditorSession session, nint owner, Action<string
             return;
         }
         ImGui.SetNextWindowPos( ImGui.GetMainViewport().WorkPos + ImGui.GetMainViewport().WorkSize / 2, ImGuiCond.Appearing, new Vector2( 0.5f ) );
-        if( ImGui.Begin( "恢复上次的工作 Recover###Recover", ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse ) ) {
-            ImGui.TextUnformatted( "编辑器上次没有正常关闭，自动保存了这份工作：" );
-            ImGui.TextUnformatted( "The editor did not close properly last time. This was kept:" );
-            ImGui.TextColored( new Vector4( 1, 0.8f, 0.45f, 1 ), $"{File.GetLastWriteTime( Recover ):yyyy-MM-dd HH:mm:ss}" );
+        if( Gui.Begin( "恢复上次的工作¦Recover###Recover", ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse ) ) {
+            Gui.TextUnformatted( "编辑器上次没有正常关闭，自动保存了这份工作：¦The editor did not close properly last time. This was kept:" );
+            Gui.TextColored( new Vector4( 1, 0.8f, 0.45f, 1 ), $"{File.GetLastWriteTime( Recover ):yyyy-MM-dd HH:mm:ss}" );
             ImGui.Dummy( new Vector2( 0, 6 * ImGuiHelpers.GlobalScale ) );
-            if( ImGui.Button( "恢复 Recover" ) ) {
+            if( Gui.Button( "恢复¦Recover" ) ) {
                 var path = Recover;
                 Recover = "";
                 Open( path );
             }
             ImGui.SameLine();
-            if( ImGui.Button( "不用了 Not now" ) ) Recover = "";
+            if( Gui.Button( "不用了¦Not now" ) ) Recover = "";
         }
         ImGui.End();
     }

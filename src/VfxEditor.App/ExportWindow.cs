@@ -34,6 +34,12 @@ internal sealed class ExportWindow( nint owner ) {
         if( output != null ) Run( output );
     }
 
+    /// <summary>The changed files with where they go in the game, for putting into a mod folder.</summary>
+    public List<(string Target, byte[] Data)> Changed() {
+        Refresh();
+        return [.. Rows.Where( r => r.Target.Length > 0 ).Select( r => (r.Target, r.Data()) )];
+    }
+
     /// <summary>Every open file whose contents differ from where it was opened from, and every replaced texture.</summary>
     private void Refresh() {
         Rows = [];
@@ -90,20 +96,20 @@ internal sealed class ExportWindow( nint owner ) {
         }
         if( Outdated.Count == 0 ) return;
         ImGui.SetNextWindowSize( new Vector2( 620, 300 ) * ImGuiHelpers.GlobalScale, ImGuiCond.FirstUseEver );
-        if( ImGui.Begin( "游戏更新提醒 Game updated###Outdated" ) ) {
-            ImGui.TextWrapped( "游戏更新改动了下面这些模组替换的文件。模组会盖住新版本，可能失效或出错，建议在新文件上重新制作。" );
-            ImGui.TextWrapped( "An update changed files these mods replace. They bring back the old ones; make them again on the new." );
+        if( Gui.Begin( "游戏更新提醒¦Game updated###Outdated" ) ) {
+            Gui.TextWrapped( "游戏更新改动了下面这些模组替换的文件。模组会盖住新版本，可能失效或出错，建议在新文件上重新制作。¦An update changed files these mods replace. They bring back the old ones; make them again on the new." );
+            Gui.TextWrapped( "An update changed files these mods replace. They bring back the old ones; make them again on the new." );
             foreach( var mod in Outdated.ToList() ) {
                 ImGui.PushID( mod.Mod );
                 ImGui.Separator();
-                if( ImGui.SmallButton( "知道了 OK" ) ) {
+                if( Gui.SmallButton( "知道了¦OK" ) ) {
                     ModWatch.Accept( mod.Mod );
                     Outdated.Remove( mod );
                 }
                 ImGui.SameLine();
-                ImGui.TextColored( new Vector4( 1, 0.8f, 0.45f, 1 ), $"{Path.GetFileName( mod.Mod )}  ({mod.GameVersion})" );
-                foreach( var path in mod.Changed.Take( 12 ) ) ImGui.TextDisabled( path );
-                if( mod.Changed.Count > 12 ) ImGui.TextDisabled( $"… +{mod.Changed.Count - 12}" );
+                Gui.TextColored( new Vector4( 1, 0.8f, 0.45f, 1 ), $"{Path.GetFileName( mod.Mod )}  ({mod.GameVersion})" );
+                foreach( var path in mod.Changed.Take( 12 ) ) Gui.TextDisabled( path );
+                if( mod.Changed.Count > 12 ) Gui.TextDisabled( $"… +{mod.Changed.Count - 12}" );
                 ImGui.PopID();
             }
         }
@@ -114,72 +120,73 @@ internal sealed class ExportWindow( nint owner ) {
         DrawOutdated();
         if( !IsOpen ) return;
         ImGui.SetNextWindowSize( new Vector2( 760, 520 ) * ImGuiHelpers.GlobalScale, ImGuiCond.FirstUseEver );
-        if( ImGui.Begin( "导出模组 Export mod###ExportMod", ref IsOpen ) ) DrawBody();
+        if( Gui.Begin( "导出模组¦Export mod###ExportMod", ref IsOpen ) ) DrawBody();
         ImGui.End();
     }
 
     private void DrawBody() {
         var width = 220 * ImGuiHelpers.GlobalScale;
         if( EffectMod.Current != null ) {
-            if( ImGui.RadioButton( $"更新模组副本 Copy of {EffectMod.Current.Name}, updated", IntoMod ) ) { IntoMod = true; Result = null; }
-            if( ImGui.RadioButton( "新建模组 New mod", !IntoMod ) ) { IntoMod = false; Result = null; }
+            if( Gui.RadioButton( $"更新 {EffectMod.Current.Name} 的副本¦Copy of {EffectMod.Current.Name}, updated", IntoMod ) ) { IntoMod = true; Result = null; }
+            if( Gui.RadioButton( "新建模组¦New mod", !IntoMod ) ) { IntoMod = false; Result = null; }
         }
         else IntoMod = false;
         ImGui.SetNextItemWidth( width );
-        ImGui.InputTextWithHint( "##name", IntoMod ? "名称（留空沿用原名）Name" : "模组名称 Mod name", ref Name, 128 );
+        Gui.InputTextWithHint( "##name", IntoMod ? "名称（留空沿用原名）¦Name (empty keeps it)" : "模组名称¦Mod name", ref Name, 128 );
         ImGui.SameLine();
         ImGui.SetNextItemWidth( width * 0.7f );
         if( !IntoMod ) {
-            ImGui.InputTextWithHint( "##author", "作者 Author", ref Author, 128 );
+            Gui.InputTextWithHint( "##author", "作者¦Author", ref Author, 128 );
             ImGui.SameLine();
             ImGui.SetNextItemWidth( width * 0.5f );
         }
-        ImGui.InputTextWithHint( "##version", IntoMod ? "版本（沿用）Version" : "版本 Version", ref Version, 32 );
+        Gui.InputTextWithHint( "##version", IntoMod ? "版本（沿用）¦Version (kept)" : "版本¦Version", ref Version, 32 );
         ImGui.SameLine();
-        if( ImGui.Button( "刷新 Refresh" ) ) Refresh();
+        if( Gui.Button( "刷新¦Refresh" ) ) Refresh();
 
-        if( Rows.Count == 0 ) ImGui.TextDisabled( "没有改动过的文件 / Nothing edited or replaced" );
+        if( Rows.Count == 0 ) Gui.TextDisabled( "没有改动过的文件¦Nothing edited or replaced" );
         else if( ImGui.BeginTable( "##files", 3, ImGuiTableFlags.RowBg ) ) {
-            ImGui.TableSetupColumn( "文件 File", ImGuiTableColumnFlags.WidthFixed, width * 1.1f );
-            ImGui.TableSetupColumn( "替换的游戏路径 Replaces", ImGuiTableColumnFlags.WidthStretch, 1f );
-            ImGui.TableSetupColumn( "分组/选项 Option", ImGuiTableColumnFlags.WidthFixed, width * 0.8f );
+            Gui.TableSetupColumn( "文件¦File", ImGuiTableColumnFlags.WidthFixed, width * 1.1f );
+            Gui.TableSetupColumn( "替换的游戏路径¦Replaces", ImGuiTableColumnFlags.WidthStretch, 1f );
+            Gui.TableSetupColumn( "分组/选项¦Option", ImGuiTableColumnFlags.WidthFixed, width * 0.8f );
             ImGui.TableHeadersRow();
             for( var i = 0; i < Rows.Count; i++ ) {
                 var row = Rows[i];
                 ImGui.PushID( i );
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
-                ImGui.Checkbox( row.Source.Length > 0 ? row.Source : "(新文件 new)", ref row.Chosen );
+                Gui.Checkbox( row.Source.Length > 0 ? row.Source : "（新文件）¦(new)", ref row.Chosen );
                 ImGui.TableNextColumn();
                 ImGui.SetNextItemWidth( -1 );
-                if( ImGui.InputTextWithHint( "##target", "vfx/…", ref row.Target, 256 ) ) Result = null;
+                if( Gui.InputTextWithHint( "##target", "vfx/…", ref row.Target, 256 ) ) Result = null;
                 ImGui.TableNextColumn();
                 ImGui.SetNextItemWidth( -1 );
-                if( ImGui.InputTextWithHint( "##option", IntoMod ? "留空 = 改原文件" : "例如 颜色/蓝色", ref row.Option, 128 ) ) {
+                if( Gui.InputTextWithHint( "##option", IntoMod ? "留空 = 改原文件¦empty = change the original" : "例如 颜色/蓝色¦e.g. Colour/Blue", ref row.Option, 128 ) ) {
                     Options[row.Source + row.Original] = row.Option;
                     Result = null;
                 }
-                if( ImGui.IsItemHovered() ) ImGui.SetTooltip( "留空 = 总是启用（更新模组时：直接改原来的文件）。填 组名/选项名 就能在 Penumbra 里切换；替换同一个路径的选项会自动变成单选。\nEmpty = always on. group/option makes it a choice in Penumbra; options for the same path exclude each other." );
+                if( ImGui.IsItemHovered() ) Gui.SetTooltip( "留空 = 总是启用（更新模组时：直接改原来的文件）。填 组名/选项名 就能在 Penumbra 里切换；替换同一个路径的选项会自动变成单选。¦Empty = always on. group/option makes it a choice in Penumbra; options for the same path exclude each other." );
                 ImGui.PopID();
             }
             ImGui.EndTable();
         }
 
         ImGui.BeginDisabled( !Rows.Any( r => r.Chosen ) );
-        if( ImGui.Button( "检查 Check" ) ) Run( null );
+        if( Gui.Button( "检查¦Check" ) ) Run( null );
         ImGui.SameLine();
-        if( ImGui.Button( "导出 Export…" ) && NativeDialogs.SaveFile( owner, "Penumbra 模组 / Penumbra mod", "pmp", Name.Length > 0 ? Name : "mod" ) is { } path ) Run( path );
+        if( Gui.Button( "导出…¦Export…" ) && NativeDialogs.SaveFile( owner, "Penumbra 模组¦Penumbra mod", "pmp", Name.Length > 0 ? Name : "mod" ) is { } path ) Run( path );
         ImGui.SameLine();
-        if( ImGui.Button( "推送到游戏 Show in game" ) ) Push();
+        if( Gui.Button( "推送到游戏¦Show in game" ) ) Push();
         ImGui.EndDisabled();
         ImGui.SameLine();
-        if( ImGui.Button( "撤回 Take back" ) ) Try( () => { GameBridge.Send( new() { ["command"] = "clear" } ); Status = "已从游戏撤回 / Taken back"; } );
-        if( Status.Length > 0 ) ImGui.TextWrapped( Status );
+        if( Gui.Button( "撤回¦Take back" ) ) Try( () => { GameBridge.Send( new() { ["command"] = "clear" } ); Status = "已从游戏撤回¦Taken back"; } );
+        if( Status.Length > 0 ) Gui.TextWrapped( Status );
         if( Result == null ) return;
-        foreach( var file in Result.Included ) ImGui.TextDisabled( $"自动带上 included: {file}" );
+        foreach( var file in Result.Included ) Gui.TextDisabled( $"自动带上: {file}¦included: {file}" );
+        foreach( var setting in Result.Settings ) Gui.TextDisabled( $"装备设置: {setting}¦gear setting: {setting}" );
         foreach( var issue in Result.Issues.OrderByDescending( i => i.Error ) ) {
             ImGui.PushStyleColor( ImGuiCol.Text, issue.Error ? new Vector4( 1, 0.45f, 0.4f, 1 ) : new Vector4( 1, 0.8f, 0.45f, 1 ) );
-            ImGui.TextWrapped( $"{( issue.Error ? "错误" : "提醒" )} {Path.GetFileName( issue.Path )}: {issue.Message}" );
+            Gui.TextWrapped( $"{( issue.Error ? "错误" : "提醒" )} {Path.GetFileName( issue.Path )}: {issue.Message}" );
             ImGui.PopStyleColor();
         }
     }
@@ -194,7 +201,7 @@ internal sealed class ExportWindow( nint owner ) {
         var (files, issues) = ModExport.Collect( Rows.Where( r => r.Chosen ).Select( r => new ModExport.Item( r.Target, r.Data() ) ) );
         Result = new ModExport.Result { Issues = issues };
         if( Result.Ok ) GameBridge.Push( files );
-        Status = Result.Ok ? $"已推送 {files.Count} 个文件 / Sent to the game" : "有错误，未推送 / Not sent: fix the errors below";
+        Status = Result.Ok ? $"已推送 {files.Count} 个文件¦Sent {files.Count} files to the game" : "有错误，未推送¦Not sent: fix the errors below";
     } );
 
     private void Run( string? output ) {
@@ -203,7 +210,7 @@ internal sealed class ExportWindow( nint owner ) {
             // A changed target path means a new file, not the mod's own one.
             var items = Rows.Where( r => r.Chosen ).Select( r => new ModExport.Item( r.Target, r.Data(), r.Target == r.Original && IntoMod ? r.Entry : null, r.Option ) );
             Result = ModExport.Export( output ?? "", new ModExport.Info( Name, Author, Version ), items, IntoMod, overwrite: true, checkOnly: output == null );
-            Status = !Result.Ok ? "有错误，未导出 / Not exported: fix the errors below" : output == null ? "检查通过 / Checks passed" : $"已导出 Exported: {Result.Output}";
+            Status = !Result.Ok ? "有错误，未导出¦Not exported: fix the errors below" : output == null ? "检查通过¦Checks passed" : $"已导出: {Result.Output}¦Exported: {Result.Output}";
         }
         catch( Exception e ) {
             Result = null;

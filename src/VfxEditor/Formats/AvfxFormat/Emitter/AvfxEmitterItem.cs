@@ -37,7 +37,7 @@ namespace VfxEditor.AvfxFormat {
         public readonly AvfxRadians ByInjectionAngleX = new( "By Injection Angle X", "BIAX", value: 0 );
         public readonly AvfxRadians ByInjectionAngleY = new( "By Injection Angle Y", "BIAY", value: 0 );
         public readonly AvfxRadians ByInjectionAngleZ = new( "By Injection Angle Z", "BIAZ", value: 0 );
-        public readonly AvfxInt GenerateDelay = new( "Generate Delay", "GenD", 0 );
+        public readonly AvfxInt GenerateDelay = new( "Generate Delay", "GenD", value: 0 ); // standalone: 0 was taken as its size
         public readonly AvfxBool GenerateDelayByOne = new( "Generate Delay By One", "bGD", value: false );
 
         private readonly List<AvfxBase> Parsed;

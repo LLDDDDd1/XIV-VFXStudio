@@ -97,16 +97,18 @@ namespace VfxEditor.Standalone.Core {
             var changed = action?.ToLowerInvariant() switch {
                 "move" => batch.Move( _ => Three( 0 ) ),
                 "rotate" => batch.Rotate( Three( 0 ) ),
+                "circle" => batch.Circle( new Orbit { Plane = ( OrbitPlane )Math.Clamp( ( int )V( 0, 1 ), 0, 2 ), Radius = V( 1, 1 ), Speed = V( 2, 180 ), Start = V( 3, 0 ), Rise = V( 4, 0 ) }, true ),
                 "scale" => batch.Scale( Three( 1 ) ),
                 "recolor" => batch.Recolor( V( 0, 0 ), V( 1, 1 ), V( 2, 1 ), V( 3, 1 ) ),
                 "tint" => batch.Tint( Three( 1 ) ),
                 "speed" => batch.Speed( V( 0, 1 ) ),
+                "offset" => batch.Offset( ( int )V( 0, 0 ) ),
                 "delay" => batch.Delay( ( int )V( 0, 0 ) ),
                 "show" => batch.Show( true ),
                 "hide" => batch.Show( false ),
                 "delete" => batch.Delete(),
                 "duplicate" => ( copies = batch.Duplicate() ).Count > 0,
-                _ => throw new ArgumentException( "action: move, rotate, scale, recolor, tint, speed, delay, show, hide, delete, duplicate" ),
+                _ => throw new ArgumentException( "action: move, rotate, circle, scale, recolor, tint, speed, delay, offset, show, hide, delete, duplicate" ),
             };
             return Wire.Success( new JsonObject { ["changed"] = changed, ["nodes"] = chosen.Count, ["copies"] = new JsonArray( copies.Select( c => ( JsonNode )c.GetText() ).ToArray() ), ["document"] = Summary( Get( id ) ) } );
         } );
@@ -226,6 +228,7 @@ namespace VfxEditor.Standalone.Core {
         public JsonObject Assign( string id, string path, bool assigned ) => Run( () => {
             var file = Effect( id );
             if( Snapshot.Resolve( file, path ) is not AvfxBase item ) throw new ArgumentException( "这不是可开关的部分 / not an optional part" );
+            if( !assigned && item is AvfxOptional { Locked: true } ) throw new ArgumentException( "游戏需要这部分，不能移除；可以把它的 Enabled 设为 false / the game needs this part: set its Enabled to false instead" );
             file.Command.ExecuteAutomation( () => {
                 if( assigned ) AssignParents( file, path );
                 file.Command.AddAndExecute( new AvfxAssignCommand( item, assigned ) );

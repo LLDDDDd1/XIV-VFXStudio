@@ -9,7 +9,7 @@ namespace VfxEditor.Utils.PackStruct {
 
         public ReadOnlySpan<byte> Data;
 
-        public static unsafe void Write( BinaryWriter writer, uint type, ushort version, ReadOnlySpan<byte> data ) {
+        public static unsafe void Write( BinaryWriter writer, uint type, ushort version, ReadOnlySpan<byte> data, int padding = 0 ) { // standalone: the size counts the padding before it
             writer.Write( type );
             writer.Write( version );
             writer.Write( ( ushort )0 );
@@ -20,7 +20,7 @@ namespace VfxEditor.Utils.PackStruct {
             writer.Write( ( ushort )1 );
             long offset = sizeof( PackHeader ) + data.Length;
             writer.Write( -offset );
-            writer.Write( ( ulong )( offset + sizeof( PackHeader ) + sizeof( ulong ) ) );
+            writer.Write( ( ulong )( offset + sizeof( PackHeader ) + sizeof( ulong ) + padding ) );
         }
     }
 }

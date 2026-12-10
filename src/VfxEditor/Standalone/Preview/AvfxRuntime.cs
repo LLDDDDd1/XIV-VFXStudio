@@ -38,7 +38,9 @@ namespace VfxEditor.Standalone.Preview {
         public float NormalPower, ReflectionRate, PaletteOffset;
         public bool PixelUv;             // some of its coordinates come from where it is on screen
         /// <summary>Uses something the renderer sets up for one particle at a time.</summary>
-        public bool Special => PixelUv || Normal.On || Reflection.On || Palette.On || Layers.Any( l => l.On && l.ScreenCopy );
+        public int Lit;                  // solid models in the light: 1 Lambert, 2 softer
+        public bool DepthWrite;          // hides what is behind it, itself included
+        public bool Special => Lit > 0 || PixelUv || Normal.On || Reflection.On || Palette.On || Layers.Any( l => l.On && l.ScreenCopy );
         public Vector4 Distorted;        // which layers, 0 or 1
         public float SoftRange;          // metres over which it fades into what is behind it; 0 = hard
         public readonly int[] UvIndex = new int[6];  // which of a model's UV channels each layer reads
@@ -104,6 +106,22 @@ namespace VfxEditor.Standalone.Preview {
         public readonly List<ParticleState> Particles = [];
         public readonly List<EmitterState> Emitters = [];
         public string Warning { get; private set; }
+        /// <summary>Emitters that were kept from creating more, and the child limit they had then.</summary>
+        public readonly Dictionary<AvfxEmitter, int> Held = [];
+        public bool IgnoreLimits;
+
+        /// <summary>The most children each emitter would have at once, were there no limits.</summary>
+        public static Dictionary<AvfxEmitter, int> Needs( AvfxFile file ) {
+            var runtime = new AvfxRuntime( file ) { IgnoreLimits = true };
+            var needs = new Dictionary<AvfxEmitter, int>();
+            var length = Math.Clamp( file.Main.Timelines.SelectMany( t => t.Items ).Select( i => i.EndTime.Value ).DefaultIfEmpty( 0 ).Max() + 60, 300, 1800 );
+            for( var frame = 0; frame < length && !runtime.Finished; frame++ ) {
+                runtime.Step();
+                var children = runtime.Particles.Where( p => p.Owner != null ).Select( p => p.Owner ).Concat( runtime.Emitters.Where( c => c.Link != null && !c.Dead ).Select( c => c.Link.Parent ) );
+                foreach( var group in children.GroupBy( o => o ) ) needs[group.Key.Node] = Math.Max( needs.GetValueOrDefault( group.Key.Node ), group.Count() );
+            }
+            return needs;
+        }
 
         private readonly HashSet<(int scheduler, int item)> StartedScheduleItems = [];
         private readonly List<TimelineState> Timelines = [];
@@ -113,7 +131,7 @@ namespace VfxEditor.Standalone.Preview {
 
         private sealed class TimelineState {
             public AvfxTimeline Node;
-            public float Age;
+            public float Age, StartedAt;
             public readonly HashSet<int> StartedItems = [];
             public readonly Dictionary<int, EmitterState> ItemEmitters = [];
             public bool Done, Free;
@@ -178,6 +196,14 @@ namespace VfxEditor.Standalone.Preview {
             Time += 1;
         }
 
+        /// <summary>How long a node has been there: the oldest one, where there are several.</summary>
+        public float? AgeOf( AvfxNode node ) => node switch {
+            AvfxTimeline => Timelines.Find( t => t.Node == node ) is { } timeline ? timeline.Done ? Time - timeline.StartedAt : timeline.Age : null,
+            AvfxEmitter => Emitters.Find( e => e.Node == node && !e.Dead )?.Age,
+            AvfxParticle => Particles.Find( p => p.Node == node )?.Age,
+            _ => null,
+        };
+
         // ===== Scheduler / timeline =====
 
         private void UpdateSchedulers( AvfxMain main ) {
@@ -196,7 +222,7 @@ namespace VfxEditor.Standalone.Preview {
             if( idx < 0 || idx >= main.Timelines.Count || Timelines.Count > 500 ) return;
             var timelineNode = main.Timelines[idx];
             var binderIdx = timelineNode.BinderIdx.IsAssigned() ? timelineNode.BinderIdx.Value : -1;
-            Timelines.Add( new TimelineState { Node = timelineNode, Batch = Batch, Binder = binderIdx >= 0 && binderIdx < main.Binders.Count ? main.Binders[binderIdx] : null } );
+            Timelines.Add( new TimelineState { Node = timelineNode, StartedAt = Time, Batch = Batch, Binder = binderIdx >= 0 && binderIdx < main.Binders.Count ? main.Binders[binderIdx] : null } );
         }
 
         private void UpdateTimeline( AvfxMain main, TimelineState timeline ) {
@@ -210,7 +236,7 @@ namespace VfxEditor.Standalone.Preview {
                 if( item.Enabled.IsAssigned() && item.Enabled.Value == false ) continue;
                 var start = item.StartTime.Value;
                 var end = item.EndTime.Value;
-                lastEnd = Math.Max( lastEnd, end );
+                lastEnd = Math.Max( lastEnd, end < 0 && HasDirect( main, item ) ? int.MaxValue / 2 : end ); // lights without an end stay on
                 if( timeline.Age >= start && item.ClipIdx.IsAssigned() && item.ClipIdx.Value is var clip and >= 0 && clip < node.Clips.Count && timeline.FiredClips.Add( i ) ) Run( node.Clips[clip], timeline.Batch );
                 var emitterIdx = item.EmitterIdx.Value;
                 if( emitterIdx < 0 || emitterIdx >= main.Emitters.Count ) continue;
@@ -219,6 +245,9 @@ namespace VfxEditor.Standalone.Preview {
                     var itemBinder = item.BinderIdx.IsAssigned() && item.BinderIdx.Value >= 0 && item.BinderIdx.Value < main.Binders.Count ? main.Binders[item.BinderIdx.Value] : timeline.Binder;
                     var emitter = SpawnEmitter( main.Emitters[emitterIdx], itemBinder, null );
                     if( emitter != null ) ( timeline.ItemEmitters[i] = emitter ).Batch = timeline.Batch;
+                    // A row without an end keeps its emitter going whatever its life says: furniture that is always on says 60 frames a
+                    // thousand times over, and an effect seen in the game went through 200 frames of its curve with a life of 60.
+                    if( emitter != null && end < 0 ) emitter.Life = -1;
                 }
                 if( end > 0 && timeline.Age >= end && timeline.ItemEmitters.TryGetValue( i, out var running ) ) {
                     running.StopEmittingAt = Math.Min( running.StopEmittingAt, running.Age );
@@ -251,6 +280,7 @@ namespace VfxEditor.Standalone.Preview {
                 case AvfxParticleDataModel model: {
                     var ids = model.ModelIdx.GetItems();
                     p.ModelIndex = ids.Count > 0 ? ids[0] : -1;
+                    p.Lit = model.IsLightning.On() && node.DrawModeType.Value is (DrawMode.Blend or DrawMode.Opacity) ? model.DirectionalLightType.Value == DirectionalLightType.HalfLambert ? 2 : 1 : 0;
                     TextureLayers.Fresnel( model, p, t, rng, EvalColor );
                     break;
                 }
@@ -351,6 +381,7 @@ namespace VfxEditor.Standalone.Preview {
 
             p.Mode = node.DrawModeType.IsAssigned() ? node.DrawModeType.Value : DrawMode.Blend;
             p.Priority = node.DrawPriority.IsAssigned() ? node.DrawPriority.Value : 0;
+            p.DepthWrite = p.Mode is (DrawMode.Blend or DrawMode.Opacity) && node.IsDepthWrite.On();
             p.DepthTest = !node.IsDepthTest.IsAssigned() || node.IsDepthTest.Value != false;
 
             p.Age += 1;

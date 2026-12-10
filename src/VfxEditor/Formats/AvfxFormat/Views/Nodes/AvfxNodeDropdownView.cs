@@ -36,6 +36,11 @@ namespace VfxEditor.AvfxFormat {
 
         public void Draw() {
             using var _ = ImRaii.PushId( Name );
+            // standalone: a page opens on its first item, not on an empty list to pick from
+            if( Selected == null && Group.Items.Count > 0 ) {
+                Selected = Group.Items[0];
+                OnSelect( Selected );
+            }
 
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
             ViewSelect();
@@ -47,6 +52,7 @@ namespace VfxEditor.AvfxFormat {
             ImGui.Separator();
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
 
+            Standalone.Playback.Drawing = Selected; // standalone
             Selected?.Draw();
         }
 

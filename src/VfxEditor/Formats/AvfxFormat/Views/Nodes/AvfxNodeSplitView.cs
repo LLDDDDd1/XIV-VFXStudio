@@ -40,7 +40,10 @@ namespace VfxEditor.AvfxFormat {
             return false;
         }
 
-        protected override void DrawSelected() => Selected.Draw();
+        protected override void DrawSelected() {
+            Standalone.Playback.Drawing = Selected; // standalone
+            Selected.Draw();
+        }
 
         public NodeGroup<T> GetGroup() => Group;
 

@@ -128,9 +128,13 @@ namespace Dalamud.Interface.Utility {
                 VirtualKey.SPACE => ImGuiKey.Space,
                 VirtualKey.RETURN => ImGuiKey.Enter,
                 VirtualKey.ESCAPE => ImGuiKey.Escape,
-                VirtualKey.CONTROL => ImGuiKey.ModCtrl,
-                VirtualKey.SHIFT => ImGuiKey.ModShift,
-                VirtualKey.MENU => ImGuiKey.ModAlt,
+                // Real keys: ImGui stops the program when asked whether a modifier flag (ModCtrl…) or None is pressed
+                VirtualKey.CONTROL or VirtualKey.LCONTROL => ImGuiKey.LeftCtrl,
+                VirtualKey.RCONTROL => ImGuiKey.RightCtrl,
+                VirtualKey.SHIFT or VirtualKey.LSHIFT => ImGuiKey.LeftShift,
+                VirtualKey.RSHIFT => ImGuiKey.RightShift,
+                VirtualKey.MENU or VirtualKey.LMENU => ImGuiKey.LeftAlt,
+                VirtualKey.RMENU => ImGuiKey.RightAlt,
                 _ => ImGuiKey.None,
             };
         }

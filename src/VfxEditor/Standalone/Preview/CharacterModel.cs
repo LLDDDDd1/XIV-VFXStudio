@@ -19,6 +19,10 @@ namespace VfxEditor.Standalone.Preview {
         public readonly Dictionary<string, NQuaternion> BoneRotations = new( StringComparer.OrdinalIgnoreCase );
         /// <summary>Triangle list (3 entries per triangle): position and normal in actor space.</summary>
         public readonly List<(NVector3 Position, NVector3 Normal)> Triangles = [];
+        /// <summary>Texture coordinates per triangle corner, when the model has them.</summary>
+        public readonly List<System.Numerics.Vector2> Uvs = [];
+        /// <summary>Runs of triangle corners drawn with one material: its colour texture (a game path), or none.</summary>
+        public readonly List<(int Start, int Count, string Texture, string Material)> Parts = [];
         /// <summary>Bone weights per triangle corner (indices into SkinBones); empty for unrigged models.</summary>
         public readonly List<(int Bone, float Weight)[]> Skin = [];
         public readonly List<string> SkinBones = [];

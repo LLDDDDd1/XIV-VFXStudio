@@ -32,41 +32,41 @@ internal sealed class MotionWindow( nint owner, EditorSession session ) {
     public void Draw() {
         if( !IsOpen ) return;
         ImGui.SetNextWindowSize( new Vector2( 720, 320 ) * ImGuiHelpers.GlobalScale, ImGuiCond.FirstUseEver );
-        if( ImGui.Begin( "角色动作 Animations###Motions", ref IsOpen ) ) {
+        if( Gui.Begin( "角色动作¦Animations###Motions", ref IsOpen ) ) {
             ImGui.SetNextItemWidth( -1 );
-            if( ImGui.InputTextWithHint( "##path", "动作 .pap 或骨架 .sklb 的路径，回车打开 / press Enter", ref PapPath, 256, ImGuiInputTextFlags.EnterReturnsTrue ) ) Open( PapPath.Trim() );
+            if( Gui.InputTextWithHint( "##path", "动作 .pap 或骨架 .sklb 的路径，回车打开¦Path of a .pap or .sklb, then Enter", ref PapPath, 256, ImGuiInputTextFlags.EnterReturnsTrue ) ) Open( PapPath.Trim() );
             if( IsSkeleton ) {
-                if( ImGui.Button( "导出骨架 glTF… Export" ) && NativeDialogs.SaveFile( owner, "glTF", "glb", Path.GetFileNameWithoutExtension( PapPath ) ) is { } output && Run( session.ExportSkeleton( PapPath, output, true ) ) is { } written )
-                    Status = $"已导出 Exported: {written["bones"]} 根骨骼 bones";
+                if( Gui.Button( "导出骨架 glTF…¦Export skeleton as glTF…" ) && NativeDialogs.SaveFile( owner, "glTF", "glb", Path.GetFileNameWithoutExtension( PapPath ) ) is { } output && Run( session.ExportSkeleton( PapPath, output, true ) ) is { } written )
+                    Status = $"已导出 {written["bones"]} 根骨骼¦Exported {written["bones"]} bones";
                 ImGui.SameLine();
-                if( ImGui.Button( "导入骨架 glTF… Import" ) && NativeDialogs.OpenFile( owner, "glTF", GltfFiles ) is { } input ) {
-                    var target = File.Exists( PapPath ) ? NativeDialogs.SaveFile( owner, "骨架 Skeleton", "sklb", Path.GetFileNameWithoutExtension( PapPath ) ) : "";
+                if( Gui.Button( "导入骨架 glTF…¦Import skeleton from glTF…" ) && NativeDialogs.OpenFile( owner, "glTF", GltfFiles ) is { } input ) {
+                    var target = File.Exists( PapPath ) ? NativeDialogs.SaveFile( owner, "骨架¦Skeleton", "sklb", Path.GetFileNameWithoutExtension( PapPath ) ) : "";
                     if( target != null && Run( session.ImportSkeleton( PapPath, input, target, true ) ) is { } data )
-                        Status = $"移动 moved {data["moved"]!.AsArray().Count}，新增 added {data["added"]!.AsArray().Count}";
+                        Status = $"移动 {data["moved"]!.AsArray().Count} 根，新增 {data["added"]!.AsArray().Count} 根¦moved {data["moved"]!.AsArray().Count}, added {data["added"]!.AsArray().Count}";
                 }
             }
             foreach( var clip in Clips ) {
                 var name = clip["name"]!.ToString();
                 ImGui.PushID( name );
-                if( ImGui.SmallButton( "导出 glTF…" ) && NativeDialogs.SaveFile( owner, "glTF", "glb", name ) is { } output && Run( session.ExportAnimation( PapPath, name, output, true ) ) != null )
-                    Status = $"已导出 Exported: {output}";
+                if( Gui.SmallButton( "导出 glTF…¦Export glTF…" ) && NativeDialogs.SaveFile( owner, "glTF", "glb", name ) is { } output && Run( session.ExportAnimation( PapPath, name, output, true ) ) != null )
+                    Status = $"已导出: {output}¦Exported: {output}";
                 ImGui.SameLine();
-                if( ImGui.SmallButton( "导入 glTF…" ) && NativeDialogs.OpenFile( owner, "glTF", GltfFiles ) is { } input ) {
+                if( Gui.SmallButton( "导入 glTF…¦Import glTF…" ) && NativeDialogs.OpenFile( owner, "glTF", GltfFiles ) is { } input ) {
                     // A game file is replaced in previews and exports; a local one needs a new file to go to.
-                    var target = File.Exists( PapPath ) ? NativeDialogs.SaveFile( owner, "动作 Animation", "pap", Path.GetFileNameWithoutExtension( PapPath ) ) : "";
+                    var target = File.Exists( PapPath ) ? NativeDialogs.SaveFile( owner, "动作¦Animation", "pap", Path.GetFileNameWithoutExtension( PapPath ) ) : "";
                     if( target != null && Run( session.ImportAnimation( PapPath, name, input, "", target, true, true ) ) is { } data ) {
-                        var message = target.Length > 0 ? $"已写出 Written: {target}" : "已替换，导出模组时会带上 / Replaced; exported with the mod";
+                        var message = target.Length > 0 ? $"已写出: {target}¦Written: {target}" : "已替换，导出模组时会带上¦Replaced; exported with the mod";
                         Open( PapPath );
-                        Status = $"{message}  ({data["frames"]} 帧 frames)";
+                        Status = $"{Gui.T( message )} ({data["frames"]})";
                     }
                 }
                 ImGui.SameLine();
-                ImGui.TextUnformatted( name );
+                Gui.TextUnformatted( name );
                 ImGui.SameLine();
-                ImGui.TextDisabled( $"{clip["frames"]} 帧 frames{( clip["face"]!.GetValue<bool>() ? " · 表情 face" : "" )}{( clip["additive"]!.GetValue<bool>() ? " · 叠加 additive" : "" )}" );
+                Gui.TextDisabled( Gui.T( $"{clip["frames"]} 帧¦{clip["frames"]} frames" ) + Gui.T( clip["face"]!.GetValue<bool>() ? " · 表情¦ · face" : "" ) + Gui.T( clip["additive"]!.GetValue<bool>() ? " · 叠加¦ · additive" : "" ) );
                 ImGui.PopID();
             }
-            if( Status.Length > 0 ) ImGui.TextWrapped( Status );
+            if( Status.Length > 0 ) Gui.TextWrapped( Status );
         }
         ImGui.End();
     }

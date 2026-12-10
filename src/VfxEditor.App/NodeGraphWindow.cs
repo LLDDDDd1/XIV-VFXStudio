@@ -12,6 +12,8 @@ namespace VfxEditor.App;
 
 /// <summary>The effect as a node graph: drag nodes, pull links, add and cut. The selected node's settings are on the right.</summary>
 internal sealed unsafe class NodeGraphWindow( EffectSelection selection ) {
+    public const string Title = "节点图¦Node graph###NodeGraph";
+
     private sealed class Box {
         public AvfxNode Node = null!;
         public Vector2 Position, Size;
@@ -22,7 +24,7 @@ internal sealed unsafe class NodeGraphWindow( EffectSelection selection ) {
 
     private const float Width = 190, Header = 26, Row = 20, Picture = 64;
     private const uint Orange = 0xFF2C9CFF, White = 0xFFFFFFFF, Grey = 0xFFA0A0A0;
-    private static readonly (string Kind, string Label)[] Kinds = [("particle", "粒子 Particle"), ("emitter", "发射器 Emitter"), ("timeline", "时间线 Timeline"), ("texture", "贴图 Texture"), ("model", "模型 Model"), ("binder", "绑定点 Binder"), ("effector", "效果器 Effector")];
+    private static readonly (string Kind, string Label)[] Kinds = [("particle", "粒子¦Particle"), ("emitter", "发射器¦Emitter"), ("timeline", "时间轴¦Timeline"), ("texture", "贴图¦Texture"), ("model", "模型¦Model"), ("binder", "绑定点¦Binder"), ("effector", "效果器¦Effector")];
 
     public bool IsOpen;
     private AvfxFile? File;
@@ -49,6 +51,8 @@ internal sealed unsafe class NodeGraphWindow( EffectSelection selection ) {
 
     private (AvfxNode Node, string Slot)? Pulling;
     private (AvfxNode? From, string? Slot, Vector2 At) Adding;
+    private readonly SelectionMenu Menu = new( selection );
+    private bool OpenAdd; // the menu belongs to the graph, the button does not
     private Vector2? BoxFrom, CutFrom;
     private bool Dragging, Grabbing;
     private Dictionary<AvfxNode, Vector2> GrabStart = [];
@@ -59,9 +63,9 @@ internal sealed unsafe class NodeGraphWindow( EffectSelection selection ) {
     public void Draw() {
         if( !IsOpen ) return;
         ImGui.SetNextWindowSize( new Vector2( 1280, 760 ) * ImGuiHelpers.GlobalScale, ImGuiCond.FirstUseEver );
-        if( ImGui.Begin( "节点图 Node graph###NodeGraph", ref IsOpen, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse ) ) {
+        if( Gui.Begin( Title, ref IsOpen, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse ) ) {
             if( selection.File is { } file ) DrawBody( file );
-            else ImGui.TextDisabled( "先打开或新建一个特效 / Open or create an effect first" );
+            else Gui.TextDisabled( "先打开或新建一个特效¦Open or create an effect first" );
         }
         ImGui.End();
     }
@@ -73,22 +77,23 @@ internal sealed unsafe class NodeGraphWindow( EffectSelection selection ) {
             Fit = true;
         }
         var links = new EffectLinks( file );
-        if( ImGui.Button( "添加 Add (Shift+A)" ) ) { Adding = (null, null, ToGraph( Corner + Area / 2 )); ImGui.OpenPopup( "##add" ); }
+        if( Gui.Button( "添加¦Add (Shift+A)" ) ) { Adding = (null, null, ToGraph( Corner + Area / 2 )); OpenAdd = true; }
         ImGui.SameLine();
-        if( ImGui.Button( "整理 Arrange" ) ) { Places.Clear(); Fit = true; }
+        if( Gui.Button( "整理¦Arrange" ) ) { Places.Clear(); Fit = true; }
         ImGui.SameLine();
-        if( ImGui.Button( "显示全部 Fit (Home)" ) ) Fit = true;
+        if( Gui.Button( "显示全部¦Fit (Home)" ) ) Fit = true;
         ImGui.SameLine();
-        ImGui.TextDisabled( selection.Note.Length > 0 ? selection.Note : "从右侧圆点拉线；Ctrl+右键拖动剪断；中键平移，滚轮缩放" );
+        Gui.TextDisabled( selection.Note.Length > 0 ? selection.Note : "从右侧圆点拉线；Ctrl+右键拖动剪断；中键平移，滚轮缩放¦Drag from the dots to link; Ctrl+right-drag cuts; middle pans, wheel zooms" );
 
         Build( file, links );
-        var settings = selection.Active != null ? MathF.Max( 320 * ImGuiHelpers.GlobalScale, ImGui.GetContentRegionAvail().X * 0.36f ) : 0;
+        var settings = selection.Active != null && !Gui.Modern ? // the editor beside shows them
+            MathF.Max( 320 * ImGuiHelpers.GlobalScale, ImGui.GetContentRegionAvail().X * 0.36f ) : 0;
         if( ImGui.BeginChild( "##graph", new Vector2( settings > 0 ? -settings : 0, 0 ), ImGuiChildFlags.Borders, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.NoMove ) ) DrawGraph( file, links );
         ImGui.EndChild();
-        if( selection.Active is not { } active ) return;
+        if( Gui.Modern || selection.Active is not { } active ) return;
         ImGui.SameLine();
         ImGui.BeginChild( "##settings", default, ImGuiChildFlags.Borders );
-        ImGui.TextUnformatted( active.GetText() );
+        Gui.TextUnformatted( EffectSelection.NameOf( active ) );
         ImGui.Separator();
         using( new CommandRaii( file.Command ) ) {
             if( active is AvfxTexture texture ) TexturePicker( texture );
@@ -103,13 +108,13 @@ internal sealed unsafe class NodeGraphWindow( EffectSelection selection ) {
     private static void TexturePicker( AvfxTexture texture ) {
         Common ??= [.. System.IO.File.ReadLines( System.IO.Path.Combine( Plugin.RootLocation, "Files", "useful_textures.txt" ) ).Select( l => l.Split( ' ', 2 ) ).Where( l => l.Length == 2 && Dalamud.GameFileExists( l[0] ) ).Select( l => (l[0], l[1]) )];
         ImGui.SetNextItemWidth( -1 );
-        if( !ImGui.BeginCombo( "##common", "常用贴图 Handy textures" ) ) return;
+        if( !Gui.BeginCombo( "##common", "常用贴图¦Handy textures" ) ) return;
         foreach( var (path, name) in Common ) {
             if( ( Plugin.TextureManager.GetTexture( path ) as TexturePreview )?.Wrap is { } picture ) {
                 ImGui.Image( new ImTextureRef( null, new ImTextureID( ( nint )picture.Handle.Handle ) ), new Vector2( 28 ) );
                 ImGui.SameLine();
             }
-            if( ImGui.Selectable( name ) ) CommandManager.Add( new VfxEditor.Parsing.ParsedSimpleCommand<string>( texture.Path.Parsed, path ) );
+            if( Gui.Selectable( name ) ) CommandManager.Add( new VfxEditor.Parsing.ParsedSimpleCommand<string>( texture.Path.Parsed, path ) );
         }
         ImGui.EndCombo();
     }
@@ -147,21 +152,34 @@ internal sealed unsafe class NodeGraphWindow( EffectSelection selection ) {
             foreach( var b in Boxes ) foreach( var l in b.Slots.SelectMany( s => s.Links ) ) if( depth[l.To] <= depth[b.Node] && depth[b.Node] < 12 ) { depth[l.To] = depth[b.Node] + 1; moved = true; }
             if( !moved ) break;
         }
+        // Long columns are folded until the whole is shaped like the window.
+        var room = Vector2.Max( ImGui.GetContentRegionAvail(), new Vector2( 100 ) );
+        var columns = Boxes.GroupBy( b => depth[b.Node] ).OrderBy( g => g.Key ).ToList();
+        var heights = columns.Select( c => c.Sum( b => b.Size.Y + 18 ) ).ToList();
+        var limit = Enumerable.Range( 1, 12 ).Select( k => heights.Max() / k ).MaxBy( h => MathF.Min( room.X / ( heights.Sum( c => MathF.Ceiling( c / h ) ) * ( Width + 80 ) ), room.Y / h ) );
         var order = new Dictionary<AvfxNode, float>();
-        foreach( var column in Boxes.GroupBy( b => depth[b.Node] ).OrderBy( g => g.Key ) ) {
+        var x = 0f;
+        foreach( var column in columns ) {
             var y = 0f;
             foreach( var box in column.OrderBy( b => Boxes.Where( u => order.ContainsKey( u.Node ) && u.Slots.Any( s => s.Links.Any( l => l.To == b.Node ) ) ).Select( u => order[u.Node] ).DefaultIfEmpty( float.MaxValue / 4 ).Min() ) ) {
-                Places[box.Node] = new Vector2( column.Key * ( Width + 80 ), y );
+                if( y > 0 && y + box.Size.Y > limit + 40 ) {
+                    x += Width + 30;
+                    y = 0;
+                }
+                Places[box.Node] = new Vector2( x, y );
                 order[box.Node] = y;
                 y += box.Size.Y + 18;
             }
+            x += Width + 80;
         }
     }
 
     // ===== The graph =====
 
     private void DrawGraph( AvfxFile file, EffectLinks links ) {
+        var before = Area;
         (Corner, Area) = (ImGui.GetCursorScreenPos(), Vector2.Max( ImGui.GetContentRegionAvail(), new Vector2( 50 ) ));
+        if( Gui.Modern && Vector2.Distance( before, Area ) > 80 ) Fit = true; // its dock was resized
         ImGui.InvisibleButton( "##canvas", Area, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight | ImGuiButtonFlags.MouseButtonMiddle );
         var hovered = ImGui.IsItemHovered();
         var held = ImGui.IsItemActive();
@@ -169,7 +187,7 @@ internal sealed unsafe class NodeGraphWindow( EffectSelection selection ) {
         var mouse = ImGui.GetMousePos();
         if( Fit && Boxes.Count > 0 ) {
             Vector2 low = Boxes.Select( b => b.Position ).Aggregate( Vector2.Min ), high = Boxes.Select( b => b.Position + b.Size ).Aggregate( Vector2.Max );
-            Zoom = Math.Clamp( MathF.Min( Area.X / ( high.X - low.X + 60 ), Area.Y / ( high.Y - low.Y + 60 ) ), 0.25f, 1.2f );
+            Zoom = Math.Clamp( MathF.Min( Area.X / ( high.X - low.X + 60 ), Area.Y / ( high.Y - low.Y + 60 ) ), 0.12f, 1.2f );
             Pan = ( Area / Zoom - ( high - low ) ) / 2 - low;
             Fit = false;
         }
@@ -199,6 +217,7 @@ internal sealed unsafe class NodeGraphWindow( EffectSelection selection ) {
         Interact( draw, file, links, curves, mouse, hovered, held );
         draw.PopClipRect();
         AddMenu( links );
+        Menu.Draw( () => Boxes.Select( b => b.Node ), () => MoreMenu( links ) );
     }
 
     private void Curve( ImDrawListPtr draw, Vector2 a, Vector2 b, uint color, float width ) {
@@ -222,11 +241,11 @@ internal sealed unsafe class NodeGraphWindow( EffectSelection selection ) {
         draw.AddRectFilled( a, b, off ? 0xFF2A2827 : 0xFF383533, rounding );
         draw.AddRectFilled( a, new Vector2( b.X, a.Y + Header * Zoom ), off ? 0xFF454545 : box.Node.GraphColor | 0xFF000000, rounding, ImDrawFlags.RoundCornersTop );
         if( selection.Has( box.Node ) ) draw.AddRect( a, b, box.Node == selection.Active ? 0xFF9CD4FF : Orange, rounding, ImDrawFlags.None, 2 );
-        Text( draw, a + new Vector2( 9, 5 ) * Zoom, off ? Grey : White, box.Node.GetText(), Width - 14 );
+        Text( draw, a + new Vector2( 9, 5 ) * Zoom, off ? Grey : White, EffectSelection.NameOf( box.Node ), Width - 14 );
         for( var i = 0; i < box.Slots.Count; i++ ) {
             var pin = ToScreen( box.Output( i ) );
             var used = box.Slots[i].Links.Count > 0;
-            Text( draw, new Vector2( a.X + 10 * Zoom, pin.Y - 8 * Zoom ), used ? 0xFFE0E0E0 : Grey, box.Slots[i].Name, Width - 24 );
+            Text( draw, new Vector2( a.X + 10 * Zoom, pin.Y - 8 * Zoom ), used ? 0xFFE0E0E0 : Grey, Gui.Name( box.Slots[i].Name ), Width - 24 );
             if( used ) draw.AddCircleFilled( pin, 5 * Zoom, Orange ); else draw.AddCircle( pin, 5 * Zoom, Grey, 0, 1.5f );
         }
         if( box.Node is not AvfxScheduler ) draw.AddCircleFilled( ToScreen( box.Input ), 5 * Zoom, 0xFFD0D0D0 );
@@ -286,13 +305,25 @@ internal sealed unsafe class NodeGraphWindow( EffectSelection selection ) {
             if( !ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) {
                 Pulling = null;
                 if( fits ) {
-                    selection.Say( links.Connect( source.Node, target!.Node, pull.Slot ) ? "已连接 Connected" : "已经连着了 Already connected" );
+                    selection.Say( links.Connect( source.Node, target!.Node, pull.Slot ) ? "已连接¦Connected" : "已经连着了¦Already connected" );
                     selection.Touch();
                 }
-                else if( target == null && hovered ) { Adding = (source.Node, pull.Slot, at); ImGui.OpenPopup( "##add" ); }
-                else if( target != null && target != source ) selection.Say( "这两种节点不能这样连 / These do not connect" );
+                else if( target == null && hovered ) { Adding = (source.Node, pull.Slot, at); Gui.OpenPopup( "##add" ); }
+                else if( target != null && target != source ) selection.Say( "这两种节点不能这样连¦These do not connect" );
             }
             return;
+        }
+        if( hovered && !io.KeyCtrl && CutFrom == null && ImGui.IsMouseClicked( ImGuiMouseButton.Right ) ) RightFrom = mouse;
+        if( RightFrom is { } pressed && ImGui.IsMouseReleased( ImGuiMouseButton.Right ) ) {
+            RightFrom = null;
+            if( Vector2.Distance( pressed, mouse ) <= 4 ) {
+                var clicked = BoxAt( at );
+                // A link counts when the mouse is within a few pixels of it.
+                Wire = clicked != null ? null : curves.Where( c => Crosses( mouse - new Vector2( 6 ), mouse + new Vector2( 6 ), c.A, c.B ) || Crosses( mouse + new Vector2( -6, 6 ), mouse + new Vector2( 6, -6 ), c.A, c.B ) ).Select( c => c.Cut ).FirstOrDefault();
+                Over = clicked?.Node;
+                Adding = (null, null, at);
+                Menu.Open( clicked == null ? [] : [clicked.Node] );
+            }
         }
         // Ctrl + right drag cuts links, as in Blender.
         if( hovered && io.KeyCtrl && ImGui.IsMouseClicked( ImGuiMouseButton.Right ) ) CutFrom = mouse;
@@ -301,7 +332,7 @@ internal sealed unsafe class NodeGraphWindow( EffectSelection selection ) {
             if( !ImGui.IsMouseDown( ImGuiMouseButton.Right ) ) {
                 var cut = curves.Where( c => Crosses( knife, mouse, c.A, c.B ) ).Select( c => c.Cut ).ToList();
                 links.Cut( cut );
-                if( cut.Count > 0 ) { selection.Say( $"剪断 {cut.Count} 条 / Cut" ); selection.Touch(); }
+                if( cut.Count > 0 ) { selection.Say( $"剪断 {cut.Count} 条¦Cut {cut.Count}" ); selection.Touch(); }
                 CutFrom = null;
             }
             return;
@@ -309,13 +340,13 @@ internal sealed unsafe class NodeGraphWindow( EffectSelection selection ) {
 
         if( !ImGui.IsWindowFocused( ImGuiFocusedFlags.RootAndChildWindows ) || io.WantTextInput || !hovered ) return;
         if( selection.HandleKeys( () => Boxes.Select( b => b.Node ), out var duplicated ) ) { if( duplicated ) PlaceCopies( at ); }
-        else if( EffectSelection.Key( ImGuiKey.A, shift: true ) ) { Adding = (null, null, at); ImGui.OpenPopup( "##add" ); }
+        else if( EffectSelection.Key( ImGuiKey.A, shift: true ) ) { Adding = (null, null, at); Gui.OpenPopup( "##add" ); }
         else if( EffectSelection.Key( ImGuiKey.G ) ) Grab( at );
         else if( EffectSelection.Key( ImGuiKey.Home ) ) Fit = true;
         else if( EffectSelection.Key( ImGuiKey.F ) && selection.Nodes.Count == 2 ) {
             // Joins the two selected, whichever way round fits.
             var (a, b) = (selection.Nodes[0], selection.Nodes[1]);
-            selection.Say( links.Connect( a, b ) || links.Connect( b, a ) ? "已连接 Connected" : "连不上 These do not connect" );
+            selection.Say( links.Connect( a, b ) || links.Connect( b, a ) ? "已连接¦Connected" : "连不上¦These do not connect" );
             selection.Touch();
         }
     }
@@ -345,9 +376,11 @@ internal sealed unsafe class NodeGraphWindow( EffectSelection selection ) {
     }
 
     private void AddMenu( EffectLinks links ) {
+        if( OpenAdd ) Gui.OpenPopup( "##add" );
+        OpenAdd = false;
         if( !ImGui.BeginPopup( "##add" ) ) return;
-        ImGui.TextDisabled( Adding.Slot ?? "添加节点 Add node" );
-        if( Adding.From == null && ImGui.Selectable( "一组完整粒子 Emitter with particle" ) ) {
+        Gui.TextDisabled( Adding.Slot ?? "添加节点¦Add node" );
+        if( Adding.From == null && Gui.Selectable( "一组完整粒子¦Emitter with particle" ) ) {
             selection.Set( [links.CreateSet()] );
             selection.Touch();
             Places.Clear();
@@ -356,14 +389,51 @@ internal sealed unsafe class NodeGraphWindow( EffectSelection selection ) {
         var fits = Adding.From == null ? null : links.Slots( Adding.From ).FirstOrDefault( s => s.Name == Adding.Slot );
         foreach( var (kind, label) in Kinds ) {
             if( fits != null && !Fits( fits, kind ) ) continue;
-            if( ImGui.Selectable( label ) ) Add( links.Create( kind, Adding.From, Adding.Slot ) );
+            if( Gui.Selectable( label ) ) Add( links.Create( kind, Adding.From, Adding.Slot ) );
         }
         ImGui.EndPopup();
+    }
 
-        void Add( AvfxNode node ) {
-            Places[node] = Free( Adding.At, new Vector2( Width, 100 ) );
-            selection.Set( [node] );
-            selection.Touch();
+    private void Add( AvfxNode node ) {
+        Places[node] = Free( Adding.At, new Vector2( Width, 100 ) );
+        selection.Set( [node] );
+        selection.Touch();
+    }
+
+    private Vector2? RightFrom;
+    private Action? Wire;   // the link under the menu
+    private AvfxNode? Over; // the node under it
+
+    /// <summary>The right-click menu's part about nodes and links.</summary>
+    private void MoreMenu( EffectLinks links ) {
+        ImGui.Separator();
+        if( Wire != null && Gui.MenuItem( "断开这条连线¦Cut this link" ) ) { links.Cut( [Wire] ); selection.Touch(); }
+        if( Over != null && Boxes.FirstOrDefault( b => b.Node == Over ) is { } box ) {
+            var slots = links.Slots( Over ).ToList();
+            if( slots.Count > 0 && Gui.BeginMenu( "添加并连接¦Add connected" ) ) {
+                foreach( var slot in slots ) foreach( var (kind, label) in Kinds ) if( Fits( slot, kind ) && Gui.MenuItem( $"{Gui.Name( slot.Name )}##{label}" ) ) {
+                    Adding.At = box.Position + new Vector2( Width + 70, 0 );
+                    Add( links.Create( kind, Over, slot.Name ) );
+                }
+                ImGui.EndMenu();
+            }
+            if( Gui.BeginMenu( "断开¦Disconnect" ) ) {
+                var after = slots.SelectMany( s => s.Links ).ToList();
+                var before = Boxes.SelectMany( b => b.Slots ).SelectMany( s => s.Links ).Where( l => l.To == Over ).ToList();
+                if( Gui.MenuItem( "它用到的¦From what it uses", "", false, after.Count > 0 ) ) links.Cut( after.Select( l => l.Cut ) );
+                if( Gui.MenuItem( "用到它的¦From what uses it", "", false, before.Count > 0 ) ) links.Cut( before.Select( l => l.Cut ) );
+                ImGui.EndMenu();
+            }
+            if( Gui.MenuItem( "连接选中的两个¦Join the two selected", "F", false, selection.Nodes.Count == 2 ) ) selection.Say( links.Connect( selection.Nodes[0], selection.Nodes[1] ) || links.Connect( selection.Nodes[1], selection.Nodes[0] ) ? "已连接¦Connected" : "连不上¦These do not connect" );
+        }
+        else {
+            if( Gui.BeginMenu( "添加节点¦Add node" ) ) {
+                if( Gui.MenuItem( "一组完整粒子¦Emitter with particle" ) ) { Add( links.CreateSet() ); Places.Clear(); Fit = true; }
+                foreach( var (kind, label) in Kinds ) if( Gui.MenuItem( label ) ) Add( links.Create( kind ) );
+                ImGui.EndMenu();
+            }
+            if( Gui.MenuItem( "整理¦Arrange" ) ) { Places.Clear(); Fit = true; }
+            if( Gui.MenuItem( "显示全部¦Fit", "Home" ) ) Fit = true;
         }
     }
 

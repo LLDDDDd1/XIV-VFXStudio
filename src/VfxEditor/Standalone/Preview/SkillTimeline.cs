@@ -195,8 +195,14 @@ namespace VfxEditor.Standalone.Preview {
             }
         }
 
-        private static byte[] Read( string path ) => EffectMod.Resolve( path ) is { } file ? File.ReadAllBytes( file )
-            : Dalamud.GameFileExists( path ) ? Dalamud.DataManager.GetFile( path ).Data : null;
+        /// <summary>A .pap open in the editor, by game path, so that a skill shows its edits.</summary>
+        public static Func<string, byte[]> Editing;
+
+        private static byte[] Read( string path ) => Editing?.Invoke( path ) ?? ( EffectMod.Resolve( path ) is { } file ? File.ReadAllBytes( file )
+            : Dalamud.GameFileExists( path ) ? Dalamud.DataManager.GetFile( path ).Data : null );
+
+        /// <summary>The .pap a motion of this skill comes from.</summary>
+        public string PapOf( Motion motion ) => Paps.FirstOrDefault( p => p.Value?.Clips.Contains( motion.Clip ) == true ).Key;
 
         private PapClips Pap( string path ) {
             if( Paps.TryGetValue( path, out var pap ) ) return pap;

@@ -132,7 +132,7 @@ namespace VfxEditor.AvfxFormat {
             if( IsColor ) DrawColor( editor );
             else {
                 var data = Converted;
-                if( ImGui.InputFloat3( UiText.Label( "Value" ), ref data ) ) {
+                if( Standalone.Editor.Scrub.Float3( UiText.Label( "Value" ), ref data ) /* standalone: dragged */ ) {
                     CommandManager.Add( new CompoundCommand( [
                         new ParsedSimpleCommand<Vector3>( Data, new Vector3( data.X, data.Y,(float)Curve.ToRadians( data.Z ) )  )
                     ], onChangeAction: editor.OnUpdate ) );

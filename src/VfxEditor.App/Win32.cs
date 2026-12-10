@@ -6,14 +6,64 @@ namespace VfxEditor.App;
 internal static unsafe partial class Win32 {
     [DllImport( "imm32.dll" )]
     private static extern bool ImmAssociateContextEx( nint window, nint context, uint flags );
-    private static bool? InputMethod;
+    private static readonly Dictionary<nint, bool> InputMethod = [];
 
     /// <summary>Input methods (Chinese, Japanese…) swallow letter keys, so they are only on while text is being typed.</summary>
     public static void UseInputMethod( nint window, bool on ) {
-        if( InputMethod == on ) return;
-        InputMethod = on;
+        if( InputMethod.TryGetValue( window, out var now ) && now == on ) return;
+        InputMethod[window] = on;
         ImmAssociateContextEx( window, 0, on ? 0x10u : 0u ); // IACE_DEFAULT brings the window's own back
     }
+
+    [DllImport( "user32.dll", EntryPoint = "SetWindowLongPtrW" )]
+    private static extern nint SetWindowLongPtr( nint window, int index, nint value );
+    [DllImport( "user32.dll", EntryPoint = "CallWindowProcW" )]
+    private static extern nint CallWindowProc( nint proc, nint window, uint message, nuint wParam, nint lParam );
+    private static readonly Dictionary<nint, nint> Before = [];
+    private static readonly WndProc Typing = ( window, message, wParam, lParam ) => {
+        if( message is 0x102 or 0x286 ) { // WM_CHAR, WM_IME_CHAR
+            Hexa.NET.ImGui.ImGui.GetIO().AddInputCharacterUTF16( ( ushort )wParam );
+            return 0;
+        }
+        var before = Before[window];
+        if( message == 0x82 ) Before.Remove( window ); // WM_NCDESTROY
+        return CallWindowProc( before, window, message, wParam, lParam );
+    };
+
+    /// <summary>ImGui's own windows take text one byte at a time, which breaks Chinese: they get whole characters here.</summary>
+    public static void TakeText( nint window ) {
+        if( window == 0 || Before.ContainsKey( window ) ) return;
+        Before[window] = GetWindowLongPtr( window, -4 );
+        Before[window] = SetWindowLongPtr( window, -4, Marshal.GetFunctionPointerForDelegate( Typing ) );
+    }
+
+    [DllImport( "user32.dll", EntryPoint = "GetWindowLongPtrW" )]
+    private static extern nint GetWindowLongPtr( nint window, int index );
+
+    [DllImport( "dwmapi.dll" )]
+    private static extern int DwmSetWindowAttribute( nint window, int attribute, ref int value, int size );
+    private static readonly HashSet<nint> Dark = [];
+    [DllImport( "user32.dll" )]
+    private static extern nint SendMessage( nint window, uint message, nint wParam, nint lParam );
+    [DllImport( "user32.dll" )]
+    private static extern bool IsWindow( nint window );
+
+    public static void DarkTitle( nint window ) {
+        if( window == 0 || !Dark.Add( window ) ) return;
+        Dark.RemoveWhere( w => !IsWindow( w ) );
+        foreach( var gone in InputMethod.Keys.Where( w => !IsWindow( w ) ).ToList() ) InputMethod.Remove( gone );
+        var on = 1;
+        if( DwmSetWindowAttribute( window, 20, ref on, 4 ) != 0 ) DwmSetWindowAttribute( window, 19, ref on, 4 ); // its number before Windows 10 2004
+        // A title that is on screen already is only painted anew when it changes between active and not.
+        var front = GetForegroundWindow() == window;
+        SendMessage( window, 0x86, front ? 0 : 1, 0 );
+        SendMessage( window, 0x86, front ? 1 : 0, 0 );
+    }
+
+    [DllImport( "user32.dll" )]
+    private static extern uint GetWindowThreadProcessId( nint window, out uint process );
+
+    public static bool Ours( nint window ) => window != 0 && GetWindowThreadProcessId( window, out var process ) != 0 && process == ( uint )Environment.ProcessId;
 
     public delegate nint WndProc( nint hWnd, uint msg, nuint wParam, nint lParam );
 

@@ -10,5 +10,16 @@ foreach ($list in 'common_vfx', 'common_tmb', 'common_shpk', 'common_uld') {
     Write-Host "== round-trip $list"
     & $vfx roundtrip --list "$bin\Files\$list" | Select-Object -Last 6
 }
+Write-Host '== circle movement'
+& $vfx circle-check | Select-Object -Last 2
+if ($LASTEXITCODE -ne 0) { throw 'circle-check failed' }
+Write-Host '== pose written into a .pap'
+foreach ($pap in 'chara/human/c0101/animation/a0001/bt_common/emote/joy.pap', 'chara/human/c0101/animation/a0001/bt_common/resident/idle.pap') {
+    & $vfx pose-check $pap | Select-Object -Last 1
+    if ($LASTEXITCODE -ne 0) { throw "pose-check $pap failed" }
+}
+Write-Host '== solo in the preview'
+& $vfx solo-check vfx/action/mgc_stone1/eff/mgc_ston1t0h.avfx | Select-Object -Last 1
+if ($LASTEXITCODE -ne 0) { throw 'solo-check failed' }
 Write-Host '== MCP smoke test'
 dotnet run --project "$root\tests\VfxEditor.McpSmoke" --no-build -- $vfx

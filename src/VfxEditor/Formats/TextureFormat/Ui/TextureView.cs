@@ -103,6 +103,7 @@ namespace VfxEditor.Formats.TextureFormat.Ui {
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 2 );
 
             if( !Items.Contains( Selected ) ) ClearSelected();
+            if( Selected == null && Items.Count > 0 && Standalone.Gui.Modern ) Selected = Items[0]; // standalone: shown at once
 
             base.Draw();
         }

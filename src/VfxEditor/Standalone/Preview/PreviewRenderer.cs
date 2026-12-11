@@ -307,6 +307,67 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
 
         private readonly List<Vertex> Vertices = [];
 
+        // ===== Outlines of what is selected =====
+
+        /// <summary>Particles of these nodes get their outline worked out as they are drawn.</summary>
+        public readonly HashSet<VfxEditor.AvfxFormat.AvfxNode> Outline = new( ReferenceEqualityComparer.Instance );
+        /// <summary>The outline of each such particle drawn last: its node, and the hull around it on the image (0..1, y down).</summary>
+        public readonly List<(VfxEditor.AvfxFormat.AvfxNode Node, NVector2[] Hull)> Outlines = [];
+
+        /// <summary>The first texture's alpha mask, when the particle's look comes from it; null to outline the whole shape.</summary>
+        private static byte[] MaskOf( ParticleState p, List<VfxEditor.AvfxFormat.AvfxTexture> textures ) {
+            var layer = p.Layers[0];
+            if( !layer.On || layer.ScreenCopy || layer.Texture < 0 || layer.Texture >= textures.Count ) return null;
+            try { return ( Plugin.TextureManager?.GetTexture( textures[layer.Texture].Path.Value ) as TexturePreview )?.AlphaMask; }
+            catch( Exception ) { return null; }
+        }
+
+        private void Collect( VfxEditor.AvfxFormat.AvfxNode node, int from, NMatrix viewProj, byte[] mask ) {
+            if( Outlines.Count >= 400 ) return;
+            var count = Vertices.Count - from;
+            if( count < 2 ) return;
+            var points = new List<NVector2>();
+            bool Add( NVector3 position ) {
+                var v = NVector4.Transform( new NVector4( position, 1 ), viewProj );
+                if( v.W < 0.05f ) return false; // reaches behind the camera: no outline rather than a wrong one
+                points.Add( new( ( v.X / v.W + 1 ) / 2, ( 1 - v.Y / v.W ) / 2 ) );
+                return true;
+            }
+            // Where the picture is seen: points across each triangle whose texture is opaque enough there
+            if( mask != null && count % 3 == 0 && count <= 3 * 400 ) {
+                const int n = 10;
+                var size = TexturePreview.MaskSize;
+                for( var t = from; t + 2 < Vertices.Count; t += 3 ) {
+                    var (a, b, c) = (Vertices[t], Vertices[t + 1], Vertices[t + 2]);
+                    for( var i = 0; i <= n; i++ ) for( var j = 0; i + j <= n; j++ ) {
+                        float u = i / ( float )n, w = j / ( float )n, r = 1 - u - w;
+                        var uv = a.Uv.A * r + b.Uv.A * u + c.Uv.A * w;
+                        var x = ( int )( ( uv.X - MathF.Floor( uv.X ) ) * size ) % size;
+                        var y = ( int )( ( uv.Y - MathF.Floor( uv.Y ) ) * size ) % size;
+                        if( mask[y * size + x] < 40 ) continue;
+                        if( !Add( a.Position * r + b.Position * u + c.Position * w ) ) return;
+                    }
+                }
+                if( points.Count >= 3 ) { Outlines.Add( (node, Hull( points )) ); return; }
+                points.Clear(); // nothing seen: the shape after all
+            }
+            var step = Math.Max( 1, count / 1500 ); // big models: a sample of their vertices is plenty
+            for( var i = from; i < Vertices.Count; i += step ) if( !Add( Vertices[i].Position ) ) return;
+            Outlines.Add( (node, Hull( points )) );
+        }
+
+        /// <summary>The convex hull, by Andrew's monotone chain.</summary>
+        private static NVector2[] Hull( List<NVector2> points ) {
+            points.Sort( ( a, b ) => a.X != b.X ? a.X.CompareTo( b.X ) : a.Y.CompareTo( b.Y ) );
+            if( points.Count < 3 ) return [.. points];
+            static float Cross( NVector2 o, NVector2 a, NVector2 b ) => ( a.X - o.X ) * ( b.Y - o.Y ) - ( a.Y - o.Y ) * ( b.X - o.X );
+            var hull = new NVector2[points.Count * 2];
+            var k = 0;
+            foreach( var p in points ) { while( k >= 2 && Cross( hull[k - 2], hull[k - 1], p ) <= 0 ) k--; hull[k++] = p; }
+            for( int i = points.Count - 2, lower = k + 1; i >= 0; i-- ) { var p = points[i]; while( k >= lower && Cross( hull[k - 2], hull[k - 1], p ) <= 0 ) k--; hull[k++] = p; }
+            return hull[..Math.Max( 1, k - 1 )];
+        }
+
         public PreviewRenderer( Device device ) {
             Device = device;
             Ctx = device.ImmediateContext;
@@ -429,6 +490,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
 
         /// <summary>Renders several effects (a whole skill) in one scene.</summary>
         public void Render( IReadOnlyList<AvfxRuntime> runtimes, PreviewScene scene, OrbitCamera camera ) {
+            Outlines.Clear();
             if( ColorTexture == null ) Resize( 640, 480 );
             var view = camera.View;
             if( ShowCamera ) foreach( var runtime in runtimes ) view *= runtime.Shake( camera.Eye );
@@ -449,7 +511,9 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             if( ShowGround ) DrawGround( viewProj );
             if( ShowGrid ) DrawGrid( viewProj );
             var lights = runtimes.SelectMany( r => r.Lights() ).OrderByDescending( l => l.Color.Length() ).Take( MaxLights ).ToList();
+            var characters = FrameProfile.Now;
             if( ShowCharacters && scene != null ) DrawCharacters( viewProj, scene, lights );
+            FrameProfile.Add( "      characters", characters );
             var around = Pack( lights );
             Ctx.UpdateSubresource( ref around, LightBuffer );
             Ctx.PixelShader.SetConstantBuffer( 1, LightBuffer );
@@ -462,7 +526,9 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             Ctx.PixelShader.SetShaderResource( 9, BehindSrv );
             Ctx.PixelShader.SetSampler( 9, Samplers[4] );
             Ctx.PixelShader.SetSampler( 7, Samplers[4] );
+            var particles = FrameProfile.Now;
             foreach( var runtime in runtimes ) DrawnParticles += DrawParticles( runtime, camera, viewProj );
+            FrameProfile.Add( "      particles", particles );
             foreach( var slot in new[] { 5, 9 } ) Ctx.PixelShader.SetShaderResource( slot, null );
 
             Ctx.OutputMerger.SetRenderTargets( ColorView );
@@ -591,7 +657,9 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 while( batchEnd < visible.Count && ( batchEnd == batchStart || !first.Special && !visible[batchEnd].Special ) && visible[batchEnd].Layers.AsSpan().SequenceEqual( first.Layers ) && visible[batchEnd].Distortion == first.Distortion
                     && visible[batchEnd].Distorted == first.Distorted && visible[batchEnd].SoftRange == first.SoftRange && visible[batchEnd].Mode == first.Mode
                     && visible[batchEnd].DepthTest == first.DepthTest && visible[batchEnd].DepthWrite == first.DepthWrite && visible[batchEnd].IsBillboard == first.IsBillboard ) {
+                    var before = Vertices.Count;
                     AddGeometry( visible[batchEnd], right, up, eye, models, runtime.Scene );
+                    if( Outline.Count > 0 && visible[batchEnd].Node is { } drawn && Outline.Contains( drawn ) ) Collect( drawn, before, viewProj, MaskOf( visible[batchEnd], textures ) );
                     batchEnd++;
                 }
 
@@ -976,11 +1044,16 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 }
                 return vertex;
             }
+            // Each vertex once (they are shared by several triangles), then the triangles take them by index
+            if( ModelScratch.Length < vertices.Count ) ModelScratch = new Vertex[vertices.Count * 2];
+            for( var i = 0; i < vertices.Count; i++ ) ModelScratch[i] = Make( i );
             foreach( var tri in model.Indexes.Indexes ) {
                 if( tri.I1 >= vertices.Count || tri.I2 >= vertices.Count || tri.I3 >= vertices.Count ) continue;
-                Vertices.Add( Make( tri.I1 ) ); Vertices.Add( Make( tri.I2 ) ); Vertices.Add( Make( tri.I3 ) );
+                Vertices.Add( ModelScratch[tri.I1] ); Vertices.Add( ModelScratch[tri.I2] ); Vertices.Add( ModelScratch[tri.I3] );
             }
         }
+
+        private Vertex[] ModelScratch = [];
 
         private readonly Dictionary<CharacterModel, Buffer> Meshes = [];
 

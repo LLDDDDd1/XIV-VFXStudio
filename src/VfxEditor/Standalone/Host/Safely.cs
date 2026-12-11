@@ -11,6 +11,7 @@ namespace VfxEditor.Standalone {
         public static void Draw( string where, Action draw ) {
             ImGuiErrorRecoveryState state = default;
             ImGuiP.ErrorRecoveryStoreState( ref state );
+            var start = FrameProfile.Now;
             try { draw(); }
             catch( Exception e ) {
                 // Whatever was begun in there and not ended.
@@ -28,6 +29,7 @@ namespace VfxEditor.Standalone {
                 over.AddRectFilled( at, at + new System.Numerics.Vector2( ImGui.GetWindowSize().X, line ), 0xFF202090 );
                 over.AddText( at + new System.Numerics.Vector2( 8, line * 0.15f ), 0xFFFFFFFF, text );
             }
+            finally { FrameProfile.Add( where, start ); }
         }
     }
 }

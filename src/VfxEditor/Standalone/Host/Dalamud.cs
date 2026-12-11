@@ -1,3 +1,4 @@
+using System.Linq;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Textures.TextureWraps;
@@ -68,6 +69,17 @@ namespace VfxEditor {
                 PanicOnSheetChecksumMismatch = false,
                 CacheFileResources = true,
             } );
+            // The client decides the language, not the folder's name: CN installs carry Chinese sheets only, global ones none
+            // (a CN install renamed to an English path used to be read as English, and every sheet came back empty).
+            try {
+                var offered = GameData.GetFile<Lumina.Data.Files.Excel.ExcelHeaderFile>( "exd/stain.exh" )?.Languages;
+                if( offered != null && offered.Length > 0 && !offered.Contains( language ) ) {
+                    var chosen = new[] { Language.ChineseSimplified, Language.English, Language.Japanese }.FirstOrDefault( offered.Contains, offered[0] );
+                    Language = chosen;
+                    GameData.Options.DefaultExcelLanguage = chosen;
+                }
+            }
+            catch( Exception ) { }
         }
 
         public ExcelModule Excel => GameData.Excel;

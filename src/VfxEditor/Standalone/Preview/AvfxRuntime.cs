@@ -98,6 +98,38 @@ namespace VfxEditor.Standalone.Preview {
     /// This is an approximation of the game's behaviour, not a reimplementation of it.
     /// </summary>
     public sealed partial class AvfxRuntime {
+        /// <summary>Rows of timelines played alone in the preview (the timeline panel's solo switch); empty plays them all.</summary>
+        public static readonly HashSet<AvfxTimelineItem> Soloed = new( ReferenceEqualityComparer.Instance );
+        /// <summary>
+        /// The outliner's solo: when it has nodes, the emitters and particles of that effect that are not among them are not made
+        /// in the preview. It holds what was soloed, what that makes, and the emitters that lead to it.
+        /// </summary>
+        public static readonly HashSet<AvfxNode> SoloNodes = new( ReferenceEqualityComparer.Instance );
+        public static AvfxFile SoloFile;
+        /// <summary>Solos nodes of an effect (none unsolos): they, what they make, and the emitters that lead to them.</summary>
+        public static void SetSolo( AvfxFile file, IEnumerable<AvfxNode> nodes ) {
+            SoloNodes.Clear();
+            SoloFile = file;
+            var soloed = nodes.Where( n => file != null && n.File == file ).ToList();
+            if( soloed.Count == 0 ) return;
+            void Down( AvfxNode node, int depth ) {
+                if( depth > 12 || !SoloNodes.Add( node ) ) return;
+                if( node is AvfxTimeline t ) foreach( var item in t.Items ) if( item.EmitterSelect.Selected is { } e ) Down( e, depth + 1 );
+                if( node is AvfxEmitter emitter ) {
+                    foreach( var item in emitter.Particles ) if( item.ParticleSelect.Selected is { } p ) Down( p, depth + 1 );
+                    foreach( var item in emitter.Emitters ) if( item.EmitterSelect.Selected is { } c ) Down( c, depth + 1 );
+                }
+            }
+            void Up( AvfxNode node, int depth ) {
+                if( depth > 12 ) return;
+                foreach( var emitter in file.Main.Emitters )
+                    if( emitter.Particles.Any( i => i.ParticleSelect.Selected == node ) || emitter.Emitters.Any( i => i.EmitterSelect.Selected == node ) ) { SoloNodes.Add( emitter ); Up( emitter, depth + 1 ); }
+            }
+            foreach( var node in soloed ) { Down( node, 0 ); Up( node, 0 ); }
+        }
+
+        private static bool SoloHides( AvfxNode node ) => SoloNodes.Count > 0 && node.File == SoloFile && !SoloNodes.Contains( node );
+
         public const int MaxParticles = 20000;
         public const int MaxEmitters = 2000;
 
@@ -234,6 +266,7 @@ namespace VfxEditor.Standalone.Preview {
             for( var i = 0; i < items.Count; i++ ) {
                 var item = items[i];
                 if( item.Enabled.IsAssigned() && item.Enabled.Value == false ) continue;
+                if( Soloed.Count > 0 && !Soloed.Contains( item ) && Soloed.Any( o => o.Timeline.File == node.File ) ) continue; // solo within this effect only
                 var start = item.StartTime.Value;
                 var end = item.EndTime.Value;
                 lastEnd = Math.Max( lastEnd, end < 0 && HasDirect( main, item ) ? int.MaxValue / 2 : end ); // lights without an end stay on

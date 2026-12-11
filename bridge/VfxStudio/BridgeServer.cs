@@ -2,7 +2,7 @@ using System.IO.Pipes;
 using System.Text;
 using System.Text.Json.Nodes;
 
-namespace VfxBridge;
+namespace VfxStudio;
 
 /// <summary>
 /// One JSON request per line over a named pipe, one JSON reply per line. Only programs of the same Windows user can connect.

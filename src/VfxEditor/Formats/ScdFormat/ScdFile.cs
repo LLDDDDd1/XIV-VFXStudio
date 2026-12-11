@@ -94,6 +94,7 @@ namespace VfxEditor.ScdFormat {
             if( !tabItem ) return;
 
             using var _ = ImRaii.PushId( "Audio" );
+            if( Standalone.Gui.Modern ) { Standalone.ScdQuick.Draw( this ); ImGui.Spacing(); } // standalone: replacing in a click
 
             if( ImGui.CollapsingHeader( UiText.Label( "Settings" ) ) ) {
                 using var indent = ImRaii.PushIndent( 10f );

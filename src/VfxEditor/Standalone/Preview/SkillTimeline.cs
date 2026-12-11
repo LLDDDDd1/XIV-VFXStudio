@@ -33,6 +33,14 @@ namespace VfxEditor.Standalone.Preview {
         private readonly List<(float Start, int State)> SummonPlaces = [];
         private readonly List<(float Start, string Clip)> SummonMoves = [];
         public readonly List<string> Notes = [];
+        /// <summary>Where each event of the skill's own timeline is in it (actor, track, entry), so it can be moved there.</summary>
+        private readonly Dictionary<object, (int Actor, int Track, int Entry)> Places = new( ReferenceEqualityComparer.Instance );
+        private readonly Dictionary<int, (int Actor, int Track, int Entry)> SoundPlaces = [];
+
+        /// <summary>Where an event of the skill's own timeline is in it, or null for events of the animations' timelines.</summary>
+        public (int Actor, int Track, int Entry)? PlaceOf( object item ) =>
+            item is ValueTuple<float, string, int> sound ? Sounds.IndexOf( sound ) is var i && SoundPlaces.TryGetValue( i, out var heard ) ? heard : null
+            : Places.TryGetValue( item, out var place ) ? place : null;
         public float Length { get; private set; }
         /// <summary>Animation folder of the weapon it is performed with (bt_2kt_emp, …), or null.</summary>
         public string Weapon => WeaponMounts.FolderOf( Key );
@@ -45,7 +53,7 @@ namespace VfxEditor.Standalone.Preview {
         public static bool IsSkill( string path ) => path.StartsWith( "chara/action/", StringComparison.OrdinalIgnoreCase ) && path.EndsWith( ".tmb", StringComparison.OrdinalIgnoreCase );
 
         public static SkillTimeline Load( string tmbPath, string race ) {
-            var data = FormatRegistry.ReadBytes( tmbPath, out _ );
+            var data = Editing?.Invoke( tmbPath ) ?? FormatRegistry.ReadBytes( tmbPath, out _ );
             var tmb = new TmbFile( new BinaryReader( new MemoryStream( data ) ), false );
             var key = tmbPath.Replace( '\\', '/' );
             var at = key.IndexOf( "chara/action/", StringComparison.OrdinalIgnoreCase );
@@ -99,11 +107,12 @@ namespace VfxEditor.Standalone.Preview {
 
         /// <summary>Adds a timeline's events: frames [from, to) of it, starting at a skill frame and running at a speed.</summary>
         private void Add( TmbFile tmb, float start, float from, float to, float speed, string source, int depth ) {
-            for( var a = 0; a < tmb.Actors.Count; a++ ) {
-                foreach( var entry in tmb.Actors[a].Tracks.SelectMany( t => t.Entries ) ) {
+            for( var a = 0; a < tmb.Actors.Count; a++ ) for( var t = 0; t < tmb.Actors[a].Tracks.Count; t++ ) for( var e = 0; e < tmb.Actors[a].Tracks[t].Entries.Count; e++ ) {
+                    var entry = tmb.Actors[a].Tracks[t].Entries[e];
                     float time = Value<short>( entry, "Time" );
                     if( time < from || time >= to ) continue;
                     var at = start + ( time - from ) / speed;
+                    var (motions, effects, sounds, summons, faces) = (Motions.Count, Effects.Count, Sounds.Count, Summons.Count, Faces.Count);
                     switch( entry ) {
                         case C010: AddMotion( entry, at, depth ); break;
                         case C012:
@@ -131,7 +140,13 @@ namespace VfxEditor.Standalone.Preview {
                                 Vector3.One, Vector3.Zero, Vector3.Zero, Vector4.One, source, a ) );
                             break;
                     }
-                }
+                    if( depth > 0 ) continue;
+                    var place = (a, t, e);
+                    if( Motions.Count > motions ) Places.TryAdd( Motions[^1], place );
+                    if( Effects.Count > effects ) Places.TryAdd( Effects[^1], place );
+                    if( Sounds.Count > sounds ) SoundPlaces[Sounds.Count - 1] = place;
+                    if( Summons.Count > summons ) Places.TryAdd( Summons[^1], place );
+                    if( Faces.Count > faces ) Places.TryAdd( Faces[^1], place );
             }
         }
 
@@ -172,6 +187,7 @@ namespace VfxEditor.Standalone.Preview {
                 if( SummonPlaces.Any( p => During( p.Start ) ) ) s = s with { State = SummonPlaces.First( p => During( p.Start ) ).State };
                 if( SummonMoves.FirstOrDefault( m => During( m.Start ) ) is { Clip: not null } move && Pap( $"{s.Model[..18]}/animation/a0001/wp_common/resident/weapon.pap" )?.Clips.FirstOrDefault( c => c.Name == move.Clip ) is { } clip )
                     s.Movement = (Math.Max( move.Start, s.Start ), clip.Animation);
+                if( !ReferenceEquals( s, Summons[i] ) && Places.Remove( Summons[i], out var place ) ) Places[s] = place;
                 Summons[i] = s;
             }
         }

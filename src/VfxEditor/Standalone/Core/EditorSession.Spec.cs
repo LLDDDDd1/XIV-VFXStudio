@@ -95,6 +95,8 @@ namespace VfxEditor.Standalone.Core {
 
         private void Set( string id, string path, JsonNode value ) => Data( Set( id, new JsonObject { ["path"] = path + ".Value", ["value"] = value } ) );
 
+        private const int PerTimeline = 24;
+
         private void AddElement( string id, string donor, Dictionary<string, string> looks, JsonObject e, int index, string folder, string custom, Dictionary<string, string> textures, Dictionary<string, AvfxNode> parts ) {
             var file = Effect( id );
             float Number( string key, float fallback ) => e[key] is JsonValue v ? ( float )v.GetValue<double>() : fallback;
@@ -282,7 +284,18 @@ namespace VfxEditor.Standalone.Core {
             }
 
             // Timing and what it hangs from
-            var item = Data( AddItem( id, "Main.Timelines[0].Items" ) )["path"]!.GetValue<string>();
+            // The game's effects never have more than 27 entries in one timeline: past that, more timelines, all started at once
+            var timeline = parts.TryGetValue( "timeline", out var current ) ? current.GetIdx() : 0;
+            if( file.Main.Timelines[timeline].Items.Count >= PerTimeline ) {
+                timeline = Data( AddNode( id, "timeline", -1, null ) )["index"]!.GetValue<int>();
+                while( file.Main.Timelines[timeline].Items.Count > 0 ) Data( RemoveItem( id, $"Main.Timelines[{timeline}].Items[0]" ) );
+                var starts = Data( AddItem( id, "Main.Schedulers[0].Items" ) )["path"]!.GetValue<string>();
+                Set( id, $"{starts}.Enabled", true );
+                Set( id, $"{starts}.StartTime", 0 );
+                Set( id, $"{starts}.TimelineIdx", timeline );
+                parts["timeline"] = file.Main.Timelines[timeline];
+            }
+            var item = Data( AddItem( id, $"Main.Timelines[{timeline}].Items" ) )["path"]!.GetValue<string>();
             Set( id, $"{item}.Enabled", true );
             Set( id, $"{item}.StartTime", start );
             Set( id, $"{item}.EndTime", end );

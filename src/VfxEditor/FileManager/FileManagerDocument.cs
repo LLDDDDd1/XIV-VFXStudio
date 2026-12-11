@@ -103,6 +103,29 @@ namespace VfxEditor.FileManager {
             }
         }
 
+        /// <summary>
+        /// standalone: new contents in place of the file's (made in Blender), keeping where it comes from and where it goes.
+        /// False when they could not be read; the file stays as it was then.
+        /// </summary>
+        public bool Load( byte[] data ) {
+            R fresh;
+            try {
+                using var reader = new BinaryReader( new MemoryStream( data ) );
+                fresh = FileFromReader( reader, false );
+            }
+            catch( Exception e ) {
+                Dalamud.Error( e, "Error reading new contents" );
+                return false;
+            }
+            if( fresh == null ) return false;
+            File?.Dispose();
+            File = fresh;
+            ReplaceWhereFrom();
+            Update( true );
+            VfxEditor.CommandManager.AllChanges++;
+            return true;
+        }
+
         protected void LoadGame( string path, bool verify ) {
             if( !Dalamud.DataManager.FileExists( path ) ) {
                 Dalamud.Error( $"Game file: [{path}] does not exist" );
@@ -153,6 +176,11 @@ namespace VfxEditor.FileManager {
             Replace = result;
             ReplaceTextInput = "";
             Plugin.AddCustomBackupLocation( Replace, WriteLocation );
+        }
+
+        /// <summary>standalone: a game file being changed replaces itself, unless a replace path was chosen.</summary>
+        public void ReplaceWhereFrom() {
+            if( Replace == null && Source != null && Source.Type != SelectResultType.Local ) SetReplace( Source ); // any game file, however it was found
         }
 
         protected void RemoveReplace() {
@@ -370,7 +398,8 @@ namespace VfxEditor.FileManager {
 
             // Remove
             using( var font = ImRaii.PushFont( UiBuilder.IconFont ) ) {
-                if( UiUtils.TransparentButton( FontAwesomeIcon.Times.ToIconString(), UiUtils.RED_COLOR ) ) RemoveSource();
+                if( UiUtils.TransparentButton( FontAwesomeIcon.Times.ToIconString(), Standalone.Gui.Modern ? new Vector4( 0.6f, 0.6f, 0.6f, 1 ) : UiUtils.RED_COLOR ) ) RemoveSource();
+                if( Standalone.Gui.Modern && ImGui.IsItemHovered() ) Standalone.Gui.SetTooltip( "清空¦Clear" );
             }
 
             if( DrawBar( inputSize, SourceDisplay, ref SourceTextInput, Source, Manager.SourceSelect.Focused, out var result ) ) SetSource( result );
@@ -403,7 +432,8 @@ namespace VfxEditor.FileManager {
 
             // Remove
             using( var font = ImRaii.PushFont( UiBuilder.IconFont ) ) {
-                if( UiUtils.TransparentButton( FontAwesomeIcon.Times.ToIconString(), UiUtils.RED_COLOR ) ) RemoveReplace();
+                if( UiUtils.TransparentButton( FontAwesomeIcon.Times.ToIconString(), Standalone.Gui.Modern ? new Vector4( 0.6f, 0.6f, 0.6f, 1 ) : UiUtils.RED_COLOR ) ) RemoveReplace();
+                if( Standalone.Gui.Modern && ImGui.IsItemHovered() ) Standalone.Gui.SetTooltip( "清空¦Clear" );
             }
 
             if( DrawBar( inputSize, ReplaceDisplay, ref ReplaceTextInput, Replace, Manager.ReplaceSelect.Focused, out var result ) ) SetReplace( result );
@@ -484,7 +514,8 @@ namespace VfxEditor.FileManager {
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
 
             if( File == null ) {
-                DisplayBeginHelpText();
+                if( Standalone.Gui.Modern ) DrawStart(); // standalone
+                else DisplayBeginHelpText();
                 return;
             }
 
@@ -507,6 +538,34 @@ namespace VfxEditor.FileManager {
         }
 
         // ========================
+
+        /// <summary>standalone: what an editor with nothing open offers: the effect editor its start page, the others the ways to open their kind of file.</summary>
+        private void DrawStart() {
+            if( this is VfxEditor.AvfxFormat.AvfxDocument && Standalone.Gui.StartPage != null ) { Standalone.Gui.StartPage(); return; }
+            var width = Math.Min( ImGui.GetContentRegionAvail().X - 20, 520 * global::Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale );
+            ImGui.SetCursorPosX( ImGui.GetCursorPosX() + Math.Max( 0, ( ImGui.GetContentRegionAvail().X - width ) / 2 ) );
+            using var child = ImRaii.Child( "##start", new Vector2( width, 0 ) );
+            ImGui.Dummy( new Vector2( 0, 10 ) );
+            ImGui.TextUnformatted( Standalone.Gui.T( $"打开一个“{UiText.Text( Manager.Title )}”（.{Manager.Extension}）文件¦Open a {Manager.FormatName} (.{Manager.Extension}) file" ) );
+            ImGui.Separator();
+            ImGui.Spacing();
+            var half = ( width - ImGui.GetStyle().ItemSpacing.X ) / 2;
+            var tall = new Vector2( half, ImGui.GetFrameHeight() * 1.6f );
+            if( ImGui.Button( Standalone.Gui.T( "从游戏里选…¦Pick from the game…" ), tall ) ) Manager.ShowSource();
+            ImGui.SameLine();
+            if( ImGui.Button( Standalone.Gui.T( "打开本地文件…（Ctrl+O）¦Open a local file… (Ctrl+O)" ), tall ) ) Standalone.Gui.OpenLocal?.Invoke();
+            ImGui.Spacing();
+            ImGui.TextDisabled( Standalone.Gui.T( "最近打开¦Opened recently" ) );
+            var recent = Manager.Configuration.RecentItems;
+            if( recent.Count == 0 ) ImGui.TextDisabled( Standalone.Gui.T( "  还没有¦  None yet" ) );
+            for( var i = recent.Count - 1; i >= 0 && i >= recent.Count - 8; i-- ) {
+                var item = recent[i];
+                if( ImGui.Selectable( $"  {item.DisplayString ?? item.Path}##{i}" ) ) { SetSource( item ); break; }
+                if( ImGui.IsItemHovered() ) Standalone.Gui.SetTooltip( item.Path );
+            }
+            ImGui.Spacing();
+            ImGui.TextDisabled( Standalone.Gui.T( $"也可以把 .{Manager.Extension} 文件直接拖进窗口¦Or drop a .{Manager.Extension} file on the window" ) );
+        }
 
         protected static void DisplayBeginHelpText() {
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 15 );

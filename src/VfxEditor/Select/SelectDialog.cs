@@ -85,7 +85,11 @@ namespace VfxEditor.Select {
             PenumbraTab = new( this );
         }
 
-        public void Invoke( SelectResult result ) => Action?.Invoke( result );
+        public void Invoke( SelectResult result ) {
+            Action?.Invoke( result );
+            // standalone: the dialog goes away once something is picked, so the pick is seen to have worked (it stayed over the editor before)
+            if( Standalone.Gui.Modern && result != null ) Hide();
+        }
 
         public virtual bool CanPlay => false;
 

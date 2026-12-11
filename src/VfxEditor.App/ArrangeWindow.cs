@@ -17,6 +17,10 @@ internal sealed class ArrangeWindow( PreviewWindow preview ) {
     public Action<string>? OpenFile;
     public Action<string, string>? EditMotion;
     public Action? OpenPose, OpenTmb;
+    /// <summary>Moves an event of the skill's own timeline (actor, track, entry) to a frame.</summary>
+    public Action<(int Actor, int Track, int Entry), int>? Move;
+    private object? Dragged;
+    private float DragFrom;
     private float PixelsPerFrame = 1, FirstFrame;
     private bool Zoomed;
     private object? Chosen;
@@ -32,7 +36,8 @@ internal sealed class ArrangeWindow( PreviewWindow preview ) {
     }
 
     private void Body() {
-        Playback.DrawBar();
+        if( !Playback.TimelineBelow ) Playback.DrawBar(); // the timeline panel has the one bar; the ruler here still moves the time
+
         if( preview.PlayingSkill is not { } player ) {
             Gui.TextWrapped( "在预览里播放一个技能（“技能…”或“在技能里播放”），它的动作、表情、声音、特效和道具会按时间排在这里¦Play a skill in the preview (Skill… or Play in skill); its animations, expressions, sounds, effects and props are laid out here by time" );
             return;
@@ -55,7 +60,7 @@ internal sealed class ArrangeWindow( PreviewWindow preview ) {
 
         var detail = 300 * ImGuiHelpers.GlobalScale;
         ImGui.BeginChild( "##lanes", new Vector2( -detail, 0 ), ImGuiChildFlags.None, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse );
-        Lanes( lanes, bars, Math.Max( 30, skill.Length ) );
+        Lanes( lanes, bars, Math.Max( 30, skill.Length ), skill );
         ImGui.EndChild();
         ImGui.SameLine();
         ImGui.BeginChild( "##detail", Vector2.Zero, ImGuiChildFlags.Borders );
@@ -63,7 +68,7 @@ internal sealed class ArrangeWindow( PreviewWindow preview ) {
         ImGui.EndChild();
     }
 
-    private void Lanes( string[] lanes, List<Bar> bars, float length ) {
+    private void Lanes( string[] lanes, List<Bar> bars, float length, SkillTimeline skill ) {
         var io = ImGui.GetIO();
         var draw = ImGui.GetWindowDrawList();
         var corner = ImGui.GetCursorScreenPos();
@@ -79,15 +84,18 @@ internal sealed class ArrangeWindow( PreviewWindow preview ) {
 
         draw.AddRectFilled( corner, corner + size, 0xFF202020 );
         draw.AddRectFilled( corner, new Vector2( corner.X + size.X, corner.Y + ruler ), 0xFF181818 );
-        var step = new[] { 1, 2, 5, 10, 15, 30, 60, 150, 300 }.First( s => s * PixelsPerFrame >= 45 );
+        var step = Playback.RulerStep( PixelsPerFrame );
         draw.PushClipRect( new Vector2( corner.X + head, corner.Y ), corner + size, true );
         for( var f = ( int )MathF.Floor( FirstFrame / step ) * step; X( f ) < corner.X + size.X; f += step ) {
             draw.AddLine( new Vector2( X( f ), corner.Y + ruler ), new Vector2( X( f ), corner.Y + size.Y ), 0xFF303030 );
-            draw.AddText( new Vector2( X( f ) + 2, corner.Y + 1 ), 0xFFA0A0A0, f % 30 == 0 ? $"{f / 30}s" : $"{f}" );
+            draw.AddText( new Vector2( X( f ) + 2, corner.Y + 1 ), 0xFFA0A0A0, Playback.Tick( f ) );
         }
         draw.PopClipRect();
 
         Bar? under = null;
+        // A bar of the skill's own timeline follows the mouse while it is dragged, in whole frames
+        var moved = Dragged != null && ImGui.IsMouseDown( ImGuiMouseButton.Left ) ? MathF.Round( ( io.MousePos.X - DragFrom ) / PixelsPerFrame ) : 0;
+        if( moved != 0 ) bars = [.. bars.Select( b => Equals( b.Item, Dragged ) ? b with { Start = Math.Max( 0, b.Start + moved ) } : b )];
         for( var i = 0; i < lanes.Length; i++ ) {
             var top = corner.Y + ruler + i * row;
             if( i % 2 == 1 ) draw.AddRectFilled( new Vector2( corner.X, top ), new Vector2( corner.X + size.X, top + row ), 0x10FFFFFF );
@@ -128,7 +136,15 @@ internal sealed class ArrangeWindow( PreviewWindow preview ) {
             var x = X( host.Frame );
             if( x >= corner.X + head ) draw.AddLine( new Vector2( x, corner.Y ), new Vector2( x, corner.Y + size.Y ), 0xFFE0C040, 2 );
         }
-        if( under != null ) Gui.SetTooltip( $"{under.Text}  ·  {under.Start:0}–{under.Start + under.Length:0}" );
+        var movable = under != null && skill.PlaceOf( under.Item ) != null;
+        if( movable || Dragged != null ) ImGui.SetMouseCursor( ImGuiMouseCursor.ResizeEw );
+        if( under != null ) Gui.SetTooltip( $"{under.Text}  ·  {under.Start:0}–{under.Start + under.Length:0}" + ( movable && Dragged == null ? Gui.T( "\n左右拖动改开始时间¦\nDrag sideways to move it" ) : "" ) );
+        if( Dragged != null && !ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) {
+            var frames = MathF.Round( ( io.MousePos.X - DragFrom ) / PixelsPerFrame );
+            var start = bars.FirstOrDefault( b => Equals( b.Item, Dragged ) )?.Start;
+            if( frames != 0 && start != null && skill.PlaceOf( Dragged ) is { } place ) { Move?.Invoke( place, ( int )Math.Max( 0, start.Value + frames ) ); Chosen = null; }
+            Dragged = null;
+        }
 
         if( hovered && io.MouseWheel != 0 ) {
             var frame = FirstFrame + ( io.MousePos.X - corner.X - head ) / PixelsPerFrame;
@@ -143,6 +159,7 @@ internal sealed class ArrangeWindow( PreviewWindow preview ) {
         if( ImGui.IsItemClicked( ImGuiMouseButton.Left ) && io.MousePos.Y >= corner.Y + ruler ) {
             Chosen = under?.Item;
             if( under != null ) Playback.Host?.Seek( ( int )under.Start );
+            if( under != null && skill.PlaceOf( under.Item ) != null ) (Dragged, DragFrom) = (under.Item, io.MousePos.X);
         }
         if( hovered && ImGui.IsMouseDoubleClicked( ImGuiMouseButton.Left ) && under != null ) Open( under.Item );
     }
@@ -160,7 +177,7 @@ internal sealed class ArrangeWindow( PreviewWindow preview ) {
     private void Detail( SkillPlayer player ) {
         switch( Chosen ) {
             case null:
-                Gui.TextWrapped( "点一个条看它的内容，双击在编辑器里打开；滚轮缩放，中键拖动，F 显示全部，在刻度上拖动改时间¦Click a bar to see it, double click opens it in its editor; wheel zooms, middle drag pans, F shows all, drag on the ruler to move the time" );
+                Gui.TextWrapped( "点一个条看它的内容，双击在编辑器里打开；左右拖动技能自己的条改开始时间（写进 TMB，可撤销）；滚轮缩放，中键拖动，F 显示全部，在刻度上拖动改时间¦Click a bar to see it, double click opens it in its editor; drag the skill's own bars sideways to move them (written into the TMB, can be undone); wheel zooms, middle drag pans, F shows all, drag on the ruler to move the time" );
                 break;
             case SkillTimeline.Effect e:
                 Gui.SeparatorText( "特效¦Effect" );

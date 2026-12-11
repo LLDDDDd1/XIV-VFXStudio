@@ -50,7 +50,12 @@ namespace VfxEditor.Standalone.Preview {
         }
 
         /// <summary>The recording a sound number stands for, decoded to 48 kHz stereo.</summary>
+        /// <summary>The .scd open in the editor for a game path, as it is now (a replaced recording is heard at once).</summary>
+        public static Func<string, ScdFile> Open { get; set; }
+
         public (float[] Samples, float Volume)? Find( string path, int index ) {
+            if( Open?.Invoke( path ) is { } open ) Files[path] = open;
+            else if( Files.TryGetValue( path, out var cached ) && cached != null && Plugin.ScdManager?.Documents.Any( d => d.File == cached ) == true ) Files.Remove( path ); // was the editor's, now closed
             if( !Files.TryGetValue( path, out var file ) ) {
                 file = FormatRegistry.Parse( FormatRegistry.ReadBytes( EffectMod.Resolve( path ) ?? path, out _ ), path, verify: false ) as ScdFile;
                 Files[path] = file;

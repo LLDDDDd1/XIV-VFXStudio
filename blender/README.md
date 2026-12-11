@@ -1,6 +1,6 @@
 # Blender 插件 / Blender add-on
 
-需要 Blender 4.2 或更高版本。在 编辑 > 偏好设置 > 插件 里从磁盘安装 `ffxiv_vfx` 文件夹的 zip，然后在 3D 视图侧栏的 FFXIV 页使用。
+需要 Blender 4.2 或更高版本。在 编辑 > 偏好设置 > 插件 里从磁盘安装 `dist/ffxiv_vfx.zip`（或自己打包 `ffxiv_vfx` 文件夹），然后在 3D 视图侧栏的 FFXIV 页使用。
 Needs Blender 4.2 or later. Zip the `ffxiv_vfx` folder, install it from disk, and find it in the 3D view's sidebar under FFXIV.
 
 - **特效 Effects**: mark meshes with 作为特效导出, animate them (location, rotation, scale, colour, alpha, brightness), then export.
@@ -15,6 +15,26 @@ Needs Blender 4.2 or later. Zip the `ffxiv_vfx` folder, install it from disk, an
 
 The game's +Z (ahead of the character) is Blender's -Y. Blender particles and geometry node simulations have no counterpart: bake them
 to meshes first.
+
+## 和编辑器直接互传 / Live link with the editor
+
+插件启用后自动和编辑器连上（同一台电脑，不用设置）。侧栏 FFXIV 页最上面显示连接状态。
+Once enabled, the add-on links up with the editor on this computer by itself; the top of the FFXIV sidebar shows whether it is.
+
+- 编辑器预览工具栏的 **发送到 Blender**（Ctrl+B）：在动作编辑器里发送当前动作（带角色），在骨架编辑器里发送骨骼，其他时候发送特效；选中了发射器或粒子时只发选中的部分。
+  再发送一次会替换上次发来的内容。
+  **Send to Blender** (Ctrl+B) on the editor's preview toolbar sends the animation (with the character), the skeleton, or the effect (only the
+  selected emitters and particles when there are any). Sending again replaces what came before.
+- Blender 侧栏的 **发送回编辑器**：动作和骨骼写回编辑器里原来的文件；特效在编辑器里打开成新标签，之后每次发送都更新它。
+  IK、约束和驱动导出时会烘焙成每帧的关键帧，所以骨骼驱动、IK 控制器做的动作都能带回游戏。
+  **Send to editor** puts an animation or skeleton back into the file it came from, and opens an effect in a tab that later sends update.
+  IK, constraints and drivers are baked into a key on every frame, so motion made with rigs comes back as it plays.
+- 编辑器的 **发送到游戏** 把改过的文件作为临时模组放进正在运行的游戏（需要游戏里的 VFX Studio 插件）。
+  **Send to game** shows the changed files in the running game as a temporary mod (needs the VFX Studio plugin in the game).
+
+双方只在本机监听，各自把端口和随机口令写在 `%LOCALAPPDATA%\FFXIV-VFX-Studio\bridge`，网页读不到这个文件，所以调用不了。
+Both sides listen on this computer only and leave their port and a random password in `%LOCALAPPDATA%\FFXIV-VFX-Studio\bridge`, which a web page
+cannot read. `tests/bridge.ps1 -Blender <blender.exe>` tests all three kinds both ways.
 
 ## 配合 Aetherblend / With Aetherblend
 

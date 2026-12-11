@@ -485,6 +485,8 @@ namespace VfxEditor.AvfxFormat {
 
             if( Standalone.Playback.Wide ) ImGui.SameLine(); // standalone
             else ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
+            if( Selected != null && !Items.Contains( Selected ) ) Selected = null;
+            if( Selected == null && Items.Count > 0 && Standalone.Gui.Modern ) Selected = Items[0]; // standalone: shown at once
             if( Selected != null ) {
                 using var child = ImRaii.Child( "Child" );
                 Selected.Draw();

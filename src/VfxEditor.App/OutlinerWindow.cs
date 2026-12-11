@@ -1,3 +1,4 @@
+using VfxEditor.Standalone;
 using Dalamud.Interface;
 using System.Numerics;
 using Hexa.NET.ImGui;
@@ -179,8 +180,10 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         ImGui.SetNextItemWidth( -1 );
         Gui.InputTextWithHint( "##query", "筛选¦Filter", ref Query, 64 );
         bool Shown( AvfxNode n ) => Query.Length == 0 || $"{n.GetText()} {EffectSelection.NameOf( n )} {Detail( n )}".Contains( Query, StringComparison.OrdinalIgnoreCase );
+        var building = FrameProfile.Now;
         var all = EffectBatch.All( file ).ToList();
         var rows = Rows( file, all, Shown );
+        FrameProfile.Add( "  outliner: rows", building );
         if( selection.Active != Seen ) {
             Seen = selection.Active;
             if( Seen != null && !Clicked ) {
@@ -194,11 +197,19 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         ImGui.BeginChild( "##nodes", new Vector2( 0, -panel ), ImGuiChildFlags.Borders, ImGuiWindowFlags.HorizontalScrollbar );
         var nodes = rows.ConvertAll( r => r.Node );
         var flags = ImGuiMultiSelectFlags.ClearOnEscape | ImGuiMultiSelectFlags.BoxSelect1D | ImGuiMultiSelectFlags.ClearOnClickVoid;
-        Apply( ImGui.BeginMultiSelect( flags, selection.Nodes.Count, rows.Count ), nodes );
+        var multi = ImGui.BeginMultiSelect( flags, selection.Nodes.Count, rows.Count );
+        Apply( multi, nodes );
+        var keep = multi.RangeSrcItem; // where a Shift click's range starts from has to be drawn
+        var drawing = FrameProfile.Now;
+        // Rows out of sight only take their room; a long effect has a hundred or more
+        var line = ImGui.GetFrameHeight();
         for( var i = 0; i < rows.Count; i++ ) {
             if( i == Unused ) Gui.SeparatorText( "没有用到¦Not used" );
-            DrawRow( file, rows[i], i );
+            var hidden = !ImGui.IsRectVisible( new Vector2( 1, line ) ) && i != keep && rows[i].Node != Renaming && !( Reveal && rows[i].Node == selection.Active );
+            if( hidden ) ImGui.Dummy( new Vector2( 1, line ) );
+            else DrawRow( file, rows[i], i );
         }
+        FrameProfile.Add( "  outliner: draw rows", drawing );
         Apply( ImGui.EndMultiSelect(), nodes );
         // A right click on the empty part: the same menu, to make something new
         if( ImGui.IsWindowHovered() && !ImGui.IsAnyItemHovered() && ImGui.IsMouseReleased( ImGuiMouseButton.Right ) ) Menu.Open( [] );
@@ -217,7 +228,7 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
                 (Renaming, NewName, FocusRename) = (active, active.GetRenamed() ?? "", true);
             }
         }
-        DrawPanel( file );
+        FrameProfile.Time( "  outliner: panel", () => DrawPanel( file ) );
     }
 
     private void Apply( ImGuiMultiSelectIOPtr io, List<AvfxNode> rows ) {
@@ -268,6 +279,8 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         if( visible == null ) ImGui.Dummy( new Vector2( ImGui.GetFrameHeight() ) );
         else if( Gui.Checkbox( "##visible", ref box ) ) { new EffectBatch( file, selection.Has( node ) ? selection.Nodes : [node] ).Show( box ); selection.Touch(); }
         if( visible != null && ImGui.IsItemHovered() ) Gui.SetTooltip( "显示 / 隐藏（H）¦Show or hide" );
+        ImGui.SameLine( 0, 2 );
+        Switches( node );
         ImGui.SameLine( 0, 4 + row.Depth * 14 * ImGuiHelpers.GlobalScale );
         var side = ImGui.GetFrameHeight();
         var at = ImGui.GetCursorScreenPos();
@@ -303,6 +316,8 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
             }
             if( ImGui.BeginDragDropTarget() ) {
                 if( ImGui.AcceptDragDropPayload( "EffectNodes" ).Handle != null ) Dropped = (node, ImGui.GetIO().KeyCtrl);
+                // A preset dropped on a node goes on it, or on everything selected when it is one of those
+                if( ImGui.AcceptDragDropPayload( "EffectPreset" ).Handle != null && PresetsWindow.Dragging is { } preset ) ( Presets ??= new( selection ) ).Use( preset, file, selection.Has( node ) ? [.. selection.Nodes] : [node] );
                 ImGui.EndDragDropTarget();
             }
             if( ImGui.IsItemHovered() && ImGui.IsMouseReleased( ImGuiMouseButton.Right ) ) Menu.Open( [node] );
@@ -315,6 +330,64 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         }
         ImGui.PopID();
     }
+
+    /// <summary>Solo and the label colour, as After Effects has them beside each layer.</summary>
+    private void Switches( AvfxNode node ) {
+        var side = ImGui.GetFrameHeight();
+        var draw = ImGui.GetWindowDrawList();
+        var soloable = node is AvfxTimeline or AvfxEmitter or AvfxParticle;
+        var at = ImGui.GetCursorScreenPos();
+        if( ImGui.InvisibleButton( "##solo", new Vector2( side * 0.8f, side ) ) && soloable ) {
+            foreach( var n in selection.Has( node ) ? selection.Nodes.ToList() : [node] ) selection.ToggleSolo( n );
+        }
+        var hovered = ImGui.IsItemHovered();
+        if( soloable ) {
+            var on = selection.Soloed.Contains( node );
+            var centre = at + new Vector2( side * 0.4f, side * 0.5f );
+            draw.AddCircle( centre, side * 0.22f, on ? 0xFF40C0FF : hovered ? 0xC0FFFFFF : 0x50FFFFFF, 0, 1.5f );
+            if( on ) draw.AddCircleFilled( centre, side * 0.12f, 0xFF40C0FF );
+            if( hovered ) Gui.SetTooltip( on ? "取消独奏¦Unsolo" : "独奏：预览里只播放它（和生成它的发射器）¦Solo: the preview plays only this (and the emitters that make it)" );
+        }
+        ImGui.SameLine( 0, 0 );
+        // The lock: not picked in the preview, not changed by batch edits or dragged in the timeline
+        at = ImGui.GetCursorScreenPos();
+        if( ImGui.InvisibleButton( "##lock", new Vector2( side * 0.7f, side ) ) ) {
+            var turnOn = !selection.Locked.Contains( node );
+            foreach( var n in selection.Has( node ) ? selection.Nodes.ToList() : [node] ) if( selection.Locked.Contains( n ) != turnOn ) selection.ToggleLock( n );
+        }
+        {
+            var locked = selection.Locked.Contains( node );
+            var over = ImGui.IsItemHovered();
+            {
+                using var font = global::Dalamud.Interface.Utility.Raii.ImRaii.PushFont( global::Dalamud.Interface.UiBuilder.IconFont );
+                var icon = FontAwesomeIcon.Lock.ToIconString();
+                var size = ImGui.CalcTextSize( icon ) * 0.8f;
+                draw.AddText( ImGui.GetFont(), ImGui.GetFontSize() * 0.8f, at + new Vector2( ( side * 0.7f - size.X ) / 2, ( side - size.Y ) / 2 ), locked ? 0xFFE0E0E0 : over ? 0x90FFFFFF : 0x28FFFFFF, icon );
+            }
+            if( over ) Gui.SetTooltip( locked ? "解锁¦Unlock" : "锁定：预览里点不到，批量调整和时间轴拖动都跳过它¦Lock: not picked in the preview, left out of batch changes and timeline drags" );
+        }
+        ImGui.SameLine( 0, 0 );
+        // The label: a swatch that opens the colours
+        at = ImGui.GetCursorScreenPos();
+        if( ImGui.InvisibleButton( "##label", new Vector2( side * 0.7f, side ) ) ) ImGui.OpenPopup( "##labels" );
+        var colour = selection.LabelOf( node );
+        var a = at + new Vector2( side * 0.12f, side * 0.25f );
+        var b = at + new Vector2( side * 0.58f, side * 0.75f );
+        if( colour != 0 ) draw.AddRectFilled( a, b, colour, 2 );
+        else draw.AddRect( a, b, ImGui.IsItemHovered() ? 0xC0FFFFFF : 0x40FFFFFF, 2 );
+        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "颜色标签（只在编辑器里，用来分组好认）¦Label colour (in the editor only, to tell groups apart)" );
+        if( ImGui.BeginPopup( "##labels" ) ) {
+            for( var i = 0; i < EffectSelection.Palette.Length; i++ ) {
+                var (name, c) = EffectSelection.Palette[i];
+                var p = ImGui.GetCursorScreenPos();
+                if( ImGui.Selectable( $"      {Gui.T( name )}##c{i}" ) ) selection.SetLabel( selection.Has( node ) ? selection.Nodes : [node], i );
+                if( c != 0 ) ImGui.GetWindowDrawList().AddRectFilled( p + new Vector2( 2, 3 ), p + new Vector2( 2 + ImGui.GetTextLineHeight(), ImGui.GetTextLineHeight() - 1 ), c, 2 );
+            }
+            ImGui.EndPopup();
+        }
+    }
+
+    private PresetsWindow? Presets;
 
     private void DrawPanel( AvfxFile file ) {
         if( selection.Nodes.Count == 0 ) {
@@ -329,14 +402,18 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         if( selection.Note.Length > 0 ) { ImGui.SameLine(); Gui.TextDisabled( selection.Note ); }
 
         var third = ( ImGui.GetContentRegionAvail().X - ( Gui.Modern ? 64 : 110 ) * ImGuiHelpers.GlobalScale ) / 2;
+        var half = ( ImGui.GetContentRegionAvail().X - ImGui.GetStyle().ItemSpacing.X ) / 2;
+        // Takes effect when the slider is let go (one undo step), then the slider goes back to "no change"
         void Pair( string idA, ref float a, float minA, float maxA, string formatA, string idB, ref float b, float minB, float maxB, string formatB, Action apply ) {
-            ImGui.SetNextItemWidth( third );
+            ImGui.SetNextItemWidth( half );
             Gui.SliderFloat( idA, ref a, minA, maxA, formatA );
+            if( ImGui.IsItemDeactivatedAfterEdit() ) apply();
+            if( ImGui.IsItemHovered() && !ImGui.IsItemActive() ) Gui.SetTooltip( "拖动后松手就用到选中的节点上，按住 Ctrl 点击可以输入数字¦Applies to the selection when let go; Ctrl+click to type a number" );
             ImGui.SameLine();
-            ImGui.SetNextItemWidth( third );
+            ImGui.SetNextItemWidth( half );
             Gui.SliderFloat( idB, ref b, minB, maxB, formatB );
-            ImGui.SameLine();
-            if( Gui.Button( $"应用¦Apply##{idA}" ) ) apply();
+            if( ImGui.IsItemDeactivatedAfterEdit() ) apply();
+            if( ImGui.IsItemHovered() && !ImGui.IsItemActive() ) Gui.SetTooltip( "拖动后松手就用到选中的节点上，按住 Ctrl 点击可以输入数字¦Applies to the selection when let go; Ctrl+click to type a number" );
         }
         Pair( "##hue", ref Hue, -180, 180, "色相 %.0f¦hue %.0f", "##sat", ref Saturation, 0, 2, "饱和 %.2f¦sat %.2f", () => { selection.Batch.Recolor( Hue, Saturation, 1, 1 ); (Hue, Saturation) = (0, 1); } );
         Pair( "##bri", ref Brightness, 0, 4, "亮度 %.2f¦bright %.2f", "##alpha", ref Alpha, 0, 2, "透明 %.2f¦alpha %.2f", () => { selection.Batch.Recolor( 0, 1, Brightness, Alpha ); (Brightness, Alpha) = (1, 1); } );

@@ -136,7 +136,7 @@ internal sealed class ViewportTools( EffectSelection selection, OrbitCamera came
                 draw.AddRectFilled( low, high, 0x202C9CFF );
                 draw.AddRect( low, high, Orange );
                 if( !ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) {
-                    var inside = Points.Where( p => Screen( p.World ) is { } at && at.X >= low.X && at.Y >= low.Y && at.X <= high.X && at.Y <= high.Y ).Select( p => p.Node ).Distinct().ToList();
+                    var inside = Points.Where( p => Screen( p.World ) is { } at && at.X >= low.X && at.Y >= low.Y && at.X <= high.X && at.Y <= high.Y ).Select( p => p.Node ).Where( n => !selection.Locked.Contains( n ) ).Distinct().ToList();
                     if( io.KeyCtrl ) selection.Nodes.RemoveAll( inside.Contains );
                     else selection.Set( io.KeyShift ? selection.Nodes.Union( inside ) : inside );
                     (Boxing, BoxFrom, Pressed) = (false, null, false);
@@ -160,7 +160,7 @@ internal sealed class ViewportTools( EffectSelection selection, OrbitCamera came
             Place( camera.Eye, Vector3.Normalize( new Vector3( far.X, far.Y, far.Z ) / far.W - camera.Eye ), mouse );
             return;
         }
-        var near = Under( mouse );
+        var near = Under( mouse ).Where( n => !selection.Locked.Contains( n ) ).ToList(); // locked ones are not picked
         // Clicking the same spot again takes the next one underneath.
         var next = near.Count == 0 ? null : selection.Nodes.Count == 1 && near.IndexOf( selection.Nodes[0] ) is var i and >= 0 && !io.KeyShift ? near[( i + 1 ) % near.Count] : near[0];
         if( next != null || !io.KeyShift ) selection.Click( next, io.KeyShift );

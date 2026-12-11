@@ -43,6 +43,7 @@ internal sealed class TransformPanel( EffectSelection selection, ViewportTools t
         Gui.TextDisabled( selection.Nodes.Count > 1 ? $"{EffectSelection.NameOf( node )} 等 {selection.Nodes.Count} 个（一起改）¦{EffectSelection.NameOf( node )} and {selection.Nodes.Count - 1} more, together" : EffectSelection.NameOf( node ) );
 
         var width = ( ImGui.GetContentRegionAvail().X - 3 * 60 * scale ) / 3;
+        var keyAt = Playback.AutoKey ? Playback.LocalFrame( node ) : null; // auto key: the values at the frame shown, keyed there
         void Label( string text ) { ImGui.SameLine(); Gui.TextUnformatted( text ); ImGui.SameLine(); }
         Gui.TextUnformatted( "位置¦Pos" );
         ImGui.SameLine();
@@ -61,7 +62,7 @@ internal sealed class TransformPanel( EffectSelection selection, ViewportTools t
             }
         }
         else {
-            var position = EffectBatch.Rest( t.Position, 0 );
+            var position = EffectBatch.Rest( t.Position, 0, keyAt );
             var next = position;
             if( Scrub.Float3( "##pos", ref next ) && next != position ) selection.Movable.AddToKeys( 0, next - position );
         }
@@ -69,7 +70,7 @@ internal sealed class TransformPanel( EffectSelection selection, ViewportTools t
         Label( "旋转°¦Rot°" );
         ImGui.SetNextItemWidth( width );
         ImGui.BeginDisabled( t.Rotation == null );
-        var degrees = t.Rotation == null ? Vector3.Zero : EffectBatch.Rest( t.Rotation, 0 ) * ( 180 / MathF.PI );
+        var degrees = t.Rotation == null ? Vector3.Zero : EffectBatch.Rest( t.Rotation, 0, keyAt ) * ( 180 / MathF.PI );
         var turned = degrees;
         if( Scrub.Float3( "##rot", ref turned, "%.1f" ) && turned != degrees ) selection.Movable.AddToKeys( 1, turned - degrees );
         ImGui.EndDisabled();
@@ -77,7 +78,7 @@ internal sealed class TransformPanel( EffectSelection selection, ViewportTools t
         Label( "缩放¦Scale" );
         ImGui.SetNextItemWidth( width );
         ImGui.BeginDisabled( t.Scale == null );
-        var size = t.Scale == null ? Vector3.One : EffectBatch.Rest( t.Scale, 1 );
+        var size = t.Scale == null ? Vector3.One : EffectBatch.Rest( t.Scale, 1, keyAt );
         var sized = size;
         if( Scrub.Float3( "##scale", ref sized ) && sized != size ) selection.Movable.AddToKeys( 2, sized - size );
         ImGui.EndDisabled();

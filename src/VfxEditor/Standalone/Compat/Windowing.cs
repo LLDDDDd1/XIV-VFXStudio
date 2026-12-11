@@ -82,7 +82,10 @@ namespace Dalamud.Interface.Windowing {
             var flags = dock == null ? VfxEditor.Standalone.Gui.Apart( Flags ) : Flags & ~ImGuiWindowFlags.NoDocking;
             VfxEditor.Standalone.Gui.BeforeWindow( WindowName );
             var visible = ShowCloseButton ? ImGui.Begin( name, ref open, flags ) : ImGui.Begin( name, flags );
+            VfxEditor.Standalone.Gui.CanClose = ShowCloseButton;
             VfxEditor.Standalone.Gui.AfterWindow( WindowName );
+            VfxEditor.Standalone.Gui.CanClose = false;
+            if( VfxEditor.Standalone.Gui.ClosedTab == WindowName ) { open = false; VfxEditor.Standalone.Gui.ClosedTab = null; }
             IsFocused = ImGui.IsWindowFocused( ImGuiFocusedFlags.RootAndChildWindows );
             try {
                 // Docks can be narrower than the editors' fixed columns, which must not become negative.
@@ -91,7 +94,7 @@ namespace Dalamud.Interface.Windowing {
             finally {
                 ImGui.End();
             }
-            IsOpen = open;
+            IsOpen = IsOpen && open; // a window that closed itself while drawing (Hide()) stays closed
             PostDraw();
         }
     }

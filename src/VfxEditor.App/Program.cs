@@ -136,17 +136,21 @@ internal static unsafe class Program {
         var capturePath = GetArg( args, "--capture" );
         var captureFrames = int.TryParse( GetArg( args, "--frames" ), out var cf ) ? cf : 90;
         var frame = 0;
+        InputScript.Drop = OpenDropped;
         var script = GetArg( args, "--input" ) is { } input ? new InputScript( input ) : null;
         Scripted = script != null;
         Ui.WatchMods();
         if( capturePath == null ) Ui.Projects.StartKeeping();
         if( args.Contains( "--outliner" ) ) Ui.ToggleOutliner();
         if( args.Contains( "--graph" ) ) Ui.OpenGraph();
+        if( args.Contains( "--curves" ) ) Ui.OpenCurves();
 
         Win32.ShowWindow( Hwnd, Win32.SW_SHOWMAXIMIZED );
         Win32.UpdateWindow( Hwnd );
 
+        FrameProfile.On = args.Contains( "--profile" );
         while( Running ) {
+            FrameProfile.Frame();
             while( Win32.PeekMessage( out var msg, 0, 0, 0, Win32.PM_REMOVE ) ) {
                 Win32.TranslateMessage( msg );
                 Win32.DispatchMessage( msg );
@@ -174,6 +178,7 @@ internal static unsafe class Program {
             }
             Ui.Draw();
 
+            var imgui = FrameProfile.Now;
             ImGui.Render();
             var ctx = Device.ImmediateContext;
             ctx.OutputMerger.SetRenderTargets( BackBufferView );
@@ -192,12 +197,17 @@ internal static unsafe class Program {
                 using( var backBuffer = SwapChain.GetBackBuffer<Texture2D>( 0 ) ) FrameCapture.SavePng( Device, backBuffer, capturePath );
                 Running = false;
             }
-            SwapChain.Present( 1, PresentFlags.None );
+            FrameProfile.Add( "ImGui render", imgui );
+            var present = FrameProfile.Now;
+            SwapChain.Present( Environment.GetEnvironmentVariable( "VFX_NOVSYNC" ) == "1" ? 0 : 1, PresentFlags.None );
+            FrameProfile.Add( "Present (GPU wait)", present );
 
             if( Ui.QuitRequested ) Running = false;
         }
+        if( FrameProfile.On ) Dalamud.Log( "Profile" + Environment.NewLine + FrameProfile.Report() );
 
         Ui.Projects.Close();
+        Ui.Blender?.Dispose();
         Ui.Shared.Dispose();
         Plugin.Shutdown();
         ImGuiImplD3D11.Shutdown();
@@ -217,6 +227,8 @@ internal static unsafe class Program {
         if( path.EndsWith( ".pmp", StringComparison.OrdinalIgnoreCase ) ) Ui.OpenMod( path );
         else if( path.EndsWith( ".vfxproj", StringComparison.OrdinalIgnoreCase ) ) Ui.Projects.Open( path );
         else if( path.EndsWith( ".json", StringComparison.OrdinalIgnoreCase ) ) Ui.OpenSpec( path );
+        else if( new[] { ".wav", ".ogg", ".mp3", ".flac" }.Any( e => path.EndsWith( e, StringComparison.OrdinalIgnoreCase ) ) ) VfxEditor.Standalone.ScdQuick.Drop( path ); // a sound: into the .scd in front
+        else if( path.EndsWith( ".gif", StringComparison.OrdinalIgnoreCase ) ) Ui.DropGif( path ); // frames to a sprite sheet on the selected particles
         else Ui.OpenLocalFile( path );
     }
 

@@ -327,8 +327,8 @@ namespace VfxEditor.AvfxFormat {
 
             DrawData();
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Animation" ) ) ) {
-                if( tab && !Standalone.Playback.Elsewhere( Standalone.Playback.CurvesBelow, "曲线正在“曲线”面板里显示¦The curves are shown in their own panel", Standalone.Playback.ShowCurves ) ) AnimationSplitDisplay.Draw(); // standalone: or in their panel
+            using( var tab = ImRaii.TabItem( UiText.Label( "Animation" ), Standalone.Playback.JumpTab( this ) ) ) { // standalone: a property picked in the timeline brings it forward
+                if( tab && !Standalone.Playback.DrewAnimation( this ) && !Standalone.Playback.Elsewhere( Standalone.Playback.CurvesBelow, "曲线正在“曲线”面板里显示¦The curves are shown in their own panel", Standalone.Playback.ShowCurves ) ) AnimationSplitDisplay.Draw(); // standalone: or in their panel
             }
 
             using( var tab = ImRaii.TabItem( UiText.Label( "UV Sets" ) ) ) {

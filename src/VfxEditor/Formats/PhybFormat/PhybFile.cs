@@ -140,11 +140,11 @@ namespace VfxEditor.PhybFormat {
 
                 SkeletonTabOpen = false;
 
-                using( var tab = ImRaii.TabItem( UiText.Label( "Collision" ) ) ) {
+                using( var tab = ImRaii.TabItem( UiText.Label( "Collision" ), Standalone.Reveal.Tab( Collision.Holds( Standalone.Reveal.Target ) ) ) ) { // standalone: picked in the preview
                     if( tab ) Collision.Draw();
                 }
 
-                using( var tab = ImRaii.TabItem( UiText.Label( "Simulation" ) ) ) {
+                using( var tab = ImRaii.TabItem( UiText.Label( "Simulation" ), Standalone.Reveal.Tab( Simulation.Simulators.Exists( s => s.Holds( Standalone.Reveal.Target ) ) ) ) ) { // standalone
                     if( tab ) Simulation.Draw();
                 }
 

@@ -9,6 +9,6 @@
     <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="..\..\bridge\VfxBridge\BridgeServer.cs" />
+    <Compile Include="..\..\bridge\VfxStudio\BridgeServer.cs" />
   </ItemGroup>
 </Project>

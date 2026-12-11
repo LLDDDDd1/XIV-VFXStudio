@@ -144,7 +144,7 @@ namespace VfxEditor.Select {
                     idx++;
                 }
 
-                ImGui.SetCursorPosY( ImGui.GetCursorPosY() + postItems * itemHeight );
+                ImGui.Dummy( new Vector2( 1, Math.Max( 0, postItems * itemHeight ) ) ); // standalone: an item, so the list keeps its height (ImGui warns about SetCursorPos alone)
             }
 
             ImGui.TableNextColumn();

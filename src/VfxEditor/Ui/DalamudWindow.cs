@@ -40,6 +40,7 @@ namespace VfxEditor.Ui {
             LastFocused = ImGui.IsWindowFocused();
             LastPosition = ImGui.GetWindowPos();
             LastSize = ImGui.GetWindowSize();
+            if( this is FileManager.FileManagerBase manager ) Standalone.Gui.EditorDrawn( manager, ImGui.IsWindowFocused( ImGuiFocusedFlags.RootAndChildWindows ) ); // standalone
 
             DrawBody();
         }

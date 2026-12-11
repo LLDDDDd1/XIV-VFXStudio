@@ -66,11 +66,19 @@ namespace VfxEditor {
                 return;
             }
             Commands.Add( command );
+            Changes++;
+            AllChanges++;
             File.OnChange();
             Edited.SetEdited();
         }
 
         public bool CanUndo => Commands.CanUndo;
+
+        /// <summary>standalone: counts every edit, undo and redo, so a note's undo button knows its step is still the last one.</summary>
+        public int Changes { get; private set; }
+
+        /// <summary>standalone: every edit, undo and redo in any file, so the game can be kept up to date.</summary>
+        public static int AllChanges { get; set; }
 
         public bool CanRedo => Commands.CanRedo;
 
@@ -110,12 +118,16 @@ namespace VfxEditor {
 
         protected void UndoInternal() {
             if( !Commands.Undo( out var item ) ) return;
+            Changes++;
+            AllChanges++;
             item.Undo();
             File.OnChange();
         }
 
         protected void RedoInternal() {
             if( !Commands.Redo( out var item ) ) return;
+            Changes++;
+            AllChanges++;
             item.Redo();
             File.OnChange();
         }

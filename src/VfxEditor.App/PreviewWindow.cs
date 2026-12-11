@@ -41,7 +41,12 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     private readonly PreviewSound Sound = new();
     private bool SoundOn = !Environment.GetCommandLineArgs().Contains( "--capture" ); // self-tests stay quiet
 
+    /// <summary>The sounds heard in this playback, for replacing one.</summary>
+    private readonly List<(string Path, int Index)> HeardSounds = [];
+    public Action<string, int> ReplaceSound = ( _, _ ) => { };
+
     private void Hear( string path, int index ) {
+        if( !HeardSounds.Contains( (path, index) ) ) { HeardSounds.Add( (path, index) ); if( HeardSounds.Count > 12 ) HeardSounds.RemoveAt( 0 ); }
         if( SoundOn && Playing && SeekTarget < 0 ) Sound.Play( path, index );
     }
 
@@ -161,6 +166,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             if( physics is { } opened && ( Physics.Path.Length > 0 || Skill == null && ActiveFile() == null ) ) PlayPhysics( opened.Path );
             else if( physics == null && Physics.Path.Length > 0 ) CloseSkill();
         }
+        FollowEditor( physics );
         if( !Playing || !SoundOn ) Sound.Stop();
         if( Skill != null ) {
             UpdateSkill( deltaSeconds );
@@ -219,12 +225,21 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         var statusHeight = ImGui.GetFrameHeightWithSpacing() + ( ShowTransform ? TransformPanel.Height : 0 );
         var size = new Vector2( MathF.Max( 16, avail.X ), MathF.Max( 16, avail.Y - statusHeight ) );
         Renderer.Resize( ( int )size.X, ( int )size.Y );
+        var rendering = FrameProfile.Now;
+        var outlined = OutlineSelection();
         if( Skill != null ) Renderer.Render( Skill.Effects, Skill.Scene, Camera );
         else if( Others.Count > 0 && Runtime != null ) Renderer.Render( [Runtime, .. Others], Runtime.Scene, Camera );
         else Renderer.Render( Runtime, Camera );
+        FrameProfile.Add( "    3D render (CPU)", rendering );
 
         var imagePos = ImGui.GetCursorScreenPos();
         ImGui.Image( new ImTextureRef( null, new ImTextureID( Renderer.Output ) ), size );
+        if( Playback.AutoKey ) { // auto key on: a red frame, and what it does
+            var frame = ImGui.GetWindowDrawList();
+            frame.AddRect( imagePos, imagePos + size, Playback.RecordColor, 0, 0, 3 );
+            var note = Gui.T( "● 自动关键帧：移动、旋转、缩放会在当前帧 K 帧¦● Auto key: moving, turning and sizing key this frame" );
+            frame.AddText( imagePos + new Vector2( size.X - ImGui.CalcTextSize( note ).X - 10, size.Y - ImGui.GetTextLineHeight() - 8 ), Playback.RecordColor, note );
+        }
         // An invisible button over the image owns the mouse, so dragging orbits the camera instead of moving the window.
         ImGui.SetCursorScreenPos( imagePos );
         ImGui.InvisibleButton( "##viewport", size, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight | ImGuiButtonFlags.MouseButtonMiddle );
@@ -235,15 +250,20 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         if( Skill != null && Physics.Path.Length > 0 ) Physics.Draw( Camera, imagePos, size, hovered, focused );
         if( Skill == null && Runtime != null ) Tools.Update( Runtime, imagePos, size, hovered, focused );
         (LastCorner, LastSize) = (imagePos, size);
-        if( Above != null ) {
+        DrawOutlines( imagePos, size, outlined );
+        {
             var list = ImGui.GetWindowDrawList();
             list.PushClipRect( imagePos, imagePos + size, true );
-            Above( list, hovered );
+            Above?.Invoke( list, hovered );
+            DrawSkeleton( list, hovered );
             list.PopClipRect();
         }
 
         if( CurrentFile == null && Skill == null ) {
-            var text = "在特效编辑器中打开一个 .avfx 文件¦Open an .avfx file in the VFX editor";
+            var front = Gui.Modern ? Gui.ShownEditor : null;
+            var text = front == null || front.Group == ( object? )Plugin.AvfxManager ? "在特效编辑器中打开一个 .avfx 文件¦Open an .avfx file in the VFX editor"
+                : front.Group == ( object? )Plugin.PhybManager || front.Group == ( object? )Plugin.SklbManager ? $"在右边打开一个 .{front.Extension} 文件，就会在这里显示¦Open a .{front.Extension} file on the right to see it here"
+                : $".{front.Extension} 文件没有 3D 预览¦.{front.Extension} files have no 3D preview";
             var textSize = Gui.CalcTextSize( text );
             ImGui.GetWindowDrawList().AddText( imagePos + ( size - textSize ) / 2, 0xFFBBBBBB, Gui.T( text ) );
         }
@@ -267,24 +287,95 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     private int Length => Skill != null ? ( int )Skill.Skill.Length : CurrentFile == null ? LoopLength
         : Math.Max( Runtime is { Endless: true } ? ( ( int )Runtime.Time / LoopLength + 1 ) * LoopLength : LoopLength, CurrentFile.Main.Timelines.Select( t => Playback.StartOf( t ) + t.Items.Select( i => i.EndTime.Value ).DefaultIfEmpty( 0 ).Max() + 30 ).DefaultIfEmpty( 0 ).Max() );
 
+    // ===== Outlines of what is selected =====
+
+    /// <summary>
+    /// The particle nodes to outline: the selected particles, and those that selected emitters (and the emitters under them)
+    /// make, as After Effects outlines a whole layer. The value says whether it belongs to the active node (brighter).
+    /// </summary>
+    private Dictionary<AvfxNode, bool> OutlineSelection() {
+        var wanted = new Dictionary<AvfxNode, bool>( ReferenceEqualityComparer.Instance );
+        void Add( AvfxNode node, bool active, int depth ) {
+            if( depth > 8 ) return;
+            if( node is AvfxParticle ) wanted[node] = active || wanted.GetValueOrDefault( node );
+            else if( node is AvfxEmitter emitter ) {
+                foreach( var item in emitter.Particles ) if( item.ParticleSelect.Selected is { } p ) Add( p, active, depth + 1 );
+                foreach( var item in emitter.Emitters ) if( item.EmitterSelect.Selected is { } c && c != emitter ) Add( c, active, depth + 1 );
+            }
+            else if( node is AvfxTimeline timeline ) foreach( var item in timeline.Items ) if( item.EmitterSelect.Selected is { } e ) Add( e, active, depth + 1 );
+        }
+        foreach( var node in Selection.Nodes ) Add( node, node == Selection.Active, 0 );
+        Renderer.Outline.Clear();
+        foreach( var node in wanted.Keys ) Renderer.Outline.Add( node );
+        return wanted;
+    }
+
+    /// <summary>Each outlined particle's hull, orange (the active node's brighter), over a dark edge so it reads on light effects too.</summary>
+    private void DrawOutlines( Vector2 corner, Vector2 size, Dictionary<AvfxNode, bool> outlined ) {
+        if( Renderer.Outlines.Count == 0 ) return;
+        var draw = ImGui.GetWindowDrawList();
+        draw.PushClipRect( corner, corner + size, true );
+        foreach( var (node, hull) in Renderer.Outlines ) {
+            if( hull.Length == 0 ) continue;
+            var colour = outlined.GetValueOrDefault( node ) ? 0xFF6CD8FF : 0xFF2C9CFF;
+            var points = hull.Select( h => corner + new Vector2( h.X, h.Y ) * size ).ToArray();
+            if( points.Length == 1 ) { draw.AddCircle( points[0], 5, colour, 0, 2 ); continue; }
+            if( points.Length == 2 ) { draw.AddLine( points[0], points[1], 0x90000000, 4 ); draw.AddLine( points[0], points[1], colour, 2 ); continue; }
+            for( var i = 0; i < points.Length; i++ ) draw.AddLine( points[i], points[( i + 1 ) % points.Length], 0x90000000, 4 );
+            for( var i = 0; i < points.Length; i++ ) draw.AddLine( points[i], points[( i + 1 ) % points.Length], colour, 2 );
+        }
+        draw.PopClipRect();
+    }
+
     private void DrawToolbar() {
-        if( Gui.Tool( Playing ? FontAwesomeIcon.Pause : FontAwesomeIcon.Play, Playing ? "暂停¦Pause" : "播放¦Play" ) ) Playing = !Playing;
-        ImGui.SameLine();
-        if( Gui.Tool( FontAwesomeIcon.StepBackward, "重播¦Restart" ) ) { if( Skill != null ) Skill.Reset(); else Runtime?.Reset(); }
-        ImGui.SameLine();
-        if( Gui.Tool( FontAwesomeIcon.StepForward, "单帧¦Step" ) ) { Playing = false; if( Skill != null ) Skill.Step(); else Runtime?.Step(); }
-        ImGui.SameLine();
-        Gui.Toggle( FontAwesomeIcon.Redo, "循环¦Loop", ref Loop );
-        ImGui.SameLine();
+        // The time has one bar, the timeline panel's; only when that is closed does the preview keep its own
+        var ownBar = !Playback.TimelineBelow;
+        if( ownBar ) {
+            if( Playback.PlayButton( Playing ) ) Playing = !Playing;
+            ImGui.SameLine();
+            if( Gui.Tool( FontAwesomeIcon.StepBackward, "重播¦Restart" ) ) { if( Skill != null ) Skill.Reset(); else Runtime?.Reset(); }
+            ImGui.SameLine();
+            if( Gui.Tool( FontAwesomeIcon.StepForward, "单帧¦Step" ) ) { Playing = false; if( Skill != null ) Skill.Step(); else Runtime?.Step(); }
+            ImGui.SameLine();
+            Gui.Toggle( FontAwesomeIcon.Redo, "循环¦Loop", ref Loop );
+            ImGui.SameLine();
+            Playback.AutoKeyButton();
+            ImGui.SameLine();
+        }
         ImGui.SetNextItemWidth( 90 * ImGuiHelpers.GlobalScale );
         if( Gui.BeginCombo( "##speed", $"{Speed:0.##}x" ) ) {
             foreach( var s in new[] { 0.1f, 0.25f, 0.5f, 1f, 2f } ) if( Gui.Selectable( $"{s:0.##}x", s == Speed ) ) Speed = s;
             ImGui.EndCombo();
         }
         ImGui.SameLine();
-        if( !Gui.Modern ) DrawSkillButton(); // then a second row of display options
+        if( !Gui.Modern ) {
+            DrawSkillButton(); // then a second row of display options
+            ImGui.SameLine();
+            DrawSendButtons();
+        }
         Gui.Toggle( FontAwesomeIcon.VolumeUp, "声音¦Sound", ref SoundOn );
         ImGui.SameLine();
+        Gui.Toggle( FontAwesomeIcon.User, "显示角色¦Show the actors", ref Renderer.ShowCharacters ); // standalone: on the bar, not only in the Show… menu
+        ImGui.SameLine();
+        if( HeardSounds.Count > 0 ) {
+            if( Gui.Tool( FontAwesomeIcon.Music, $"这次播放里的 {HeardSounds.Count} 个声音：试听、替换¦The {HeardSounds.Count} sounds of this playback: listen, replace" ) ) Gui.OpenPopup( "##sounds" );
+            ImGui.SameLine();
+        }
+        if( ImGui.BeginPopup( "##sounds" ) ) {
+            Gui.TextDisabled( "播放时听到的声音¦Sounds heard while playing" );
+            for( var i = 0; i < HeardSounds.Count; i++ ) {
+                var (path, index) = HeardSounds[i];
+                ImGui.PushID( i );
+                if( Gui.SmallButton( "试听¦Listen" ) ) Sound.Play( path, index );
+                ImGui.SameLine();
+                if( Gui.SmallButton( "替换…¦Replace…" ) ) { ImGui.CloseCurrentPopup(); ReplaceSound( path, index ); }
+                ImGui.SameLine();
+                ImGui.TextUnformatted( $"{System.IO.Path.GetFileName( path )}  #{index}" );
+                if( ImGui.IsItemHovered() ) Gui.SetTooltip( path );
+                ImGui.PopID();
+            }
+            ImGui.EndPopup();
+        }
         if( Gui.Tool( FontAwesomeIcon.Eye, "显示…¦Show…" ) ) Gui.OpenPopup( "##show" );
         if( ImGui.BeginPopup( "##show" ) ) {
             Gui.Checkbox( "网格¦Grid", ref Renderer.ShowGrid );
@@ -334,8 +425,11 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         if( Gui.Modern ) {
             ImGui.SameLine();
             DrawSkillButton();
+            ImGui.SameLine();
+            DrawSendButtons();
         }
 
+        if( !ownBar ) return;
         var frame = ( int )( Skill?.Time ?? Runtime?.Time ?? 0 );
         ImGui.SetNextItemWidth( -1 );
         if( Gui.SliderInt( "##time", ref frame, 0, Length, "帧 %d¦frame %d" ) ) {
@@ -409,6 +503,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         else if( Key( ImGuiKey.RightArrow, shift: true ) ) Seek( last );
         else if( Key( ImGuiKey.Home ) ) Camera.Reset();
         else if( Key( ImGuiKey.N ) ) ToggleOutliner?.Invoke();
+        else if( Key( ImGuiKey.K, shift: true ) ) Playback.AutoKey = !Playback.AutoKey;
         else if( Key( ImGuiKey.Tab ) ) OpenGraph?.Invoke();
         // The numeric keypad's views, also on the number row: from the front, the side and above; Ctrl from the other way.
         foreach( var back in new[] { false, true } ) foreach( var (a, b, yaw, pitch) in new[] { (ImGuiKey.Keypad1, ImGuiKey.Key1, 0f, 0f), (ImGuiKey.Keypad3, ImGuiKey.Key3, MathF.PI / 2, 0f), (ImGuiKey.Keypad7, ImGuiKey.Key7, 0f, 1.5f) } )
@@ -450,6 +545,75 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         catch( Exception e ) { SkillError = e.Message; }
     }
 
+    // ===== The preview follows the editor in front =====
+
+    private object? FrontWas;
+    private string SkeletonShown = "";
+    private (string Source, HashSet<string> Names) SkeletonBones = ("", []);
+
+    /// <summary>
+    /// With the physics editor in front its file is shown at work, with the skeleton editor the character stands with its
+    /// bones drawn (those of the open file marked), and back with the effect editor the effect plays again.
+    /// </summary>
+    private void FollowEditor( (VfxEditor.PhybFormat.PhybFile File, string Path)? physics ) {
+        if( !Gui.Modern || Gui.ShownEditor?.Group is not { } front ) return;
+        var came = front != FrontWas;
+        FrontWas = front;
+        if( front == ( object? )Plugin.PhybManager ) {
+            if( physics is { } open && open.Path != Physics.Path ) PlayPhysics( open.Path );
+            if( came ) Renderer.ShowCharacters = true;
+        }
+        else if( front == ( object? )Plugin.SklbManager ) {
+            var doc = Plugin.SklbManager.Managers.Select( m => m.ActiveDocument ).FirstOrDefault( d => d?.File != null );
+            var source = doc?.AutomationSummary()["source"]?.ToString() ?? "";
+            if( came ) Renderer.ShowCharacters = true;
+            if( doc != null && source != SkeletonBones.Source ) {
+                try { SkeletonBones = (source, [.. global::VfxEditor.Standalone.Core.HavokSkeleton.FromSklb( doc.File.ToBytes(), source ).Names]); }
+                catch { SkeletonBones = (source, []); }
+            }
+            // Someone to wear it: standing, when nothing else is playing
+            if( doc != null && ( Skill == null && Runtime == null || came && Physics.Path.Length > 0 ) && SkeletonShown != source ) StandFor( source );
+        }
+        else if( front == ( object? )Plugin.AvfxManager && came && ( Physics.Path.Length > 0 || SkeletonShown.Length > 0 ) ) {
+            CloseSkill();
+            SkeletonShown = "";
+        }
+    }
+
+    private void StandFor( string source ) {
+        SkeletonShown = source;
+        var motions = PhysicsStage.Motions( null );
+        if( motions.Count == 0 ) return;
+        var (_, pap, clip) = motions.FirstOrDefault( m => m.Label.Contains( "Idle" ) && !m.Label.Contains( "Battle" ) ) is { Pap: not null } idle ? idle : motions[0];
+        var name = System.IO.Path.GetFileName( source );
+        Play( name, () => SkillTimeline.OfClip( Dalamud.DataManager.GetFile( pap ).Data, clip, CharacterSetup.Current.Race, name ) );
+        if( Skill != null ) Skill.Endless = true;
+    }
+
+    /// <summary>With the skeleton editor in front: every bone of the character, those of the open file brighter, the one picked in the editor marked.</summary>
+    private void DrawSkeleton( ImDrawListPtr draw, bool hovered ) {
+        if( !Gui.Modern || Gui.ShownEditor?.Group != ( object? )Plugin.SklbManager || Caster is not { Skeleton: { } skeleton } caster ) return;
+        var picked = Plugin.SklbManager.Managers.Select( m => m.ActiveDocument?.File?.Bones?.SelectedName ).FirstOrDefault( n => n != null );
+        var mouse = ImGui.GetMousePos();
+        string? nearest = null;
+        var best = 12f;
+        for( var i = 0; i < skeleton.Count; i++ ) {
+            var name = skeleton.Names[i];
+            if( ScreenOf( caster.Bone( name ) ) is not { } at ) continue;
+            var own = SkeletonBones.Names.Contains( name );
+            var parent = skeleton.Parents[i];
+            if( parent >= 0 && ScreenOf( caster.Bone( skeleton.Names[parent] ) ) is { } up ) draw.AddLine( up, at, own ? 0xC040C8FF : 0x40FFFFFF, own ? 1.5f : 1 );
+            draw.AddCircleFilled( at, name == picked ? 6 : own ? 3 : 2, name == picked ? 0xFF40FFFF : own ? 0xFF40C8FF : 0x90FFFFFF );
+            var distance = Vector2.Distance( at, mouse );
+            if( distance < best ) (best, nearest) = (distance, name);
+        }
+        if( picked != null && ScreenOf( caster.Bone( picked ) ) is { } there ) draw.AddText( there + new Vector2( 9, -9 ), 0xFF40FFFF, picked );
+        // A click on one of the file's bones goes to it in the skeleton editor
+        if( hovered && nearest != null && ImGui.IsMouseReleased( ImGuiMouseButton.Left ) && Vector2.Distance( ImGui.GetIO().MouseClickedPos[0], mouse ) < 4
+            && Plugin.SklbManager.Managers.Select( m => m.ActiveDocument?.File?.Bones?.Named( nearest ) ).FirstOrDefault( b => b != null ) is { } bone ) VfxEditor.Standalone.Reveal.Show( bone );
+        if( hovered && nearest != null && nearest != picked && ScreenOf( caster.Bone( nearest ) ) is { } p ) draw.AddText( p + new Vector2( 8, -8 ), 0xFFFFFFFF, nearest + ( VfxEditor.Standalone.Editor.BoneNames.Of( nearest ) is { } c ? " " + c : "" ) );
+    }
+
     /// <summary>The physics file's parts, in the outliner's place.</summary>
     public bool PhysicsPanel() => Physics.Path.Length > 0 && Physics.Panel();
 
@@ -468,6 +632,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             var distance = ( Skill?.Scene ?? Runtime?.Scene )?.TargetDistance ?? 6;
             SkillRace = CharacterSetup.Current.Race;
             PhysicsSway.OpenFile = OpenPhysics;
+            HeardSounds.Clear();
             Skill = new SkillPlayer( load(), distance ) { OpenFile = OpenEffect, Heard = Hear };
             Sound.Refresh();
             SkillPath = path;
@@ -517,6 +682,54 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             // Effects step 30 times a second; the body moves smoothly in between.
             Skill.Scene.Refresh();
             Skill.Pose( Math.Max( 0, Skill.Time - 1 + ( float )Accumulator ) );
+        }
+    }
+
+    /// <summary>Sends what is being edited to Blender (Ctrl+B); null when there is no link.</summary>
+    public Action? SendBlender;
+    public Func<bool> BlenderConnected = () => false;
+    /// <summary>Shows the changed files in the running game, through the bridge plugin.</summary>
+    public Action? SendGame;
+    public Action? StopGame;
+    public Func<bool> IsLive = () => false;
+    public Action<bool> SetLive = _ => { };
+    /// <summary>What "send to game" plays, for its tooltip.</summary>
+    public Func<string?> GamePlays = () => null;
+
+    /// <summary>Starts a new row when the button would not fit after what is already on this one.</summary>
+    private static void Fit( string label ) {
+        var width = ImGui.CalcTextSize( Gui.T( label ) ).X + ImGui.GetStyle().FramePadding.X * 2;
+        if( ImGui.GetContentRegionAvail().X < width ) ImGui.NewLine();
+    }
+
+    private void DrawSendButtons() {
+        if( SendBlender != null ) {
+            Fit( "发送到 Blender¦Send to Blender" );
+            var connected = BlenderConnected();
+            if( connected ) ImGui.PushStyleColor( ImGuiCol.Text, Playback.PlayingColorV );
+            if( Gui.Button( "发送到 Blender¦Send to Blender" ) ) SendBlender();
+            if( connected ) ImGui.PopStyleColor();
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( ( connected ? "Blender 已连接（绿色）。" : "Blender 未连接：打开装了 FFXIV VFX 插件的 Blender。" )
+                + "\n在动作编辑器里发送当前动作（带角色），在骨架编辑器里发送骨骼，其他时候发送特效（选中了发射器或粒子时只发选中的）。\n在 Blender 侧栏 FFXIV 页点“发送回编辑器”就会回到这里。快捷键 Ctrl+B"
+                + "¦" + ( connected ? "Blender is connected (green). " : "Blender is not connected: open Blender with the FFXIV VFX add-on. " )
+                + "Sends the animation (with the character) from the animation editor, the skeleton from the skeleton editor, otherwise the effect (only the selected emitters or particles, if any).\nSend to editor in Blender's FFXIV sidebar brings it back. Ctrl+B" );
+            ImGui.SameLine();
+        }
+        if( SendGame != null ) {
+            Fit( "发送到游戏¦Send to game" );
+            var what = GamePlays();
+            if( Gui.Button( "发送到游戏¦Send to game" ) ) SendGame();
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "把改过的文件作为临时模组放进正在运行的游戏，再在你的角色身上播放" + ( what ?? "正在编辑的内容" )
+                + "（需要游戏里的 VFX Studio 插件，/vfxstudio 查看状态）¦Puts the changed files into the running game as a temporary mod, then plays what is being edited on your character (needs the VFX Studio plugin in the game; /vfxstudio shows it)" );
+            ImGui.SameLine();
+            Fit( "实时同步¦Live" );
+            var live = IsLive();
+            if( Gui.Checkbox( "实时同步¦Live", ref live ) ) SetLive( live );
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "每次改动停手 0.6 秒后自动发送到游戏并重新播放¦Sends each change to the game 0.6 s after it and plays it again" );
+            ImGui.SameLine();
+            Fit( "停止¦Stop" );
+            if( Gui.Button( "停止¦Stop##game" ) ) StopGame?.Invoke();
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "停止游戏里正在播放的内容¦Stops what plays in the game" );
         }
     }
 

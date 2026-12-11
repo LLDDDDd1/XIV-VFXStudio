@@ -82,6 +82,10 @@ namespace VfxEditor.PhybFormat.Collision {
             foreach( var item in Spheres ) item.Write( writer );
         }
 
+        /// <summary>standalone: whether a shape is one of these.</summary>
+        public bool Holds( object part ) => part != null && ( Capsules.Exists( x => ReferenceEquals( x, part ) ) || Ellipsoids.Exists( x => ReferenceEquals( x, part ) )
+            || NormalPlanes.Exists( x => ReferenceEquals( x, part ) ) || ThreePointPlanes.Exists( x => ReferenceEquals( x, part ) ) || Spheres.Exists( x => ReferenceEquals( x, part ) ) );
+
         public void Draw() {
             using var _ = ImRaii.PushId( "Collision" );
 
@@ -94,23 +98,23 @@ namespace VfxEditor.PhybFormat.Collision {
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Capsules" ) ) ) {
+            using( var tab = ImRaii.TabItem( UiText.Label( "Capsules" ), Standalone.Reveal.Tab( Standalone.Reveal.Target is { } t && Capsules.Exists( x => ReferenceEquals( x, t ) ) ) ) ) { // standalone
                 if( tab ) CapsuleSplitView.Draw();
             }
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Ellipsoids" ) ) ) {
+            using( var tab = ImRaii.TabItem( UiText.Label( "Ellipsoids" ), Standalone.Reveal.Tab( Standalone.Reveal.Target is { } t && Ellipsoids.Exists( x => ReferenceEquals( x, t ) ) ) ) ) { // standalone
                 if( tab ) EllipsoidSplitView.Draw();
             }
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Normal Planes" ) ) ) {
+            using( var tab = ImRaii.TabItem( UiText.Label( "Normal Planes" ), Standalone.Reveal.Tab( Standalone.Reveal.Target is { } t && NormalPlanes.Exists( x => ReferenceEquals( x, t ) ) ) ) ) { // standalone
                 if( tab ) NormalPlaneSplitView.Draw();
             }
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Three-Point Planes" ) ) ) {
+            using( var tab = ImRaii.TabItem( UiText.Label( "Three-Point Planes" ), Standalone.Reveal.Tab( Standalone.Reveal.Target is { } t && ThreePointPlanes.Exists( x => ReferenceEquals( x, t ) ) ) ) ) { // standalone
                 if( tab ) ThreePointPlaneSplitView.Draw();
             }
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Spheres" ) ) ) {
+            using( var tab = ImRaii.TabItem( UiText.Label( "Spheres" ), Standalone.Reveal.Tab( Standalone.Reveal.Target is { } t && Spheres.Exists( x => ReferenceEquals( x, t ) ) ) ) ) { // standalone
                 if( tab ) SphereDropdown.Draw();
             }
         }

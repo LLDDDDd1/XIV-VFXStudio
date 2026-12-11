@@ -10,6 +10,7 @@ using System.Numerics;
 using System.Text.Json.Nodes;
 using VfxEditor.Automation;
 using VfxEditor.AvfxFormat;
+using VfxEditor.FileManager;
 using VfxEditor.Formats.TextureFormat;
 using VfxEditor.Standalone.Preview;
 using static VfxEditor.AvfxFormat.Enums;
@@ -31,7 +32,11 @@ namespace VfxEditor.Standalone.Core {
             public readonly List<(Matrix4x4 World, Vector4 Color)> Frames = [];
         }
 
-        public JsonObject ExportSpec( string effect, string output, int frames, bool overwrite ) => Run( () => {
+        /// <summary>The document id of a file open in the editor, or null.</summary>
+        public string IdOf( FileManagerFile file ) => On( () => { lock( Lock ) { Follow(); return Documents.Values.FirstOrDefault( d => ReferenceEquals( d.File, file ) )?.Id; } } );
+
+        /// <param name="keep">Which particles to take; null for all of them.</param>
+        public JsonObject ExportSpec( string effect, string output, int frames, bool overwrite, Func<ParticleState, bool> keep = null ) => Run( () => {
             if( !output.EndsWith( ".json", StringComparison.OrdinalIgnoreCase ) ) throw new ArgumentException( "output must be .json" );
             if( File.Exists( output ) && !overwrite ) throw new ArgumentException( $"{output} 已存在 / exists" );
             var known = OpenDocuments.FirstOrDefault( d => d.Id == effect );
@@ -44,7 +49,7 @@ namespace VfxEditor.Standalone.Core {
             var runtime = new AvfxRuntime( file );
             for( var f = 0; f < Math.Clamp( frames, 1, 1200 ) && !runtime.Finished; f++ ) {
                 runtime.Step();
-                foreach( var p in runtime.Particles.Where( p => p.Age > 0 ) ) {
+                foreach( var p in runtime.Particles.Where( p => p.Age > 0 && ( keep == null || keep( p ) ) ) ) {
                     if( !seen.ContainsKey( p ) && seen.Count >= MostElements ) { left.Add( p ); continue; }
                     if( !seen.TryGetValue( p, out var r ) ) seen[p] = r = new Recorded { Particle = p, Start = f, Texture = p.Layers.FirstOrDefault( l => l.On && l.Texture >= 0 ).Texture };
                     if( p.Layers.All( l => !l.On || l.Texture < 0 ) ) r.Texture = -1;
@@ -56,6 +61,7 @@ namespace VfxEditor.Standalone.Core {
             }
             // What was never visible is of no use in Blender.
             var elements = seen.Values.Where( r => r.Frames.Any( x => x.Color.W > 0.001f && x.Color.X + x.Color.Y + x.Color.Z > 0.001f && MathF.Abs( x.World.GetDeterminant() ) > 1e-12f ) ).OrderBy( r => r.Start ).ToList();
+            if( elements.Count == 0 && keep != null ) throw new ArgumentException( "选中的部分在播放中没有看得见的粒子 / nothing visible comes from the selection" );
             if( elements.Count == 0 ) throw new ArgumentException( "这个特效里没有看得见的东西 / nothing visible in this effect" );
 
             var folder = Path.GetDirectoryName( Path.GetFullPath( output ) )!;

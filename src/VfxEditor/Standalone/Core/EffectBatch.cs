@@ -59,9 +59,9 @@ namespace VfxEditor.Standalone.Core {
             _ => null,
         };
 
-        /// <summary>A curve's value at the first frame: its first key, or what it rests at.</summary>
-        public static Vector3 Rest( AvfxCurve3Axis curve, float rest ) {
-            static float At( AvfxCurveData axis, float rest ) => axis.IsAssigned() && axis.Keys.Count > 0 ? axis.Keys[0].Data.Value.Z : rest;
+        /// <summary>A curve's value at the first frame (its first key, or what it rests at), or at a frame of its own.</summary>
+        public static Vector3 Rest( AvfxCurve3Axis curve, float rest, int? time = null ) {
+            float At( AvfxCurveData axis, float rest ) => !axis.IsAssigned() || axis.Keys.Count == 0 ? rest : time is { } t ? Preview.CurveEval.Eval( axis, t, rest ) : axis.Keys[0].Data.Value.Z;
             if( curve == null || !curve.IsAssigned() ) return new( rest );
             AvfxCurveData[] axes = [curve.X, curve.Y, curve.Z];
             var v = new Vector3( At( curve.X, rest ), At( curve.Y, rest ), At( curve.Z, rest ) );
@@ -77,7 +77,33 @@ namespace VfxEditor.Standalone.Core {
         public bool Move( Func<AvfxNode, Vector3> by ) => Run( () => Shift( by ) );
 
         private void Shift( Func<AvfxNode, Vector3> by ) {
-            foreach( var node in Nodes ) if( Transforms( node ) is { } t ) Add( t.Position, by( node ), 0 );
+            foreach( var node in Nodes ) if( Transforms( node ) is { } t ) Keyed( node, () => Add( t.Position, by( node ), 0 ) );
+        }
+
+        // ===== Auto key =====
+        // With auto key on, moving, turning and sizing in the preview change the value at the frame shown (a key there,
+        // added if needed) instead of the whole curve alike, as Blender and After Effects record.
+        private int? KeyTime;
+
+        private void Keyed( AvfxNode node, Action change ) {
+            KeyTime = Playback.AutoKey && Playback.LocalFrame( node ) is { } frame ? frame : null;
+            if( Playback.AutoKey && KeyTime == null ) Playback.Say( "自动关键帧：它在这一帧不在场，所以改的是整条曲线（把时间移到它出现的时候再改）¦Auto key: it is not there at this frame, so the whole curve changed (move to when it shows)" );
+            try { change(); }
+            finally { KeyTime = null; }
+        }
+
+        /// <summary>The axis with its value at the key time changed: the key there, or a new one (a first one keeps the old value at the start).</summary>
+        private void KeyAt( AvfxCurveData axis, int time, float rest, Func<float, float> change ) {
+            var keys = axis.IsAssigned() ? axis.Keys.Select( k => (Type: k.Type.Value, Time: ( int )k.Time.Value, Data: k.Data.Value) ).ToList() : [];
+            var now = keys.Count == 0 ? rest : Preview.CurveEval.Eval( axis, time, rest );
+            var there = keys.FindIndex( k => k.Time == time );
+            if( there >= 0 ) keys[there] = keys[there] with { Data = keys[there].Data with { Z = change( now ) } };
+            else {
+                if( keys.Count == 0 && time > 0 ) keys.Add( (KeyType.Linear, 0, new Vector3( 1, 1, now )) );
+                var next = keys.FindIndex( k => k.Time > time );
+                keys.Add( (next >= 0 ? keys[next].Type : keys.Count > 0 ? keys[^1].Type : KeyType.Linear, time, new Vector3( 1, 1, change( now ) )) );
+            }
+            Replace( axis, keys.OrderBy( k => k.Time ) );
         }
 
         /// <summary>Fills in a new point light. For use inside another change.</summary>
@@ -123,7 +149,7 @@ namespace VfxEditor.Standalone.Core {
         } );
 
         public bool Rotate( Vector3 degrees ) => Run( () => {
-            foreach( var node in Nodes ) if( Transforms( node ) is { Rotation: not null } t ) Add( t.Rotation, degrees * ( MathF.PI / 180 ), 0 );
+            foreach( var node in Nodes ) if( Transforms( node ) is { Rotation: not null } t ) Keyed( node, () => Add( t.Rotation, degrees * ( MathF.PI / 180 ), 0 ) );
         } );
 
         public bool Scale( Vector3 by ) => Run( () => {
@@ -131,16 +157,16 @@ namespace VfxEditor.Standalone.Core {
                 if( light.DistanceScale.IsAssigned() && light.DistanceScale.Keys.Count > 0 ) Map( light.DistanceScale, k => k with { Z = k.Z * by.X } );
                 else Replace( light.DistanceScale, [(KeyType.Linear, 0, new Vector3( 1, 1, by.X ))] );
             }
-            foreach( var node in Nodes ) if( Transforms( node ) is { Scale: not null } t ) Axes( t.Scale, by.X == by.Y && by.Y == by.Z, 1, ( axis, v ) => v * by[axis], axis => by[axis] != 1 );
+            foreach( var node in Nodes ) if( Transforms( node ) is { Scale: not null } t ) Keyed( node, () => Axes( t.Scale, by.X == by.Y && by.Y == by.Z, 1, ( axis, v ) => v * by[axis], axis => by[axis] != 1 ) );
         } );
 
         /// <summary>Adds the same xyz to every key of position (0), rotation in degrees (1) or scale (2), all frames alike.</summary>
         public bool AddToKeys( int what, Vector3 by ) => Run( () => {
-            foreach( var node in Nodes ) if( Transforms( node ) is { } t ) {
+            foreach( var node in Nodes ) if( Transforms( node ) is { } t ) Keyed( node, () => { // with auto key: at the frame shown
                 if( what == 0 ) Add( t.Position, by, 0 );
                 else if( what == 1 ) { if( t.Rotation != null ) Add( t.Rotation, by * ( MathF.PI / 180 ), 0 ); }
                 else if( t.Scale != null ) Add( t.Scale, by, 1 );
-            }
+            } );
         } );
 
         /// <summary>Sets where the selected things stop: the end frame of the timeline entries that play them, and their life when asked.</summary>
@@ -170,8 +196,14 @@ namespace VfxEditor.Standalone.Core {
             }
             for( var i = 0; i < 3; i++ ) if( changes( i ) ) {
                 var axis = i;
+                if( KeyTime is { } time ) {
+                    // Axes another drives follow it; only an axis of its own gets a key
+                    if( !uniform || connect == AxisConnect3.None || !connect.ToString()[2..].Contains( "XYZ"[i] ) ) KeyAt( axes[i], time, rest, v => change( axis, v ) );
+                    continue;
+                }
                 if( axes[i].IsAssigned() && axes[i].Keys.Count > 0 ) Map( axes[i], k => k with { Z = change( axis, k.Z ) } );
-                else if( !uniform || connect == AxisConnect3.None ) Replace( axes[i], [(KeyType.Linear, 0, new Vector3( 1, 1, change( axis, rest ) ))] );
+                // No keys yet: the axis gets one (with the axes joined, each one no other axis drives, so a new curve changes too)
+                else if( !uniform || connect == AxisConnect3.None || !connect.ToString()[2..].Contains( "XYZ"[i] ) ) Replace( axes[i], [(KeyType.Linear, 0, new Vector3( 1, 1, change( axis, rest ) ))] );
             }
         }
 

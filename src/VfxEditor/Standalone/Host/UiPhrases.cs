@@ -185,7 +185,7 @@ namespace VfxEditor.Standalone {
             Show Bone Names=显示骨骼名称
             This animation has Havok index=动作编号
             Pap Editor=动作
-            Tmb Editor=时间轴
+            Tmb Editor=技能时间轴
             Scd Editor=声音
             Sklb Editor=骨架
             Skp Editor=骨架参数

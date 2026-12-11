@@ -25,6 +25,7 @@ namespace VfxEditor.Formats.PbdFormat {
         public readonly List<PbdConnection> Connections = [];
 
         private PbdConnection Selected;
+        private bool AutoPicked; // standalone: the first entry is shown at once, once
         private PbdConnection Dragging;
 
         public const uint ExtendedType = 'E' | ( ( uint )'P' << 8 ) | ( ( uint )'B' << 16 ) | ( ( uint )'D' << 24 );
@@ -118,6 +119,7 @@ namespace VfxEditor.Formats.PbdFormat {
             }
             UiUtils.Tooltip( "Create new deformer at root" );
 
+            if( Selected == null && !AutoPicked && Standalone.Gui.Modern && Connections.FirstOrDefault( x => x.Parent == null ) is { } first ) { Selected = first; AutoPicked = true; }
             using( var tree = ImRaii.Child( "Left" ) ) {
                 using var indent = ImRaii.PushStyle( ImGuiStyleVar.IndentSpacing, 9 );
                 foreach( var connection in Connections.Where( x => x.Parent == null ) ) DrawTree( connection );

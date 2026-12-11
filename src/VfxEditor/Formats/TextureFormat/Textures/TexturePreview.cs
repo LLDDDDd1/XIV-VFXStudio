@@ -1,3 +1,4 @@
+using System;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Interface.Utility.Raii;
@@ -14,6 +15,26 @@ namespace VfxEditor.Formats.TextureFormat.Textures {
         public readonly TextureFormat Format;
         public readonly IDalamudTextureWrap Wrap;
 
+        /// <summary>standalone: where the picture is seen, MaskSize × MaskSize (the most opaque pixel of each cell), for outlining it.</summary>
+        public readonly byte[] AlphaMask;
+        public const int MaskSize = 64;
+
+        private static byte[] MaskOf( byte[] rgba, int width, int height ) {
+            if( rgba == null || width <= 0 || height <= 0 || rgba.Length < width * height * 4 ) return null;
+            var mask = new byte[MaskSize * MaskSize];
+            var stepX = Math.Max( 1, width / ( MaskSize * 4 ) );
+            var stepY = Math.Max( 1, height / ( MaskSize * 4 ) );
+            for( var y = 0; y < height; y += stepY ) {
+                var row = y * MaskSize / height * MaskSize;
+                for( var x = 0; x < width; x += stepX ) {
+                    var a = rgba[( y * width + x ) * 4 + 3];
+                    ref var cell = ref mask[row + x * MaskSize / width];
+                    if( a > cell ) cell = a;
+                }
+            }
+            return mask;
+        }
+
         public readonly bool Penumbra;
 
         public TexturePreview( TextureDataFile file, bool penumbra, string gamePath ) : base( gamePath ) {
@@ -23,6 +44,7 @@ namespace VfxEditor.Formats.TextureFormat.Textures {
             Height = file.Header.Height;
             Depth = file.Header.Depth;
             Wrap = Dalamud.TextureProvider.CreateFromRaw( RawImageSpecification.Rgba32( file.Header.Width, file.Header.Height ), file.ImageData );
+            AlphaMask = MaskOf( file.ImageData, Width, Height ); // standalone
             Penumbra = penumbra;
 
             if( Wrap != null ) Plugin.TextureManager.Wraps.Add( Wrap );

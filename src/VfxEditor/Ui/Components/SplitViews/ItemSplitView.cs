@@ -13,6 +13,8 @@ namespace VfxEditor.Ui.Components.SplitViews {
 
         protected override void DrawLeftColumn() {
             if( Selected != null && !Items.Contains( Selected ) ) Selected = null;
+            if( VfxEditor.Standalone.Reveal.Active && VfxEditor.Standalone.Reveal.Target is T shown && Items.Contains( shown ) ) Selected = shown; // standalone: picked in the preview
+            if( Selected == null && Items.Count > 0 && VfxEditor.Standalone.Gui.Modern ) Selected = Items[0]; // standalone: shown at once, not after another click
             for( var idx = 0; idx < Items.Count; idx++ ) {
                 if( DrawLeftItem( Items[idx], idx ) ) break; // break if list modified
             }

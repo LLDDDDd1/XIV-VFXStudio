@@ -21,12 +21,13 @@ internal sealed unsafe class HostUi {
     private readonly nint Hwnd;
     public bool QuitRequested { get; private set; }
 
-    private bool OpenGameDialog;
+    internal bool OpenGameDialog;
     private string GameSearch = "";
     private string GameExtension = "avfx";
     private List<string> GameResults = [];
     private string SelectedGamePath = "";
     private string Message = "";
+    private static readonly System.Text.RegularExpressions.Regex Problem = new( "找不到|打不开|没能|不支持|没有|失败|错误|Could not|Not found|Unsupported|failed|error", System.Text.RegularExpressions.RegexOptions.IgnoreCase );
     private DateTime MessageTime;
 
     private bool FirstRun;
@@ -34,7 +35,7 @@ internal sealed unsafe class HostUi {
 
     public HostUi( string gamePath, nint hwnd, bool firstRun, PreviewWindow preview, float scale, bool? modern = null ) {
         FirstRun = firstRun;
-        Bench = new( scale, modern ) { Switched = OnSwitch, Restored = OpenPanels };
+        Bench = new( scale, modern ) { Switched = OnSwitch, Restored = OpenPanels, Front = title => Gui.ToFront( title ) };
         Preview = preview;
         global::VfxEditor.Standalone.Editor.PapMotionPanel.Preview = preview.PlayClip;
         global::VfxEditor.Standalone.Editor.PapMotionPanel.PlaySkill = preview.PlaySkill;
@@ -49,6 +50,27 @@ internal sealed unsafe class HostUi {
             .Select( d => (d.AutomationSummary()["source"]?.ToString() ?? "", d.File) )];
         Shared = new SharedSession( this );
         Projects = new Projects( Shared.Session, hwnd, Notify );
+        try { Blender = new BlenderLink( FromBlender ); }
+        catch( Exception e ) { Dalamud.Error( e, "Blender link" ); }
+        if( Preview != null ) {
+            if( Blender != null ) {
+                Preview.SendBlender = SendToBlender;
+                Preview.BlenderConnected = () => Blender.Connected;
+            }
+            Preview.SendGame = SendToGame;
+            Preview.StopGame = StopInGame;
+            Preview.IsLive = () => LiveGame;
+            Preview.SetLive = on => { LiveGame = on; if( on ) SyncedChanges = -1; };
+            Preview.GamePlays = () => WhatToPlay()?.Label;
+        }
+        var start = new StartPage( this );
+        Gui.StartPage = start.Draw;
+        Gui.OpenLocal = OpenLocalFileDialog;
+        global::VfxEditor.Standalone.Preview.PreviewSound.Open = path => Plugin.ScdManager?.Documents.FirstOrDefault( d => d.File != null && Names( d, path ) )?.File;
+        if( Preview != null ) Preview.ReplaceSound = ReplaceSound;
+        ScdQuick.PickAudio = () => NativeDialogs.OpenFile( Hwnd, "音频¦Audio", "*.wav;*.ogg;*.mp3;*.flac;*.m4a" );
+        Playback.Say = Notify;
+        ScdQuick.Say = ( text, problem ) => { if( Gui.Modern ) Toasts.Show( text, problem ); else Notify( text ); };
         if( preview != null ) (preview.ToggleOutliner, preview.OpenGraph) = (ToggleOutliner, OpenGraph);
         GamePath = gamePath;
         Hwnd = hwnd;
@@ -85,11 +107,46 @@ internal sealed unsafe class HostUi {
         ( Outliner ??= new( Preview.Selection ) { Instead = Preview.PhysicsPanel } ).IsOpen = true;
         OpenGraph();
         (Playback.ShowTimeline, Playback.ShowCurves) = (ShowTimeline, ShowCurves);
-        Curves ??= new( Preview.Selection ); // closed: the curves show in the editor's page until their panel is asked for
+        var chosen = Preview.Selection;
+        Playback.Stopwatches = node => Stopwatches.Draw( node, chosen );
+        // One panel for time: layers, keyframes and the curves' graph; the presets beside it
+        ShowPresets( true );
         ShowTimeline( true );
+        // Every editor is a tab on the right from the start, so a kind of file is one click away
+        foreach( var group in Plugin.Groups ) if( group is FileManagerGroupBase editors && editors != Plugin.AvfxManager ) FirstManager( editors )?.Show();
+        Plugin.TextureManager?.Show(); // the texture editor too, which is not one of the file manager groups
         // The curves share their place with the effect's settings, which come first.
         Plugin.AvfxManager?.Show();
         if( FirstManager( Plugin.AvfxManager ) is { } effect ) Gui.ToFront( effect.WindowName );
+    }
+
+    private bool EffectInFront = true;
+    private (bool Graph, bool Timeline, bool Curves, bool Presets, bool Arrange) Parked;
+
+    /// <summary>
+    /// The effect's own panels (node graph, timeline, curves, presets) are there only while the effect editor is in front:
+    /// with the skeleton, physics or sound editors they are put away, and come back as they were with the effect.
+    /// </summary>
+    private void FollowEditor() {
+        if( !Gui.Modern || Preview == null || Gui.ShownEditor is not { } shown ) return;
+        var effect = shown.Group == ( object? )Plugin.AvfxManager;
+        if( effect == EffectInFront ) return;
+        EffectInFront = effect;
+        if( !effect ) {
+            Parked = (Graph?.IsOpen == true, Timeline?.IsOpen == true, Curves?.IsOpen == true, Presets?.IsOpen == true, Arrange?.IsOpen == true);
+            if( Graph != null ) Graph.IsOpen = false;
+            if( Timeline != null ) Timeline.IsOpen = false;
+            if( Curves != null ) Curves.IsOpen = false;
+            if( Presets != null ) Presets.IsOpen = false;
+            if( Arrange != null ) Arrange.IsOpen = false;
+        }
+        else {
+            if( Graph != null ) Graph.IsOpen = Parked.Graph;
+            if( Timeline != null ) Timeline.IsOpen = Parked.Timeline;
+            if( Curves != null ) Curves.IsOpen = Parked.Curves;
+            if( Presets != null ) Presets.IsOpen = Parked.Presets;
+            if( Arrange != null ) Arrange.IsOpen = Parked.Arrange;
+        }
     }
 
     public static IEnumerable<FileManagerBase> Managers() => Plugin.Groups.OfType<FileManagerGroupBase>()
@@ -134,22 +191,26 @@ internal sealed unsafe class HostUi {
             ApplyDefaultLayout( ImGuiCond.FirstUseEver );
             FirstRun = false;
         }
-        Plugin.Draw();
+        FrameProfile.Time( "Editors (right)", Plugin.Draw );
         if( Preview != null ) {
             Safely.Draw( "Preview", () => {
-                Preview.Update( ImGui.GetIO().DeltaTime );
-                Preview.Draw();
+                FrameProfile.Time( "  preview: simulate", () => Preview.Update( ImGui.GetIO().DeltaTime ) );
+                FrameProfile.Time( "  preview: draw", Preview.Draw );
             } );
         }
         foreach( var (name, draw) in new (string, Action?)[] { ("Mods", Mods == null ? null : Mods.Draw), ("Export", Exports == null ? null : Exports.Draw), ("Replace", Replacing == null ? null : Replacing.Draw), ("Motions", Motions == null ? null : Motions.Draw),
             ("Lights", Lights == null ? null : Lights.Draw), ("Pose", Pose == null ? null : Pose.Draw), ("Arrange", Arrange == null ? null : Arrange.Draw), ("Library", Library == null ? null : Library.Draw), ("Materials", Materials == null ? null : Materials.Draw), ("Outliner", Outliner == null ? null : Outliner.Draw), ("Graph", Graph == null ? null : Graph.Draw),
-            ("Timeline", Timeline == null ? null : Timeline.Draw), ("Curves", Curves == null ? null : Curves.Draw) } ) if( draw != null ) Safely.Draw( name, draw );
+            ("Timeline", Timeline == null ? null : Timeline.Draw), ("Curves", Curves == null ? null : Curves.Draw), ("Presets", Presets == null ? null : Presets.Draw) } ) if( draw != null ) Safely.Draw( name, draw );
         WatchSpec();
+        Blender?.Work();
+        SyncGame();
         Projects.Draw();
         ShortcutWindow.Draw();
         FollowSelection();
+        FollowEditor();
         DrawOpenGameDialog();
         DrawStatusBar();
+        if( Gui.Modern ) Toasts.Draw( ImGui.GetFrameHeight() );
     }
 
     private AvfxFormat.AvfxNode Shown;
@@ -158,7 +219,10 @@ internal sealed unsafe class HostUi {
     private void FollowSelection() {
         if( !Gui.Modern || Preview?.Selection is not { } selection || selection.Active == Shown ) return;
         Shown = selection.Active;
-        if( Shown != null ) selection.File?.SelectItem( Shown );
+        if( Shown == null ) return;
+        selection.File?.SelectItem( Shown );
+        // The effect editor comes forward when another editor's tab was in front of it
+        if( Gui.ShownEditor != null && Gui.ShownEditor != ( object? )FirstManager( Plugin.AvfxManager ) && FirstManager( Plugin.AvfxManager ) is { } effects ) Gui.ToFront( effects.WindowName );
     }
 
     private ModWindow Mods;
@@ -198,6 +262,7 @@ internal sealed unsafe class HostUi {
             EditMotion = ( pap, clip ) => Preview.EditMotion( pap, clip ),
             OpenPose = () => OpenPose(),
             OpenTmb = () => { if( Preview.PlayingSkillPath.Length > 0 ) OpenGameFile( Preview.PlayingSkillPath, newTab: true ); },
+            Move = MoveSkillEntry,
         };
         Arrange.IsOpen = !toggle || !Arrange.IsOpen;
         if( Arrange.IsOpen ) Gui.ToFront( ArrangeWindow.Title );
@@ -221,15 +286,26 @@ internal sealed unsafe class HostUi {
     private NodeGraphWindow Graph;
     private TimelineWindow Timeline;
     private CurvesWindow Curves;
+    private UsageMeter? Usage;
+    private PresetsWindow? Presets;
+
+    private void ShowPresets( bool open ) {
+        ( Presets ??= new( Preview.Selection ) ).IsOpen = open;
+        if( open ) Gui.ToFront( PresetsWindow.Title );
+    }
 
     private void ShowTimeline( bool open ) {
         ( Timeline ??= new( Preview.Selection ) { Transform = Preview.Tools.Begin } ).IsOpen = open;
         if( open ) Gui.ToFront( TimelineWindow.Title );
     }
 
+    public void OpenCurves() => ShowCurves( true );
+
+    /// <summary>The curves are the timeline panel's graph view.</summary>
     private void ShowCurves( bool open ) {
-        ( Curves ??= new( Preview.Selection ) ).IsOpen = open;
-        if( open ) Gui.ToFront( CurvesWindow.Title );
+        if( !open ) return;
+        ShowTimeline( true );
+        Timeline.ShowGraphView();
     }
 
 
@@ -244,7 +320,7 @@ internal sealed unsafe class HostUi {
     public void OpenGraph() => ( Graph ??= new( Preview.Selection ) ).IsOpen = true;
 
     /// <summary>An effect with nothing in it but its scheduler.</summary>
-    private void NewEffect() {
+    internal void NewEffect() {
         OpenLocalFile( Path.Combine( Plugin.RootLocation, "Files", "default_vfx.avfx" ) );
         OpenGraph();
     }
@@ -279,6 +355,210 @@ internal sealed unsafe class HostUi {
         else Notify( result["error"]!["message"]!.ToString() );
     }
 
+    /// <summary>The link with the Blender add-on; null when it could not start.</summary>
+    public BlenderLink? Blender { get; private set; }
+
+    /// <summary>What was sent to Blender, by the id Blender sends back with its export.</summary>
+    private readonly Dictionary<string, (object Document, string Kind, string Source, string? Clip)> Sent = [];
+    private int SentCount;
+
+    private static string Safe( string text ) {
+        var name = System.Text.RegularExpressions.Regex.Replace( text.ToLowerInvariant(), "[^a-z0-9_]+", "_" ).Trim( '_' );
+        return name.Length == 0 ? "file" : name;
+    }
+
+    /// <summary>
+    /// Sends what is being edited to Blender: in the animation editor its animation (with the character), in the skeleton
+    /// editor its skeleton, otherwise the effect (the selected emitters and particles with what they create, or all of it).
+    /// What Blender exports comes back by itself.
+    /// </summary>
+    public void SendToBlender() {
+        if( Blender == null ) return;
+        try {
+            var shown = Gui.ShownEditor;
+            if( shown != null && shown.Group == ( object? )Plugin.PapManager ) SendFile( shown, "animation" );
+            else if( shown != null && shown.Group == ( object? )Plugin.SklbManager ) SendFile( shown, "skeleton" );
+            else SendEffect();
+        }
+        catch( Exception e ) {
+            Dalamud.Error( e, "Send to Blender" );
+            Notify( e.Message );
+        }
+    }
+
+    private void SendEffect() {
+        if( Preview?.Selection is not { File: { } file } selection ) { Notify( "先打开一个特效 / open an effect first" ); return; }
+        var id = Session.IdOf( file ) ?? throw new ArgumentException( "这个特效还没有在编辑器里打开 / the effect is not open" );
+        var chosen = selection.Nodes.Where( n => n is AvfxFormat.AvfxEmitter or AvfxFormat.AvfxParticle ).ToHashSet();
+        Func<global::VfxEditor.Standalone.Preview.ParticleState, bool>? keep = chosen.Count == 0 ? null : p => {
+            if( chosen.Contains( p.Node ) ) return true;
+            for( var e = p.Owner; e != null; e = e.Link?.Parent ) if( chosen.Contains( e.Node ) ) return true;
+            return false;
+        };
+        var name = Safe( Path.GetFileNameWithoutExtension( Session.OpenDocuments.FirstOrDefault( d => d.Id == id )?.SourcePath ?? "effect" ) ) + ( keep != null ? "_part" : "" );
+        var output = Path.Combine( Path.GetTempPath(), "ffxiv-vfx-bridge", name, name + ".json" );
+        var result = Session.ExportSpec( id, output, 300, true, keep );
+        if( result["ok"]?.GetValue<bool>() != true ) throw new ArgumentException( result["error"]?["message"]?.ToString() ?? "导出失败 / failed" );
+        var link = $"effect{++SentCount}";
+        Sent[link] = (file, "effect", output, null);
+        Notify( keep == null ? "正在发送整个特效到 Blender…" : $"正在发送选中的 {chosen.Count} 项到 Blender…" );
+        Blender!.Send( "effect", output, link, name, Notify );
+    }
+
+    /// <summary>An animation or skeleton: its current contents go to Blender as glTF, with the character for an animation.</summary>
+    private void SendFile( FileManager.FileManagerBase shown, string kind ) {
+        object document = ( ( dynamic )shown ).ActiveDocument ?? throw new ArgumentException( "先打开一个文件 / open a file first" );
+        FileManagerFile file = ( ( dynamic )document ).File ?? throw new ArgumentException( "先打开一个文件 / open a file first" );
+        var source = ( ( JsonObject )( ( dynamic )document ).AutomationSummary() )["source"]?.ToString() ?? "";
+        // Where it is in the game, which tells the race (and so the character and skeleton) of an animation.
+        var gamePath = File.Exists( source ) ? SkillReplace.GamePathOf( source ) ?? Path.GetFileName( source ) : source;
+        if( string.IsNullOrWhiteSpace( gamePath ) ) gamePath = kind == "animation" ? "animation.pap" : "skeleton.sklb";
+        var link = $"{kind}{++SentCount}";
+        var folder = Path.Combine( Path.GetTempPath(), "ffxiv-vfx-bridge", link );
+        var copy = Path.Combine( folder, gamePath.Replace( '/', Path.DirectorySeparatorChar ) );
+        Directory.CreateDirectory( Path.GetDirectoryName( copy )! );
+        File.WriteAllBytes( copy, file.ToBytes() );
+        var glb = Path.Combine( folder, Safe( Path.GetFileNameWithoutExtension( gamePath ) ) + ".glb" );
+        string? clip = null;
+        JsonObject result;
+        if( kind == "animation" ) {
+            // The animation chosen in the editor; the first body animation otherwise.
+            if( ( ( dynamic )file ).AnimationsDropdown.Chosen is object chosen ) {
+                var index = ( ( System.Collections.IList )( ( dynamic )file ).Animations ).IndexOf( chosen );
+                if( Session.Animations( copy )["data"]?["clips"] is JsonArray clips && index >= 0 && index < clips.Count ) clip = clips[index]?["name"]?.ToString();
+            }
+            result = Session.ExportAnimation( copy, clip, glb, true );
+            clip = result["data"]?["clip"]?.ToString() ?? clip;
+        }
+        else result = Session.ExportSkeleton( copy, glb, true );
+        if( result["ok"]?.GetValue<bool>() != true ) throw new ArgumentException( result["error"]?["message"]?.ToString() ?? "导出失败 / failed" );
+        Sent[link] = (document, kind, copy, clip);
+        Notify( kind == "animation" ? $"正在发送动作 {clip} 到 Blender…" : "正在发送骨骼到 Blender…" );
+        Blender!.Send( kind, glb, link, kind == "animation" ? $"{Path.GetFileNameWithoutExtension( gamePath )} {clip}" : Path.GetFileNameWithoutExtension( gamePath ), Notify );
+    }
+
+    // ===== The running game (the VFX Studio plugin) =====
+
+    /// <summary>Keeps the game up to date: changed files go over shortly after each edit, and what was played plays again.</summary>
+    public bool LiveGame;
+    private int SyncedChanges = -1, SeenChanges = -1;
+    private DateTime ChangesSeenAt;
+    private Task? GameWork;
+    private DateTime GameQuietUntil;
+    /// <summary>Live sync said the game is not there; it says so once until the game answers again.</summary>
+    private bool GameFailed;
+
+    /// <summary>
+    /// What to play in the game for what is being edited: the skill playing in the preview, the animation in the animation editor,
+    /// otherwise the effect itself at the character's feet. Null when there is nothing.
+    /// </summary>
+    public (string Kind, string Target, string Label)? WhatToPlay() {
+        if( Preview?.PlayingSkill != null && Preview.PlayingSkillPath.EndsWith( ".tmb", StringComparison.OrdinalIgnoreCase ) )
+            return ("timeline", Preview.PlayingSkillPath, $"技能 {Path.GetFileNameWithoutExtension( Preview.PlayingSkillPath )}");
+        var shown = Gui.ShownEditor;
+        if( shown != null && shown.Group == ( object? )Plugin.PapManager && ( ( dynamic )shown ).ActiveDocument is object pap
+            && ( ( JsonObject )( ( dynamic )pap ).AutomationSummary() ) is var summary && GamePathOf( summary ) is { } animation )
+            return ("timeline", animation, $"动作 {Path.GetFileNameWithoutExtension( animation )}");
+        if( Preview?.Selection.File is { } effect && Plugin.AvfxManager?.Managers.SelectMany( m => m.Documents ).FirstOrDefault( d => d.File == effect ) is { } doc
+            && GamePathOf( doc.AutomationSummary() ) is { } path )
+            return ("effect", path, $"特效 {Path.GetFileName( path )}");
+        return null;
+    }
+
+    /// <summary>Where a document goes in the game: what it replaces, else where it came from.</summary>
+    private static string? GamePathOf( JsonObject summary ) {
+        if( summary["replace"]?.ToString() is { Length: > 0 } replace ) return replace;
+        var source = summary["source"]?.ToString() ?? "";
+        return File.Exists( source ) ? SkillReplace.GamePathOf( source ) : source.Length > 0 ? source : null;
+    }
+
+    /// <summary>Every changed file into the running game as a temporary mod, in place of what was sent before, and then plays what is being edited.</summary>
+    public void SendToGame() => SendToGame( true, false );
+
+    private void SendToGame( bool play, bool quiet ) {
+        if( GameWork is { IsCompleted: false } ) return;
+        // Whatever happens below, these edits have had their turn: live sync waits for the next one.
+        SyncedChanges = VfxEditor.CommandManager.AllChanges;
+        List<ModExport.Item> files = [];
+        try {
+            var changed = ( Exports ??= new( Hwnd ) ).Changed();
+            if( changed.Count > 0 ) {
+                var (collected, issues) = ModExport.Collect( changed.Select( c => new ModExport.Item( c.Target, c.Data ) ) );
+                if( issues.FirstOrDefault( i => i.Error ) is { } error ) { Notify( $"有错误，没有发送到游戏：{error.Message}" ); return; }
+                files = collected;
+            }
+        }
+        catch( Exception e ) { Notify( e.Message ); return; }
+        var what = play ? WhatToPlay() : null;
+        if( files.Count == 0 && what == null ) { if( !quiet ) Notify( "还没有改过的文件 / nothing has changed yet" ); return; }
+        // The game is asked off the editor's thread: it may take a moment, or not be there.
+        GameWork = Task.Run( () => {
+            string message;
+            try {
+                var request = what is { } w ? GameBridge.PlayRequest( w.Kind, w.Target ) : null;
+                var reply = files.Count > 0 ? GameBridge.Push( files, request ) : GameBridge.Play( what!.Value.Kind, what.Value.Target );
+                message = ( files.Count > 0 ? $"已发送 {files.Count} 个文件到游戏" : "" ) + ( what is { } shown ? $"{( files.Count > 0 ? "，" : "" )}正在播放{shown.Label}" : "" );
+                if( reply["played"] == null && files.Count > 0 && what != null ) message += "（没有播放）";
+                GameFailed = false;
+            }
+            catch( Exception e ) {
+                message = e.Message;
+                GameQuietUntil = DateTime.UtcNow.AddSeconds( 5 ); // live sync waits before asking again
+                if( quiet && GameFailed ) return;
+                GameFailed = true;
+                quiet = false;
+            }
+            if( !quiet ) Toasted.Enqueue( message );
+        } );
+    }
+
+    /// <summary>Messages from work done off the editor's thread.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> Toasted = new();
+
+    public void StopInGame() {
+        if( GameWork is { IsCompleted: false } ) return;
+        GameWork = Task.Run( () => {
+            try { GameBridge.Stop(); Toasted.Enqueue( "游戏里已停止 / stopped in the game" ); }
+            catch( Exception e ) { Toasted.Enqueue( e.Message ); }
+        } );
+    }
+
+    /// <summary>Once a frame: with live sync on, edits go to the game 0.6 s after the last one.</summary>
+    private void SyncGame() {
+        while( Toasted.TryDequeue( out var message ) ) Notify( message );
+        if( !LiveGame || DateTime.UtcNow < GameQuietUntil ) return;
+        var now = VfxEditor.CommandManager.AllChanges;
+        if( now != SeenChanges ) { SeenChanges = now; ChangesSeenAt = DateTime.UtcNow; return; }
+        if( now == SyncedChanges || DateTime.UtcNow - ChangesSeenAt < TimeSpan.FromSeconds( 0.6 ) || ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) return;
+        SendToGame( true, true );
+    }
+
+    /// <summary>Blender exported something: an effect description is shown in place of the version before, an animation or skeleton goes into the file it came from.</summary>
+    private void FromBlender( JsonObject back ) {
+        var path = back["path"]!.ToString();
+        var kind = back["kind"]?.ToString() ?? "effect";
+        try {
+            if( kind == "effect" ) {
+                if( Specs.TryGetValue( path, out var known ) && known.Time == File.GetLastWriteTimeUtc( path ) && known.Document.Length > 0 ) return; // already caught by the watch
+                OpenSpec( path );
+                Notify( $"已从 Blender 更新：{Path.GetFileName( path )}" );
+                return;
+            }
+            if( back["id"]?.ToString() is not { } link || !Sent.TryGetValue( link, out var sent ) || sent.Kind != kind )
+                throw new ArgumentException( "编辑器里找不到它是从哪个文件发出的，请从编辑器重新发送 / not sent from this editor: send it again" );
+            var output = Path.Combine( Path.GetDirectoryName( sent.Source )!, "back" + Path.GetExtension( sent.Source ) );
+            var result = kind == "animation" ? Session.ImportAnimation( sent.Source, sent.Clip, path, null, output, false, true ) : Session.ImportSkeleton( sent.Source, path, output, true );
+            if( result["ok"]?.GetValue<bool>() != true ) throw new ArgumentException( result["error"]?["message"]?.ToString() ?? "导入失败 / failed" );
+            var data = File.ReadAllBytes( output );
+            if( !( bool )( ( dynamic )sent.Document ).Load( data ) ) throw new ArgumentException( "读不了 Blender 导出的结果 / could not read what Blender exported" );
+            File.WriteAllBytes( sent.Source, data ); // the next export works on this version
+            var info = result["data"]!;
+            Notify( kind == "animation" ? $"已从 Blender 更新动作 {info["clip"]}：{info["frames"]} 帧" + ( info["bonesNotInFile"] is JsonArray { Count: > 0 } missing ? $"，{missing.Count} 根骨骼不在文件里" : "" )
+                : $"已从 Blender 更新骨骼：移动 {( info["moved"] as JsonArray )?.Count ?? 0} 根，新增 {( info["added"] as JsonArray )?.Count ?? 0} 根" );
+        }
+        catch( Exception e ) when( e is ArgumentException or IOException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException ) { Notify( e.Message ); }
+    }
+
     private void WatchSpec() {
         if( Specs.Count == 0 || ImGui.GetTime() - SpecChecked < 0.5 ) return;
         SpecChecked = ImGui.GetTime();
@@ -306,13 +586,46 @@ internal sealed unsafe class HostUi {
     }
 
     /// <summary>A .pap open in the editor for this game path (what it replaces, or where it came from), as it is now.</summary>
-    private static byte[] EditingPap( string gamePath ) {
-        foreach( var manager in Plugin.PapManager?.Managers ?? [] ) foreach( var doc in manager.Documents ) {
-            if( doc.File == null ) continue;
-            var summary = doc.AutomationSummary();
-            if( gamePath.Equals( summary["replace"]?.ToString(), StringComparison.OrdinalIgnoreCase ) || gamePath.Equals( summary["source"]?.ToString(), StringComparison.OrdinalIgnoreCase ) ) return doc.File.ToBytes();
+    private static byte[] EditingPap( string gamePath ) => ( OpenPap( gamePath ) ?? ( object )OpenTmbFile( gamePath ) ) switch {
+        global::VfxEditor.PapFormat.PapFile pap => pap.ToBytes(),
+        global::VfxEditor.TmbFormat.TmbFile tmb => tmb.ToBytes(),
+        _ => null,
+    };
+
+    private static bool Names( global::VfxEditor.Automation.IAutomationDocument doc, string gamePath ) {
+        var summary = doc.AutomationSummary();
+        return gamePath.Equals( summary["replace"]?.ToString(), StringComparison.OrdinalIgnoreCase ) || gamePath.Equals( summary["source"]?.ToString(), StringComparison.OrdinalIgnoreCase );
+    }
+
+    private static global::VfxEditor.PapFormat.PapFile OpenPap( string gamePath ) =>
+        ( Plugin.PapManager?.Managers ?? [] ).SelectMany( m => m.Documents ).FirstOrDefault( d => d.File != null && Names( d, gamePath ) )?.File;
+
+    private static global::VfxEditor.TmbFormat.TmbFile OpenTmbFile( string gamePath ) =>
+        ( Plugin.TmbManager?.Managers ?? [] ).SelectMany( m => m.Documents ).FirstOrDefault( d => d.File != null && Names( d, gamePath ) )?.File;
+
+    /// <summary>
+    /// Moves an event of the playing skill: its entry in the skill's .tmb gets the new frame, in the TMB editor (opened if it
+    /// is not), as a change that can be undone there; the skill then plays again from the same frame.
+    /// </summary>
+    private void MoveSkillEntry( (int Actor, int Track, int Entry) place, int frame ) {
+        var path = Preview.PlayingSkillPath;
+        if( path.Length == 0 ) return;
+        var tmb = OpenTmbFile( path );
+        if( tmb == null ) {
+            OpenGameFile( path, newTab: true );
+            tmb = OpenTmbFile( path );
         }
-        return null;
+        if( tmb == null || place.Actor >= tmb.Actors.Count || place.Track >= tmb.Actors[place.Actor].Tracks.Count || place.Entry >= tmb.Actors[place.Actor].Tracks[place.Track].Entries.Count ) {
+            Notify( "没能在 TMB 编辑器里找到这一项¦Could not find this event in the TMB editor" );
+            return;
+        }
+        var entry = tmb.Actors[place.Actor].Tracks[place.Track].Entries[place.Entry];
+        frame = Math.Clamp( frame, 0, short.MaxValue );
+        tmb.Command.AddAndExecute( new global::VfxEditor.Parsing.ParsedSimpleCommand<int>( entry.Time, frame ) );
+        var at = Playback.Host?.Frame ?? 0;
+        Preview.PlaySkill( path );
+        Playback.Host?.Seek( ( int )at );
+        Notify( $"{entry.DisplayName} 移到第 {frame} 帧，在 TMB 编辑器里保存或导出后生效¦{entry.DisplayName} moved to frame {frame}; save or export the TMB to keep it" );
     }
 
     public void OpenMod( string path ) => ( Mods ??= new( ( file, gamePath ) => OpenModFile( file, gamePath ), path => Preview?.PlaySkill( path ) ) ).Open( path );
@@ -326,7 +639,7 @@ internal sealed unsafe class HostUi {
     // ===== Menu =====
 
     private static readonly Dictionary<string, string> Formats = new() {
-        ["vfx"] = "特效¦Effects", ["tex"] = "贴图¦Textures", ["tmb"] = "时间轴¦Timelines", ["pap"] = "动作¦Animations", ["scd"] = "声音¦Sounds", ["uld"] = "游戏界面¦UI layouts",
+        ["vfx"] = "特效¦Effects", ["tex"] = "贴图¦Textures", ["tmb"] = "技能时间轴¦Skill timelines", ["pap"] = "动作¦Animations", ["scd"] = "声音¦Sounds", ["uld"] = "游戏界面¦UI layouts",
         ["sklb"] = "骨架¦Skeletons", ["skp"] = "骨架参数¦Skeleton parameters", ["phyb"] = "物理¦Physics", ["eid"] = "绑定点¦Bind points", ["atch"] = "武器挂点¦Attachments", ["kdb"] = "骨骼驱动¦Kinedrivers",
         ["pbd"] = "体型变形¦Deformers", ["mdl"] = "模型¦Models", ["mtrl"] = "材质¦Materials", ["shpk"] = "着色器包¦Shader packages", ["shcd"] = "着色器¦Shaders",
     };
@@ -343,6 +656,7 @@ internal sealed unsafe class HostUi {
                 try { OpenMod( modPath ); }
                 catch( Exception e ) { Notify( e.Message ); }
             }
+            if( Gui.MenuItem( Blender?.Connected == true ? "发送到 Blender（已连接）¦Send to Blender (connected)" : "发送到 Blender（未连接）¦Send to Blender (not connected)", "Ctrl+B", false, Preview?.Selection.File != null && Blender != null ) ) SendToBlender();
             if( Gui.MenuItem( "打开特效描述（Blender）…¦Open effect description", "", false, GamePath != null ) && NativeDialogs.OpenFile( Hwnd, "特效描述¦Effect description", "*.json" ) is { } specPath ) OpenSpec( specPath );
             ImGui.Separator();
             Projects.DrawMenu();
@@ -366,7 +680,8 @@ internal sealed unsafe class HostUi {
             ImGui.Separator();
             if( Preview != null && Gui.MenuItem( "节点图¦Node graph", "Tab" ) ) OpenGraph();
             if( Preview != null && Gui.MenuItem( "时间轴¦Timeline", "", Timeline?.IsOpen == true ) ) ShowTimeline( Timeline?.IsOpen != true );
-            if( Preview != null && Gui.MenuItem( "曲线¦Curves", "", Curves?.IsOpen == true ) ) ShowCurves( Curves?.IsOpen != true );
+            if( Preview != null && Gui.MenuItem( "曲线（时间轴的图表）¦Curves (the timeline's graph)" ) ) ShowCurves( true );
+            if( Preview != null && Gui.MenuItem( "预设¦Presets", "", Presets?.IsOpen == true ) ) ShowPresets( Presets?.IsOpen != true );
             if( Preview != null && Gui.MenuItem( "节点大纲¦Outliner", "N", Outliner?.IsOpen == true ) ) ToggleOutliner();
             if( Preview != null && Gui.MenuItem( "灯光¦Lights", "", Lights?.IsOpen == true ) ) OpenLights( toggle: true );
             if( Preview != null && Gui.MenuItem( "姿势（骨骼）¦Pose (bones)", "", Pose?.IsOpen == true ) ) OpenPose( toggle: true );
@@ -394,6 +709,10 @@ internal sealed unsafe class HostUi {
             ImGui.EndMenu();
         }
 
+        // Workspaces, in the middle of the bar
+        ImGui.SameLine( ImGui.GetWindowWidth() * 0.42f );
+        Bench.DrawSwitcher();
+
         // One click to the other interface, at the far right.
         var other = Gui.T( Gui.Modern ? "经典界面¦Classic interface" : "试用新界面¦Try the new interface" );
         ImGui.SameLine( ImGui.GetWindowWidth() - ImGui.CalcTextSize( other ).X - 28 * ImGuiHelpers.GlobalScale );
@@ -406,6 +725,7 @@ internal sealed unsafe class HostUi {
         if( io.KeyCtrl && ImGui.IsKeyPressed( ImGuiKey.S, false ) ) Projects.Save( io.KeyShift );
         if( io.KeyCtrl && ImGui.IsKeyPressed( ImGuiKey.E ) ) OpenExport();
         if( io.KeyCtrl && ImGui.IsKeyPressed( ImGuiKey.O ) ) OpenLocalFileDialog();
+        if( io.KeyCtrl && !io.KeyShift && ImGui.IsKeyPressed( ImGuiKey.B, false ) && !io.WantTextInput ) SendToBlender();
         if( io.KeyCtrl && ImGui.IsKeyPressed( ImGuiKey.G ) && GamePath != null ) OpenGameDialog = true;
     }
 
@@ -421,7 +741,7 @@ internal sealed unsafe class HostUi {
         ImGui.PushStyleVar( ImGuiStyleVar.WindowBorderSize, 0 );
         if( Gui.Begin( "##StatusBar", flags ) ) {
             Gui.TextDisabled( GamePath == null ? "未找到游戏目录¦Game install not found (local files only)" : $"FFXIV {GameVersion}  ·  {GamePath}" );
-            if( !string.IsNullOrEmpty( Message ) && ( DateTime.Now - MessageTime ).TotalSeconds < 8 ) {
+            if( !Gui.Modern && !string.IsNullOrEmpty( Message ) && ( DateTime.Now - MessageTime ).TotalSeconds < 8 ) {
                 ImGui.SameLine();
                 Gui.TextUnformatted( "  ·  " + Message );
             }
@@ -430,6 +750,12 @@ internal sealed unsafe class HostUi {
                 Gui.TextColored( new Vector4( 0.5f, 0.9f, 0.6f, 1 ), "  ·  AI 已连接¦  ·  AI connected" );
             }
             var fps = $"{ImGui.GetIO().Framerate:F0} FPS";
+            // The game's limits, always in sight, just before the frame rate
+            if( Preview?.Selection.File is { } effect && Gui.Modern ) {
+                Usage ??= new UsageMeter( Preview.Selection );
+                ImGui.SameLine( ImGui.GetWindowWidth() - Gui.CalcTextSize( fps ).X - 24 - Usage.Width( effect ) );
+                Usage.Draw( effect );
+            }
             ImGui.SameLine( ImGui.GetWindowWidth() - Gui.CalcTextSize( fps ).X - 12 );
             Gui.TextDisabled( fps );
         }
@@ -438,19 +764,59 @@ internal sealed unsafe class HostUi {
     }
 
     private void Notify( string message ) {
+        Dalamud.Log( $"[notice] {message}" );
         Message = message;
         MessageTime = DateTime.Now;
+        if( Gui.Modern ) Toasts.Show( message, Problem.IsMatch( Gui.T( message ) ) );
     }
 
     // ===== Opening files =====
 
     /// <summary>Routes a file to the editor group for its extension and loads it into that editor's active document.</summary>
+    /// <summary>
+    /// A .gif dropped on the window: its frames become a sprite sheet on the selected particles, keyed to play through
+    /// at the GIF's own speed and loop.
+    /// </summary>
+    public void DropGif( string path ) {
+        if( Preview?.Selection is not { File: { } file } selection ) { Notify( "先打开一个特效，再把 GIF 拖进来¦Open an effect first, then drop the GIF" ); return; }
+        var particles = selection.Nodes.OfType<global::VfxEditor.AvfxFormat.AvfxParticle>().ToList();
+        if( particles.Count == 0 ) { Notify( "先在大纲里选中要用这张动图的粒子¦Select the particles for the GIF in the outliner first" ); return; }
+        try {
+            var sheet = GifSheet.Read( path );
+            var name = new string( Path.GetFileNameWithoutExtension( path ).Where( char.IsAsciiLetterOrDigit ).Take( 24 ).ToArray() );
+            var texture = EditorSession.UseImage( file, sheet.Png, name.Length > 0 ? name : "gif", particles );
+            new EffectBatch( file, particles ).Flipbook( sheet.Columns, sheet.Rows, sheet.Count, sheet.FramesEach, true );
+            selection.Touch();
+            Notify( $"GIF 的 {sheet.Count} 帧排成 {sheet.Columns}×{sheet.Rows} 的序列帧（贴图 {texture.GetIdx()}，{sheet.Width}×{sheet.Height}），已给 {particles.Count} 个粒子 K 好，每格 {sheet.FramesEach} 帧¦"
+                + $"The GIF's {sheet.Count} frames make a {sheet.Columns}×{sheet.Rows} sheet (texture {texture.GetIdx()}, {sheet.Width}×{sheet.Height}), keyed on {particles.Count} particles, {sheet.FramesEach} frames each" );
+        }
+        catch( Exception e ) { Notify( $"读不了这张 GIF：{e.Message}¦Cannot read the GIF: {e.Message}" ); }
+    }
+
     public void OpenLocalFile( string path, bool newTab = false ) {
         if( path.EndsWith( ".vfxworkspace", StringComparison.OrdinalIgnoreCase ) ) { Projects.Open( path ); return; }
         OpenInEditor( path, new SelectResult( SelectResultType.Local, Path.GetFileName( path ), $"[LOCAL] {Path.GetFileName( path )}", path ), newTab );
     }
 
     /// <summary>Opens a game path: the open mod's version of it when there is one.</summary>
+    /// <summary>A sound heard in the preview: its .scd opens in the sound editor at the recording it plays, and an audio file replaces that.</summary>
+    private void ReplaceSound( string gamePath, int sound ) {
+        var doc = Plugin.ScdManager?.Documents.FirstOrDefault( d => d.File != null && Names( d, gamePath ) );
+        if( doc == null ) {
+            OpenGameFile( gamePath, newTab: Plugin.ScdManager?.Documents.Any( d => d.File != null ) == true );
+            doc = Plugin.ScdManager?.Documents.FirstOrDefault( d => d.File != null && Names( d, gamePath ) ) ?? Plugin.ScdManager?.Managers.Select( m => m.ActiveDocument ).FirstOrDefault( d => d?.File != null );
+        }
+        if( doc?.File is not { } file ) return;
+        if( FirstManager( Plugin.ScdManager ) is { } manager ) Gui.ToFront( manager.WindowName );
+        // The recording that sound plays (its first track)
+        var entry = sound >= 0 && sound < file.Sounds.Count ? file.Sounds[sound] : null;
+        var track = entry?.Tracks.Entries.Select( t => t.AudioIdx.Value ).Concat( entry.RandomTracks.Entries.Select( r => r.Track.AudioIdx.Value ) ).Cast<int?>().FirstOrDefault();
+        var audio = track is int a && a >= 0 && a < file.Audio.Count ? file.Audio[a] : file.Audio.FirstOrDefault( x => x.DataLength > 0 );
+        if( audio == null ) return;
+        file.AudioSplitView.Chosen = audio;
+        if( ScdQuick.PickAudio() is { Length: > 0 } path ) ScdQuick.Replace( file, audio, path );
+    }
+
     public void OpenGameFile( string gamePath, bool newTab = false ) {
         if( EffectMod.Resolve( gamePath ) is { } modFile ) {
             OpenLocalFile( modFile, newTab );
@@ -481,7 +847,7 @@ internal sealed unsafe class HostUi {
         return manager;
     }
 
-    private static FileManagerBase FirstManager( FileManagerGroupBase group ) {
+    internal static FileManagerBase FirstManager( FileManagerGroupBase group ) {
         // FileManagerGroup<M, …>.Managers is a List<M> of FileManagerBase; reach it without knowing M.
         var field = group.GetType().GetField( "Managers", BindingFlags.Public | BindingFlags.Instance );
         if( field?.GetValue( group ) is not System.Collections.IList managers ) return null;
@@ -489,7 +855,7 @@ internal sealed unsafe class HostUi {
         return managers.Count > 0 ? managers[0] as FileManagerBase : null;
     }
 
-    private void OpenLocalFileDialog() {
+    internal void OpenLocalFileDialog() {
         var path = NativeDialogs.OpenFile( Hwnd, "FFXIV 文件¦FFXIV files", "*.avfx;*.vfxworkspace;*.tmb;*.pap;*.scd;*.eid;*.atch;*.uld;*.phyb;*.sklb;*.skp;*.kdb;*.pbd;*.shpk;*.shcd;*.mtrl;*.mdl;*.atex;*.tex" );
         if( path != null ) OpenLocalFile( path );
     }

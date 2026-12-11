@@ -108,6 +108,7 @@ namespace VfxEditor.Standalone.Preview {
 
         private EmitterState SpawnEmitter( AvfxEmitter node, AvfxBinder binder, ChildLink link ) {
             if( Emitters.Count >= MaxEmitters ) { Warning = "Emitter limit reached / 发射器数量达到上限"; return null; }
+            if( SoloHides( node ) ) return null;
             var life = node.Life.Value.IsAssigned() ? node.Life.Value.Value : -1;
             if( life >= 0 && node.Life.ValRandom.IsAssigned() ) life += NextUnit() * node.Life.ValRandom.Value;
             var state = new EmitterState {
@@ -271,6 +272,7 @@ namespace VfxEditor.Standalone.Preview {
 
         private void SpawnParticle( AvfxParticle node, ChildLink link ) {
             if( Particles.Count >= MaxParticles ) { Warning = "Particle limit reached / 粒子数量达到上限"; return; }
+            if( SoloHides( node ) ) return;
             var authored = node.Life.Value.IsAssigned() ? node.Life.Value.Value : -1;
             float life = authored, rate = 1;
             if( authored > 0 && node.Life.ValRandom.IsAssigned() && node.Life.ValRandom.Value != 0 ) {

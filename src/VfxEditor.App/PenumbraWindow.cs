@@ -61,7 +61,7 @@ internal sealed class PenumbraWindow( nint owner, Action<string> openMod, Func<L
                 var folder = PenumbraLibrary.Install( pmp );
                 Reload();
                 Chosen = Mods.FirstOrDefault( m => m.Folder == folder );
-                Status = Gui.T( "已安装。到 Penumbra 里点“重新加载模组”后就能用¦Installed. Press Reload mods in Penumbra to use it" );
+                Status = Gui.T( PenumbraLibrary.TellPenumbra( folder ) ? "已安装，Penumbra 已经载入它¦Installed, and Penumbra has loaded it" : "已安装。Penumbra 没有响应（没开游戏或关了 HTTP API），到 Penumbra 里点“重新加载模组”后就能用¦Installed. Penumbra did not answer (game closed or its HTTP API off): press Reload mods in Penumbra to use it" );
             }
             catch( Exception e ) { Status = e.Message; }
         }
@@ -122,7 +122,7 @@ internal sealed class PenumbraWindow( nint owner, Action<string> openMod, Func<L
                 Reload();
                 Chosen = Mods.FirstOrDefault( m => m.Folder == folder );
                 (Creating, NewName, NewDescription) = (false, "", "");
-                Status = Gui.T( "已创建。可以把改过的文件放进去，然后在 Penumbra 里“重新加载模组”¦Made. Put the edited files in, then press Reload mods in Penumbra" );
+                Status = Gui.T( PenumbraLibrary.TellPenumbra( folder ) ? "已创建，Penumbra 已经载入它。可以把改过的文件放进去¦Made, and Penumbra has loaded it. Put the edited files in" : "已创建。可以把改过的文件放进去，然后在 Penumbra 里“重新加载模组”¦Made. Put the edited files in, then press Reload mods in Penumbra" );
             }
             catch( Exception e ) { Status = e.Message; }
         }
@@ -153,7 +153,7 @@ internal sealed class PenumbraWindow( nint owner, Action<string> openMod, Func<L
                 if( files.Count == 0 ) Status = Gui.T( "没有改过的文件¦No file was changed" );
                 else {
                     var count = PenumbraLibrary.AddFiles( mod.Folder, files );
-                    Status = $"{count} {Gui.T( "个文件已写入。到 Penumbra 里“重新加载模组”或重新应用后生效¦files written. Reload the mod in Penumbra to see them" )}";
+                    Status = $"{count} {Gui.T( PenumbraLibrary.TellPenumbra( mod.Folder ) ? "个文件已写入，Penumbra 已重新载入这个模组¦files written, and Penumbra has reloaded the mod" : "个文件已写入。Penumbra 没有响应，到 Penumbra 里“重新加载模组”后生效¦files written. Penumbra did not answer: reload the mod in Penumbra to see them" )}";
                 }
             }
             catch( Exception e ) { Status = e.Message; }

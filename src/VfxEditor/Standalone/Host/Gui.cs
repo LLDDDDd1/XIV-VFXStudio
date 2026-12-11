@@ -13,6 +13,24 @@ namespace VfxEditor.Standalone {
     /// Text is written "中文¦English"; a widget keeps its identity whatever language it is shown in.
     /// </summary>
     public static class Gui {
+        /// <summary>What an editor with nothing open shows in the docked interface (the application's start page).</summary>
+        public static Action StartPage { get; set; }
+        /// <summary>The file editor drawn last (docked editors are drawn only while their tab is in front).</summary>
+        public static VfxEditor.FileManager.FileManagerBase ShownEditor { get; set; }
+        private static int ShownSeen;
+
+        /// <summary>
+        /// The editor the preview follows: the one last clicked or brought forward; another that is only on screen (a window
+        /// of its own beside the docks) does not take over, unless the one followed is no longer shown.
+        /// </summary>
+        public static void EditorDrawn( VfxEditor.FileManager.FileManagerBase editor, bool focused ) {
+            var now = ImGui.GetFrameCount();
+            if( editor == ShownEditor ) ShownSeen = now;
+            else if( focused || ShownEditor == null || ShownSeen < now - 1 ) { ShownEditor = editor; ShownSeen = now; }
+        }
+        /// <summary>The host's "open a local file" (any format, routed by its extension).</summary>
+        public static Action OpenLocal { get; set; }
+
         /// <summary>The docked interface; off = the classic floating windows.</summary>
         public static bool Modern { get; set; }
         public static Language Language { get; set; }
@@ -60,7 +78,7 @@ namespace VfxEditor.Standalone {
         private static string Pick( string chinese, string english, string between ) => Now switch { Language.Chinese => chinese, Language.English => english, _ => chinese + between + english };
 
         /// <summary>Upstream's labels, translated word by word.</summary>
-        public static string Upstream( string translated, string english ) => Now == Language.Both ? $"{translated} / {english}" : Pick( UiPhrases.Find( english ) ?? Same( Kind.Replace( Joined.Replace( translated, "" ), m => UiPhrases.Kind( m.Groups[1].Value ) is { } kind ? kind : m.Value ) ), english, "" );
+        public static string Upstream( string translated, string english ) => Now == Language.Both ? $"{translated} / {english}" : Pick( Same( UiPhrases.Find( english ) ?? Kind.Replace( Joined.Replace( translated, "" ), m => UiPhrases.Kind( m.Groups[1].Value ) is { } kind ? kind : m.Value ) ), english, "" );
 
         /// <summary>One name for one thing.</summary>
         private static string Same( string text ) => text.Replace( "纹理", "贴图" ).Replace( "效应器", "效果器" ).Replace( "绑定器", "绑定点" ).Replace( "时间线", "时间轴" );
@@ -152,13 +170,139 @@ namespace VfxEditor.Standalone {
 
         /// <summary>Right after a window begins: a right click on its title or tab offers places for it.</summary>
         public static void AfterWindow( string title ) {
+            if( !Modern ) return;
+            if( !TabRows( title ) ) PlaceMenu( title );
+        }
+
+        private static void PlaceMenu( string title ) {
             var docked = ImGui.IsWindowDocked();
-            if( !Modern || !ImGui.BeginPopupContextItem( "##place" ) ) return;
+            if( !ImGui.BeginPopupContextItem( "##place" ) ) return;
             TextDisabled( "把窗口放到¦Put this window" );
             foreach( var (name, dock) in Docks() ) if( MenuItem( name ) ) Moves[title] = dock;
             ImGui.Separator();
             if( MenuItem( "独立窗口¦In a window of its own", "", false, docked ) ) Moves[title] = 0;
             ImGui.EndPopup();
+        }
+
+        /// <summary>Set by a window that can be closed, while it begins; the tab rows then offer ×.</summary>
+        public static bool CanClose;
+        /// <summary>The window whose × was clicked on the tab rows, for it to close itself.</summary>
+        public static string ClosedTab;
+
+        private const ImGuiDockNodeFlags NoTabBar = ( ImGuiDockNodeFlags )( 1 << 12 );
+        private static readonly System.Collections.Generic.Dictionary<uint, System.Collections.Generic.List<string>> TabOrder = [];
+
+        /// <summary>
+        /// Tabs that do not fit on one line wrap onto more rows, rather than scrolling behind arrows: the dock's own tab bar is hidden
+        /// and the window in front draws them. A hidden tab bar shows the dock's first window, so picking a tab moves it first.
+        /// </summary>
+        private static unsafe bool TabRows( string title ) {
+            if( !ImGui.IsWindowDocked() ) return false;
+            var window = ImGuiP.GetCurrentWindow();
+            var node = window.DockNode;
+            if( node.Handle == null || node.Windows.Size < 2 || ( ( int )node.MergedFlags & 1 << 10 ) != 0 ) return false;
+
+            // Every tab, in a steady order: ImGui's own (saved with the layout), which moving one to the front does not change; newcomers last
+            var docked = new System.Collections.Generic.List<(string Name, int Order)>();
+            for( var i = 0; i < node.Windows.Size; i++ ) docked.Add( (System.Runtime.InteropServices.Marshal.PtrToStringUTF8( ( nint )node.Windows.Data[i].Name ) ?? "", node.Windows.Data[i].DockOrder < 0 ? int.MaxValue : node.Windows.Data[i].DockOrder) );
+            var names = docked.OrderBy( d => d.Order ).Select( d => d.Name ).ToList();
+            if( !TabOrder.TryGetValue( node.ID, out var order ) ) TabOrder[node.ID] = order = [];
+            order.RemoveAll( n => !names.Contains( n ) );
+            foreach( var n in names ) if( !order.Contains( n ) ) order.Add( n );
+
+            var style = ImGui.GetStyle();
+            static string Label( string name ) => name.Contains( "###" ) ? name[..name.IndexOf( "###" )] : name;
+            var pad = style.FramePadding.X * 2 + style.ItemInnerSpacing.X;
+            var widths = order.Select( n => ImGui.CalcTextSize( Label( n ) ).X + pad + ( CanClose ? ImGui.GetFontSize() : 0 ) ).ToList();
+            var avail = ImGui.GetContentRegionAvail().X;
+            if( widths.Sum() + style.ItemSpacing.X * order.Count <= avail + 40 ) { // fits on the dock's own tab bar
+                node.LocalFlags &= ~NoTabBar;
+                return false;
+            }
+            var me = System.Runtime.InteropServices.Marshal.PtrToStringUTF8( ( nint )window.Name );
+            if( ( node.LocalFlags & NoTabBar ) == 0 ) { // just hidden: the tab that was in front stays there
+                node.LocalFlags |= NoTabBar;
+                if( window.TabId == node.SelectedTabId ) ShowTab( node, me );
+                return true;
+            }
+            // Brought forward from elsewhere (a menu, a jump): it comes to the front
+            if( node.Windows.Data[0].Handle != window.Handle && ImGui.IsWindowFocused( ImGuiFocusedFlags.RootAndChildWindows ) ) { ShowTab( node, me ); return true; }
+            if( node.VisibleWindow.Handle != window.Handle ) return true; // drawn by the window in front
+
+            var start = ImGui.GetCursorScreenPos();
+            var x = 0f;
+            var draw = ImGui.GetWindowDrawList();
+            var height = ImGui.GetFrameHeight();
+            ImGui.PushStyleVar( ImGuiStyleVar.ItemSpacing, new Vector2( 2, 2 ) );
+            for( var i = 0; i < order.Count; i++ ) {
+                var name = order[i];
+                var front = name == me;
+                var width = widths[i] - ( CanClose && !front ? ImGui.GetFontSize() : 0 );
+                if( x > 0 && x + width > avail ) { x = 0; } else if( x > 0 ) ImGui.SameLine();
+                using var id = new IdScope( name );
+                var at = ImGui.GetCursorScreenPos();
+                var clicked = ImGui.InvisibleButton( "##tab", new Vector2( width, height ) );
+                var hovered = ImGui.IsItemHovered();
+                // Dragged off its row, as with ImGui's own tabs: out of the dock, following the mouse, and able to dock again anywhere
+                if( ImGui.IsItemActive() && ImGui.IsMouseDragging( ImGuiMouseButton.Left, ImGui.GetFontSize() * 0.8f ) && WindowOf( node, name ) is { } dragged ) {
+                    var context = ImGui.GetCurrentContext();
+                    ImGuiP.DockContextQueueUndockWindow( context, dragged );
+                    // As ImGui's own tabs do: the window itself moves (the docks it was in cannot), its corner just by the mouse
+                    context.MovingWindow = dragged;
+                    ImGuiP.SetActiveID( dragged.MoveId, dragged );
+                    context.ActiveIdClickOffset = new Vector2( ImGui.GetFontSize() * 2, ImGui.GetFrameHeight() / 2 );
+                    context.ActiveIdNoClearOnFocusLoss = true;
+                    ImGui.SetWindowFocus( name );
+                    break;
+                }
+                var color = ImGui.GetColorU32( front ? ImGuiCol.TabSelected : hovered ? ImGuiCol.TabHovered : ImGuiCol.Tab );
+                draw.AddRectFilled( at, at + new Vector2( width, height ), color, style.TabRounding, ImDrawFlags.RoundCornersTop );
+                if( front ) draw.AddLine( at + new Vector2( 0, height - 1 ), at + new Vector2( width, height - 1 ), ImGui.GetColorU32( ImGuiCol.TabSelectedOverline ), 2 );
+                draw.AddText( at + new Vector2( style.FramePadding.X, ( height - ImGui.GetFontSize() ) / 2 ), ImGui.GetColorU32( front ? ImGuiCol.Text : ImGuiCol.TextDisabled ), Label( name ) );
+                if( front ) {
+                    PlaceMenu( title );
+                    if( CanClose ) {
+                        var cross = at + new Vector2( width - ImGui.GetFontSize() * 0.9f, height / 2 );
+                        var r = ImGui.GetFontSize() * 0.22f;
+                        var overCross = hovered && Vector2.Distance( ImGui.GetIO().MousePos, cross ) < r * 2.2f;
+                        if( overCross ) draw.AddCircleFilled( cross, r * 2, ImGui.GetColorU32( ImGuiCol.ButtonHovered ) );
+                        var line = ImGui.GetColorU32( ImGuiCol.Text );
+                        draw.AddLine( cross - new Vector2( r ), cross + new Vector2( r ), line, 1.5f );
+                        draw.AddLine( cross + new Vector2( -r, r ), cross + new Vector2( r, -r ), line, 1.5f );
+                        if( clicked && overCross ) ClosedTab = title;
+                    }
+                }
+                else if( clicked ) ShowTab( node, name );
+                x += width + 2;
+            }
+            ImGui.PopStyleVar();
+            var bottom = ImGui.GetCursorScreenPos().Y;
+            ImGui.GetWindowDrawList().AddLine( new Vector2( start.X, bottom - 1 ), new Vector2( start.X + avail, bottom - 1 ), ImGui.GetColorU32( ImGuiCol.TabSelected ), 1 );
+            return true;
+        }
+
+        private static unsafe ImGuiWindowPtr? WindowOf( ImGuiDockNodePtr node, string name ) {
+            for( var i = 0; i < node.Windows.Size; i++ )
+                if( System.Runtime.InteropServices.Marshal.PtrToStringUTF8( ( nint )node.Windows.Data[i].Name ) == name ) return node.Windows.Data[i];
+            return null;
+        }
+
+        /// <summary>Puts a tab in front: first among the dock's windows, which is the one a hidden tab bar shows.</summary>
+        private static unsafe void ShowTab( ImGuiDockNodePtr node, string name ) {
+            for( var i = 1; i < node.Windows.Size; i++ ) {
+                if( System.Runtime.InteropServices.Marshal.PtrToStringUTF8( ( nint )node.Windows.Data[i].Name ) != name ) continue;
+                var chosen = node.Windows.Data[i];
+                for( var j = i; j > 0; j-- ) node.Windows.Data[j] = node.Windows.Data[j - 1];
+                node.Windows.Data[0] = chosen;
+                if( node.TabBar.Handle != null ) node.TabBar.NextSelectedTabId = chosen.TabId;
+                ImGui.SetWindowFocus( name );
+                return;
+            }
+        }
+
+        private readonly struct IdScope : IDisposable {
+            public IdScope( string id ) => ImGui.PushID( id );
+            public void Dispose() => ImGui.PopID();
         }
 
         /// <summary>The dock a window starts in, or 0 for a free one.</summary>

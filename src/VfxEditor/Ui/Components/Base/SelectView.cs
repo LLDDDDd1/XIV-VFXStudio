@@ -6,6 +6,8 @@ namespace VfxEditor.Ui.Components.Base {
         public readonly List<T> Items;
 
         protected T Selected = null;
+        /// <summary>standalone: the item picked, for code outside the view.</summary>
+        public T Chosen { get => Selected; set => Selected = value; }
 
         public SelectView( string id, List<T> items ) {
             Id = id;

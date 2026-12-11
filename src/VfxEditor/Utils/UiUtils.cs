@@ -77,7 +77,11 @@ namespace VfxEditor.Utils {
             return TransparentButton( label, color ) && enabled;
         }
 
-        public static bool RemoveButton( string label, bool small = false ) => ColorButton( label, RED_COLOR, small );
+        // standalone: red is kept for what really deletes (the bin); clearing, cancelling and switching off are grey
+        public static readonly Vector4 QUIET_COLOR = new( 0.30f, 0.30f, 0.32f, 1.0f );
+        public static bool Dangerous( string label ) => !VfxEditor.Standalone.Gui.Modern || label.Contains( FontAwesomeIcon.Trash.ToIconString() );
+
+        public static bool RemoveButton( string label, bool small = false ) => ColorButton( label, Dangerous( label ) ? RED_COLOR : QUIET_COLOR, small );
 
         public static bool OkButton( string label, bool small = false ) => ColorButton( label, GREEN_COLOR, small );
 
@@ -131,6 +135,8 @@ namespace VfxEditor.Utils {
         public static void Tooltip( string text, bool hovered = false ) {
             if( hovered || ImGui.IsItemHovered() ) {
                 ImGui.BeginTooltip();
+                // standalone: often called with the icon font still pushed, which has no Chinese (the text came out as "??")
+                using var font = ImRaii.PushFont( UiBuilder.DefaultFont );
                 ImGui.PushTextWrapPos( ImGui.GetFontSize() * 35.0f );
                 ImGui.TextUnformatted( UiText.Text( text ) );
                 ImGui.PopTextWrapPos();

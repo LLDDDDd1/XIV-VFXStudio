@@ -29,11 +29,17 @@ namespace VfxEditor.Ui.Components {
 
         protected virtual void DrawControls() { }
 
+        /// <summary>standalone: the item that something picked in the preview is part of.</summary>
+        protected virtual T Holding( object target ) => null;
+
         public void Draw() {
             using var _ = ImRaii.PushId( Id );
 
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 3 );
             if( Selected != null && !Items.Contains( Selected ) ) Selected = null;
+            if( VfxEditor.Standalone.Reveal.Active && VfxEditor.Standalone.Reveal.Target is T shown && Items.Contains( shown ) ) Selected = shown; // standalone: picked in the preview
+            else if( VfxEditor.Standalone.Reveal.Active && Holding( VfxEditor.Standalone.Reveal.Target ) is { } holder ) Selected = holder; // standalone: or the item it is in
+            if( Selected == null && Items.Count > 0 && VfxEditor.Standalone.Gui.Modern ) Selected = Items[0]; // standalone: shown at once, not after another click
 
             using( var style = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, new Vector2( 2, 4 ) ) ) {
                 var leftRightSize = UiUtils.GetPaddedIconSize( FontAwesomeIcon.ChevronLeft ) - 5;

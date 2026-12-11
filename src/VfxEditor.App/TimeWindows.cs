@@ -1,3 +1,4 @@
+using Dalamud.Interface;
 using System.Numerics;
 using Hexa.NET.ImGui;
 using VfxEditor.AvfxFormat;
@@ -17,15 +18,49 @@ internal sealed class TimelineWindow( EffectSelection selection ) {
     /// <summary>Starts moving (1), rotating (2) or scaling (3) in the preview.</summary>
     public Action<int>? Transform;
 
+    /// <summary>Layers (bars and keyframes, as After Effects has them), the curves' graph, or the timeline's own settings.</summary>
+    private enum View { Layers, Graph, Settings }
+    private View Mode = View.Layers;
+    private LayerView? layers;
+    private CurveGraph? graph;
+    private LayerView Layers => layers ??= new LayerView( selection ) { ShowGraph = node => { selection.Set( [node] ); Mode = View.Graph; } };
+    private CurveGraph Graph => graph ??= new CurveGraph( selection );
+
     public void Draw() {
         Playback.TimelineBelow = Gui.Modern && IsOpen;
+        // The graph is here now: the curve editors in the settings pages send people to it
+        Playback.CurvesBelow = Gui.Modern && IsOpen;
         if( !IsOpen ) return;
         ImGui.SetNextWindowSize( new Vector2( 1200, 420 ) * ImGuiHelpers.GlobalScale, ImGuiCond.FirstUseEver );
         if( Gui.Begin( Title, ref IsOpen, ImGuiWindowFlags.NoScrollbar ) ) {
-            if( selection.File is { } file ) DrawBody( file );
+            if( selection.File is { } file ) {
+                ModeButtons();
+                // Every view starts with the play bar, on this same line
+                if( Mode == View.Settings ) DrawBody( file );
+                else {
+                    if( Mode == View.Layers ) Playback.DrawBar();
+                    using( new CommandRaii( file.Command ) ) {
+                        if( Mode == View.Layers ) Layers.Draw( file );
+                        else Graph.Draw();
+                    }
+                }
+            }
             else Gui.TextDisabled( "先打开一个特效¦Open an effect first" );
         }
         ImGui.End();
+    }
+
+    /// <summary>Shows the graph (the curves' own window used to).</summary>
+    public void ShowGraphView() { IsOpen = true; Mode = View.Graph; }
+
+    private void ModeButtons() {
+        void One( View view, FontAwesomeIcon icon, string text, string help ) {
+            if( Gui.Tool( icon, text, Mode == view, help ) ) Mode = view;
+            ImGui.SameLine();
+        }
+        One( View.Layers, FontAwesomeIcon.Bars, "图层¦Layers", "每个发射器一行，展开看属性和关键帧（像 After Effects）¦A row per emitter, opened to its properties and keyframes (as After Effects)" );
+        One( View.Graph, FontAwesomeIcon.ChartLine, "图表¦Graph", "选中的发射器和粒子的曲线画在一张图里¦The curves of what is selected in one graph" );
+        One( View.Settings, FontAwesomeIcon.SlidersH, "设置¦Settings", "调度器、时间轴和每一行的设置¦The scheduler, the timeline and each row's settings" );
     }
 
     private static bool Plays( AvfxTimelineItem item, AvfxNode node ) => item.EmitterSelect.Selected is { } emitter && ( emitter == node || emitter.Particles.Any( p => p.ParticleSelect.Selected == node ) ) || item.EffectorSelect.Selected == node && node != null;
@@ -156,9 +191,13 @@ internal sealed class CurvesWindow( EffectSelection selection ) {
             if( Gui.RadioButton( "逐条¦One by one", List ) ) List = true;
             ImGui.SameLine();
             var curves = selection.Active switch { AvfxParticle p => p.AnimationSplitDisplay, AvfxEmitter e => e.AnimationSplitDisplay, _ => null };
-            if( !List ) {
+            if( selection.File == null ) {
                 ImGui.NewLine();
-                using( new CommandRaii( selection.File!.Command ) ) Graph.Draw();
+                Gui.TextDisabled( "先打开一个特效¦Open an effect first" );
+            }
+            else if( !List ) {
+                ImGui.NewLine();
+                using( new CommandRaii( selection.File.Command ) ) Graph.Draw();
             }
             else if( curves == null ) Gui.TextDisabled( "选中一个粒子或发射器，这里显示它的曲线¦Select a particle or an emitter to see its curves" );
             else {

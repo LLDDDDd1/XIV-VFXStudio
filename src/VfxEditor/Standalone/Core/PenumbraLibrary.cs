@@ -140,6 +140,22 @@ namespace VfxEditor.Standalone.Core {
             return folder;
         }
 
+        /// <summary>
+        /// Asks a running Penumbra to load (or reload) a mod folder, through its HTTP API (on by default, localhost:42069):
+        /// a new folder is added, a changed one read again. False when Penumbra is not running or its HTTP API is off.
+        /// Never for a folder chosen by hand (Override), which Penumbra does not know.
+        /// </summary>
+        public static bool TellPenumbra( string folder ) {
+            if( Override.Length > 0 || string.IsNullOrEmpty( folder ) ) return false;
+            try {
+                using var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds( 2 ) };
+                var body = new JObject { ["Path"] = Path.GetFileName( folder.TrimEnd( '\\', '/' ) ), ["Name"] = "" }.ToString( Formatting.None );
+                using var content = new System.Net.Http.StringContent( body, Encoding.UTF8, "application/json" );
+                return client.PostAsync( "http://localhost:42069/api/reloadmod", content ).GetAwaiter().GetResult().IsSuccessStatusCode;
+            }
+            catch( Exception ) { return false; }
+        }
+
         /// <summary>Puts files into the default option of a mod folder, replacing what it had for those game paths.</summary>
         public static int AddFiles( string folder, IEnumerable<(string GamePath, byte[] Data)> files ) {
             var path = Path.Combine( folder, "default_mod.json" );

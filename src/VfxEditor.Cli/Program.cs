@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Hosting;
 using System.Diagnostics;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -53,6 +54,10 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
           vfx check <path>...                 the checks an export runs
           vfx mod <pmp> [text] [--ext avfx]   list a mod's files by option
           vfx mod <pmp> --check               parse + write back every supported file of a mod
+          vfx game status|recent|stop|clear   the running game (needs the VFX Studio plugin)
+          vfx game push <game path=local file>... [--play effect|timeline|emote --target X]   show files in the game, then play
+          vfx game play effect|timeline|emote <target>   play on your character (.avfx, .tmb/.pap/timeline key, emote name)
+          vfx game timelines <text>           find action timeline keys
 
         options: --game <install dir>  --json  --use-mod <pmp> (its files replace the game's)
         Paths that are not local files are read from the game install (Lumina).
@@ -171,13 +176,14 @@ switch( command ) {
         return 0;
     }
     case "tex": {
-        // vfx tex <path>: texture header and a channel summary of the decoded RGBA
+        // vfx tex <path> [--out x.png]: texture header and a channel summary of the decoded RGBA
         var tex = File.Exists( rest[0] ) ? VfxEditor.Formats.TextureFormat.TextureDataFile.LoadFromLocal( rest[0] ) : VfxEditor.Dalamud.DataManager.GetFile<VfxEditor.Formats.TextureFormat.TextureDataFile>( rest[0] );
         var px = tex.ImageData;
         long r = 0, g = 0, b = 0, a = 0;
         for( var i = 0; i < px.Length; i += 4 ) { r += px[i]; g += px[i + 1]; b += px[i + 2]; a += px[i + 3]; }
         var n = Math.Max( 1, px.Length / 4 );
         Console.WriteLine( $"{rest[0]}: {tex.Header.Format} {tex.Header.Width}x{tex.Header.Height} mean RGBA = {r / n} {g / n} {b / n} {a / n}" );
+        if( Option( "--out" ) is { } png ) File.WriteAllBytes( png, VfxEditor.Standalone.Preview.FrameCapture.EncodePng( tex.Header.Width, tex.Header.Height, px ) );
         return 0;
     }
     case "texture": {
@@ -344,6 +350,102 @@ switch( command ) {
         Console.WriteLine( result["data"]?["snapshot"]?.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) ?? result.ToJsonString() );
         return 0;
     }
+    case "library": {
+        // vfx library [--root dir] [list | install <pmp>]: Penumbra's mods; --root uses another folder (for trying things)
+        if( Option( "--root" ) is { } root ) PenumbraLibrary.Override = Path.GetFullPath( root );
+        if( argList.Count > 2 && argList[1] == "install" ) {
+            var folder = PenumbraLibrary.Install( argList[2] );
+            Console.WriteLine( $"installed into {folder}" );
+            Console.WriteLine( PenumbraLibrary.TellPenumbra( folder ) ? "Penumbra loaded it" : "Penumbra not told (not running, HTTP API off, or --root)" );
+        }
+        foreach( var mod in PenumbraLibrary.List() ) Console.WriteLine( $"{mod.Name}  |  {mod.Sort}  |  {mod.Folder}" );
+        return 0;
+    }
+    case "solo-check": {
+        // vfx solo-check <avfx>: plays the effect, then plays it again with each particle soloed in turn, checking that only
+        // that particle is made (and that it is still made, when it was before)
+        var data = FormatRegistry.ReadBytes( rest[0], out _ );
+        var file = ( VfxEditor.AvfxFormat.AvfxFile )FormatRegistry.Parse( data, rest[0], verify: false );
+        HashSet<VfxEditor.AvfxFormat.AvfxNode> Made() {
+            var runtime = new VfxEditor.Standalone.Preview.AvfxRuntime( file );
+            var made = new HashSet<VfxEditor.AvfxFormat.AvfxNode>();
+            for( var f = 0; f < 120; f++ ) { runtime.Step(); foreach( var p in runtime.Particles ) made.Add( p.Node ); }
+            return made;
+        }
+        VfxEditor.Standalone.Preview.AvfxRuntime.SetSolo( file, [] );
+        var all = Made();
+        var failed = 0;
+        foreach( var particle in file.Main.Particles ) {
+            VfxEditor.Standalone.Preview.AvfxRuntime.SetSolo( file, [particle] );
+            var made = Made();
+            var ok = made.All( n => n == particle ) && made.Contains( particle ) == all.Contains( particle );
+            if( !ok ) failed++;
+            Console.WriteLine( $"{( ok ? "ok  " : "FAIL" )} solo particle {file.Main.Particles.IndexOf( particle )}: made {string.Join( ", ", made.Select( n => file.Main.Particles.IndexOf( ( VfxEditor.AvfxFormat.AvfxParticle )n ) ) )} (without solo: {string.Join( ", ", all.Select( n => file.Main.Particles.IndexOf( ( VfxEditor.AvfxFormat.AvfxParticle )n ) ) )})" );
+        }
+        VfxEditor.Standalone.Preview.AvfxRuntime.SetSolo( file, [] );
+        return failed == 0 ? 0 : 1;
+    }
+    case "circle-check": {
+        // vfx circle-check: makes "circle" movements on a position curve and plays them back as the game reads curves,
+        // checking the distance from the centre and how far round it gets each second
+        var worst = 0f;
+        foreach( var plane in Enum.GetValues<OrbitPlane>() ) foreach( var (radius, speed) in new[] { (1f, 180f), (2.5f, -90f), (0.5f, 720f), (1f, 37f) } ) {
+            var position = new VFXEditor.Formats.AvfxFormat.Curve.AvfxCurve3Axis( "Position", "Pos" );
+            position.SetAssigned( true );
+            var orbit = new Orbit { Plane = plane, Radius = radius, Speed = speed, Centre = Vector3.Zero };
+            CurveShapes.Apply( orbit, position.X, position.Y, position.Z, position.AxisConnectType );
+            var (a, b) = plane switch { OrbitPlane.XY => (0, 1), OrbitPlane.XZ => (0, 2), _ => (1, 2) };
+            float off = 0, turnOff = 0;
+            for( var t = 0f; t <= 300; t += 0.5f ) {
+                var at = VfxEditor.Standalone.Preview.CurveEval.Eval3( position, t, Vector3.Zero, Vector3.Zero, new Random( 1 ) );
+                off = Math.Max( off, MathF.Abs( new Vector2( at[a], at[b] ).Length() - radius ) / radius );
+                var angle = MathF.Atan2( at[b], at[a] ) * 180 / MathF.PI;
+                var meant = ( orbit.Start + speed * t / 30 ) % 360;
+                var miss = MathF.Abs( ( ( angle - meant ) % 360 + 540 ) % 360 - 180 );
+                turnOff = Math.Max( turnOff, miss );
+            }
+            Console.WriteLine( $"{plane} radius {radius} speed {speed}°/s: radius off by {off:P1} at most, angle off by {turnOff:0.0}° at most ({position.X.Keys.Count} keys)" );
+            worst = Math.Max( worst, off );
+        }
+        return worst < 0.03f ? 0 : 2;
+    }
+    case "pose-check": {
+        // vfx pose-check <pap> [--clip name] [--race c0101] [--bone j_kubi]: bends a bone the way the pose window does, writes the
+        // .pap, reads it back and compares every frame with what was meant
+        var papPath = argList[1];
+        var race = Option( "--race" ) ?? "c0101";
+        var bone = Option( "--bone" ) ?? "j_kubi";
+        var pap = new PapEdit( FormatRegistry.ReadBytes( papPath, out _ ), papPath );
+        var clip = Option( "--clip" ) is { } named ? pap.IndexOf( named ) : 0;
+        var skeleton = VfxEditor.Standalone.Preview.CharacterSetup.LoadSkeleton( race, vanilla: true );
+        var before = pap.Animation( clip );
+        VfxEditor.Standalone.Preview.PoseLayer.Clear();
+        VfxEditor.Standalone.Preview.PoseLayer.Set( bone, 0, new Vector3( 0, 0, 30 ), Vector3.Zero, false );
+        var (written, skipped) = VfxEditor.Standalone.Preview.PoseLayer.Bake( pap, clip, race );
+        var after = new PapEdit( pap.ToBytes(), papPath ).Animation( clip );
+        var at = skeleton.IndexOf( bone );
+        var track = Array.IndexOf( after.Bones, at );
+        float worstTurned = 0, worstOther = 0;
+        var turn = VfxEditor.Standalone.Preview.PoseLayer.Rotation( new Vector3( 0, 0, 30 ) );
+        for( var f = 0; f < written; f++ ) {
+            var (old, now) = (before.Sample( f / 30f ), after.Sample( f / 30f ));
+            for( var t = 0; t < now.Length; t++ ) {
+                var meant = old[t].Rotation;
+                if( t == track ) {
+                    // Additive clips keep the difference from the standing pose
+                    var reference = skeleton.ReferencePose[at];
+                    var local = before.Additive ? BoneTransform.Add( reference, old[t] ) : old[t];
+                    local.Rotation = Quaternion.Normalize( turn * local.Rotation );
+                    meant = ( before.Additive ? BoneTransform.Difference( reference, local ) : local ).Rotation;
+                }
+                var off = 2 * MathF.Acos( Math.Clamp( MathF.Abs( Quaternion.Dot( Quaternion.Normalize( meant ), Quaternion.Normalize( now[t].Rotation ) ) ), 0, 1 ) ) * 180 / MathF.PI;
+                if( t == track ) worstTurned = Math.Max( worstTurned, off ); else worstOther = Math.Max( worstOther, off );
+            }
+        }
+        Console.WriteLine( $"{papPath} clip {pap.Clips[clip].Name}: {written} frames, additive={before.Additive}, {bone} track {track}, skipped [{string.Join( ",", skipped )}]" );
+        Console.WriteLine( $"  posed bone off by at most {worstTurned:0.00}°, other bones changed by at most {worstOther:0.00}°" );
+        return worstTurned < 1 && worstOther < 1 ? 0 : 2;
+    }
     case "animation": {
         // vfx animation <pap> [--clip name] [--out x.glb]   |   vfx animation <pap> --from x.glb [--clip name] --out new.pap
         var (clipName, motionOut, motionFrom, motionOver) = (Option( "--clip" ) ?? "", Option( "--out" ), Option( "--from" ), Flag( "--overwrite" ));
@@ -421,6 +523,31 @@ switch( command ) {
         Console.WriteLine( packed.ToJsonString( replaceJson ) );
         return packed["ok"]!.GetValue<bool>() ? 0 : 2;
     }
+    case "game": {
+        // vfx game status | recent | stop | clear | timelines <text> | play <kind> <target> | push <game path=file>… [--play kind --target X]
+        var (playKind, playTarget) = (Option( "--play" ), Option( "--target" ));
+        var words = argList.Skip( 1 ).ToList();
+        JsonObject reply;
+        try {
+            reply = words.FirstOrDefault() switch {
+                "status" => GameBridge.Status(),
+                "recent" => GameBridge.Send( new JsonObject { ["command"] = "recent" } ),
+                "stop" => GameBridge.Stop(),
+                "clear" => GameBridge.Send( new JsonObject { ["command"] = "clear" } ),
+                "timelines" when words.Count > 1 => GameBridge.Timelines( string.Join( " ", words.Skip( 1 ) ) ),
+                "play" when words.Count > 2 => GameBridge.Play( words[1], string.Join( " ", words.Skip( 2 ) ) ),
+                "push" when words.Count > 1 => GameBridge.Push( words.Skip( 1 ).Select( pair => pair.Split( '=', 2 ) is [var game, var local] && File.Exists( local )
+                    ? new ModExport.Item( game.Trim().Replace( '\\', '/' ).ToLowerInvariant(), File.ReadAllBytes( local ) )
+                    : throw new ArgumentException( $"expected <game path>=<local file>: {pair}" ) ).ToList(), playKind == null ? null : GameBridge.PlayRequest( playKind, playTarget ?? "" ) ),
+                _ => throw new ArgumentException( "vfx game status | recent | stop | clear | timelines <text> | play <effect|timeline|emote> <target> | push <game path=file>…" ),
+            };
+        }
+        catch( Exception e ) when( e is ArgumentException or IOException or InvalidOperationException ) {
+            reply = new JsonObject { ["ok"] = false, ["error"] = e.Message };
+        }
+        Console.WriteLine( reply.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
+        return reply["ok"]?.GetValue<bool>() == true ? 0 : 2;
+    }
     case "export": {
         // vfx export --out x.pmp --name N [--author A] [--into-mod] [--overwrite] [--check] <game path=local file>…
         var (exportTo, modInfo) = (Option( "--out" ) ?? "", new ModExport.Info( Option( "--name" ) ?? "", Option( "--author" ) ?? "", Option( "--version" ) ?? "" ));
@@ -429,10 +556,38 @@ switch( command ) {
         Console.WriteLine( exported.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
         return exported["ok"]!.GetValue<bool>() ? 0 : 2;
     }
+    case "survey": {
+        // vfx survey --list <game paths> --out survey.json: what the game's own effects hold, block by block
+        var survey = new AvfxSurvey();
+        var outPath = Option( "--out" ) ?? "avfx_survey.json";
+        var listed = File.ReadAllLines( listFile! ).Select( x => x.Trim() ).Where( x => x.EndsWith( ".avfx" ) ).Take( limit ).ToList();
+        var done = 0;
+        foreach( var path in listed ) {
+            try { survey.Add( FormatRegistry.ReadBytes( path, out _ ) ); }
+            catch( Exception e ) { Console.Error.WriteLine( $"{path}: {e.Message}" ); }
+            if( ++done % 500 == 0 ) Console.Error.WriteLine( $"{done}/{listed.Count}" );
+        }
+        survey.Save( outPath );
+        Console.WriteLine( $"{survey.Files} effects, {survey.Places.Count} places -> {outPath}" );
+        return 0;
+    }
+    case "compare": {
+        // vfx compare <survey.json> <effect>...: what in these effects the game's own never have
+        var survey = rest[0] == "game" ? AvfxSurvey.WaitForGame()! : AvfxSurvey.Load( rest[0] );
+        var total = 0;
+        foreach( var path in rest.Skip( 1 ) ) {
+            var findings = survey.Compare( FormatRegistry.ReadBytes( path, out _ ) );
+            Console.WriteLine( $"== {path}: {findings.Count}" );
+            foreach( var f in findings.OrderBy( f => f.Place ) ) Console.WriteLine( $"  {f.Place}: {f.Message}" );
+            total += findings.Count;
+        }
+        return total == 0 ? 0 : 2;
+    }
     case "check": {
         // vfx check <path>… | --list <file>: the checks an export runs
         var paths = listFile != null ? File.ReadAllLines( listFile ).Select( x => x.Trim() ).Where( x => x.Length > 0 && !x.StartsWith( '#' ) ) : rest;
         int files = 0, errors = 0, warnings = 0;
+        AvfxSurvey.WaitForGame(); // the comparison with the game's own effects
         foreach( var path in paths.Take( limit ) ) {
             byte[] data;
             try { data = FormatRegistry.ReadBytes( path, out _ ); }

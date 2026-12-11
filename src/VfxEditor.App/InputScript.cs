@@ -9,6 +9,8 @@ namespace VfxEditor.App;
 internal sealed class InputScript {
     private readonly List<(int Frame, string Action, string Value)> Steps = [];
     private Vector2 Mouse = new( 5, 5 );
+    /// <summary>"90 drop C:/x.wav": a file dropped on the window, as from Explorer.</summary>
+    public static Action<string> Drop = _ => { };
 
     public InputScript( string text ) {
         foreach( var step in text.Split( ';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries ) ) {
@@ -28,6 +30,7 @@ internal sealed class InputScript {
             switch( action ) {
                 case "move": Mouse = new( float.Parse( value.Split( ',' )[0] ), float.Parse( value.Split( ',' )[1] ) ); break;
                 case "text": foreach( var c in value ) io.AddInputCharacter( c ); break;
+                case "drop": Drop( value ); break;
                 case "wheel": io.AddMouseWheelEvent( 0, float.Parse( value ) ); break;
                 case "down" or "up": io.AddMouseButtonEvent( int.Parse( value ), action == "down" ); break;
                 default:

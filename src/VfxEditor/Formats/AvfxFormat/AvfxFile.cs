@@ -60,6 +60,8 @@ namespace VfxEditor.AvfxFormat {
 
             using var _ = ImRaii.PushId( "Main" );
 
+            if( Standalone.Gui.Modern && DrawFocused() ) return;
+
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
 
@@ -85,7 +87,50 @@ namespace VfxEditor.AvfxFormat {
             }
         }
 
+        // ===== standalone: only the chosen node, as After Effects' effect controls =====
+
+        /// <summary>The node chosen last (in the outliner, the graph, the timeline…); null for the whole effect.</summary>
+        public AvfxNode Focus { get; set; }
+
+        /// <summary>The chosen node's settings with a heading, or the whole effect's; false when the original tabs are wanted.</summary>
+        private bool DrawFocused() {
+            if( !Standalone.Playback.Focused ) {
+                if( ImGui.SmallButton( Standalone.Gui.T( "只显示选中的¦Chosen only" ) ) ) Standalone.Playback.Focused = true;
+                if( ImGui.IsItemHovered() ) Standalone.Gui.SetTooltip( "只显示大纲里选中的那个节点的设置¦Shows the settings of what is chosen in the outliner only" );
+                return false;
+            }
+            if( Focus != null && !Standalone.Core.EffectBatch.All( this ).Contains( Focus ) ) Focus = null; // deleted
+
+            // Heading: what it is, and the way back to the whole effect
+            var kind = Focus switch {
+                null => "整个特效¦Whole effect", AvfxScheduler => "调度器¦Scheduler", AvfxTimeline => "时间轴¦Timeline", AvfxEmitter => "发射器¦Emitter",
+                AvfxParticle => "粒子¦Particle", AvfxEffector => "效果器¦Effector", AvfxBinder => "绑定点¦Binder", AvfxTexture => "纹理¦Texture", AvfxModel => "模型¦Model", _ => "",
+            };
+            using( ImRaii.PushColor( ImGuiCol.Text, 0xFF80C8FF ) ) ImGui.TextUnformatted( Standalone.Gui.T( kind ) );
+            if( Focus != null ) {
+                ImGui.SameLine();
+                ImGui.TextUnformatted( Focus.GetText() );
+                ImGui.SameLine();
+                if( ImGui.SmallButton( Standalone.Gui.T( "整个特效¦Whole effect" ) ) ) Focus = null;
+                if( ImGui.IsItemHovered() ) Standalone.Gui.SetTooltip( "显示整个特效的参数（缩放、裁剪、光照……）¦Shows the whole effect's settings (scale, clipping, lighting…)" );
+            }
+            var classic = Standalone.Gui.T( "所有节点（原版标签）¦Every node (original tabs)" );
+            ImGui.SameLine( ImGui.GetContentRegionMax().X - ImGui.CalcTextSize( classic ).X - ImGui.GetStyle().FramePadding.X * 2 );
+            if( ImGui.SmallButton( classic ) ) Standalone.Playback.Focused = false;
+            if( ImGui.IsItemHovered() ) Standalone.Gui.SetTooltip( "回到原版的布局：每类节点一个标签，用下拉框选¦Back to the original layout: a tab per kind of node, picked from a list" );
+            ImGui.Separator();
+
+            if( Focus == null ) {
+                Main.Draw();
+                return true;
+            }
+            using var id = ImRaii.PushId( "Focus" );
+            Focus.Draw();
+            return true;
+        }
+
         public void SelectItem( AvfxNode item ) {
+            Focus = item;
             if( item is AvfxScheduler sched ) SelectItem( ScheduleView, sched );
             else if( item is AvfxTimeline timeline ) SelectItem( TimelineView, timeline );
             else if( item is AvfxEmitter emitter ) SelectItem( EmitterView, emitter );

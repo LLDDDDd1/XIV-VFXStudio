@@ -148,6 +148,7 @@ namespace VfxEditor.Select {
             }
 
             ImGui.TableNextRow();
+            using var rowId = ImRaii.PushId( $"{label}|{path}" ); // standalone: each row's buttons their own (the same icon in every row)
 
             ImGui.TableNextColumn(); // Icon
             DrawIcon( iconId, new( 40, 40 ) );

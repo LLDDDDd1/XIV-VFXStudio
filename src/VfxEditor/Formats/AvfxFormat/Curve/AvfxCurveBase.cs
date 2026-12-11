@@ -9,5 +9,7 @@ namespace VfxEditor.Formats.AvfxFormat.Curve {
         }
 
         public override string GetDefaultText() => Name;
+
+        public override string DisplayName => Name;
     }
 }

@@ -1,3 +1,4 @@
+using Dalamud.Interface.Utility.Raii;
 using System.Numerics;
 using Hexa.NET.ImGui;
 using VfxEditor.Parsing;
@@ -249,6 +250,7 @@ internal sealed class PhysicsView {
         if( hovered && ImGui.IsMouseClicked( ImGuiMouseButton.Left ) && Drag == null ) {
             if( grab != null ) {
                 Chosen = grab.Part;
+                VfxEditor.Standalone.Reveal.Show( grab.Part ); // the phyb editor goes to it
                 Drag = new( grab, mouse, grab.Part is PhybChain ? [] : Remember( grab.Part ) );
             }
             else Down = mouse;
@@ -392,10 +394,11 @@ internal sealed class PhysicsView {
         void List( string title, IEnumerable<(object Part, string Detail)> parts ) {
             var all = parts.ToList();
             if( !Gui.CollapsingHeader( $"{Gui.T( title )}  {all.Count}###{title}", ImGuiTreeNodeFlags.DefaultOpen ) ) return;
+            using var list = ImRaii.PushId( title ); // the two lists' rows had the same ids (ImGui: "conflicting ID")
             for( var i = 0; i < all.Count; i++ ) {
                 var part = all[i].Part;
                 ImGui.PushID( i );
-                if( ImGui.Selectable( $"{PhybEdit.NameOf( part )}###part", part == Chosen ) ) Chosen = part;
+                if( ImGui.Selectable( $"{PhybEdit.NameOf( part )}###part", part == Chosen ) ) { Chosen = part; VfxEditor.Standalone.Reveal.Show( part ); }
                 if( ImGui.IsItemHovered() ) Under = part;
                 if( ImGui.BeginPopupContextItem() ) { PartMenu( part ); ImGui.EndPopup(); }
                 ImGui.SameLine();
@@ -426,9 +429,13 @@ internal sealed class PhysicsView {
             Slider( chain, "粗细¦Thickness", chain.Nodes.Select( n => n.Radius ), 0, 0.15f, "碰到碰撞体时留出的距离¦How far it stays off collision shapes" );
             Gui.SeparatorText( "避开¦Keeps off" );
             Try( edit => {
-                foreach( var name in edit.Shapes.ToList() ) {
+                var shapes = edit.Shapes.ToList();
+                for( var i = 0; i < shapes.Count; i++ ) {
+                    var name = shapes[i];
                     var on = edit.Avoids( chain, name );
+                    ImGui.PushID( i );
                     if( ImGui.Checkbox( name, ref on ) ) edit.Avoid( chain, name, on );
+                    ImGui.PopID();
                 }
             } );
         }

@@ -2,14 +2,22 @@ using System.Collections.Generic;
 using System.IO;
 using VfxEditor.AvfxFormat;
 using VfxEditor.Parsing;
+using VfxEditor;
 
 namespace VfxEditor.Formats.AvfxFormat.Components {
     public abstract class AvfxLiteral<T, S> : AvfxDrawable where T : ParsedSimpleBase<S> {
         public readonly T Parsed;
+        /// <summary>standalone: the value it is made with, for the reset buttons.</summary>
+        public readonly S Default;
 
         public AvfxLiteral( string avfxName, T parsed ) : base( avfxName ) {
             Parsed = parsed;
+            Default = parsed.Value;
         }
+
+        public override string DisplayName => Parsed.Name;
+        public override bool AtDefault => EqualityComparer<S>.Default.Equals( Parsed.Value, Default );
+        public override ICommand ResetCommand() => AtDefault ? null : new ParsedSimpleCommand<S>( Parsed, Default );
 
         public S Value {
             get => Parsed.Value;

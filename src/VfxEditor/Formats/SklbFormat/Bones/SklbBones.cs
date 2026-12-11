@@ -39,6 +39,13 @@ namespace VfxEditor.SklbFormat.Bones {
 
         private bool DrawOnce = false;
         private SklbBone Selected;
+        private bool AutoPicked; // standalone: the first bone is shown at once, once (× still clears it)
+        /// <summary>standalone: the bone picked in the editor, marked in the preview.</summary>
+        public string SelectedName => Selected?.Name.Value;
+
+        // standalone: a bone picked in the preview
+        public bool Holds( SklbBone bone ) => Bones.Contains( bone );
+        public SklbBone Named( string name ) => Bones.FirstOrDefault( b => b.Name.Value == name );
         private SklbBone DraggingBone;
         private string SearchText = "";
 
@@ -222,6 +229,7 @@ namespace VfxEditor.SklbFormat.Bones {
             }
             ImGui.NextColumn();
 
+            if( Selected == null && !AutoPicked && Standalone.Gui.Modern && Bones.Count > 0 ) { Selected = Bones[0]; AutoPicked = true; UpdateRender(); }
             using( var right = ImRaii.Child( "Right" ) ) {
                 // Draw right column
                 if( Selected != null ) {
@@ -287,7 +295,12 @@ namespace VfxEditor.SklbFormat.Bones {
             if( Selected == bone ) flags |= ImGuiTreeNodeFlags.Selected;
 
             if( expandAll ) ImGui.SetNextItemOpen( true );
+            // standalone: a bone picked in the preview is chosen, its parents open, and it scrolls into view
+            var revealed = Standalone.Reveal.Active && Standalone.Reveal.Target is SklbBone target ? target : null;
+            if( revealed != null && revealed != bone ) for( var up = revealed.Parent; up != null; up = up.Parent ) if( up == bone ) { ImGui.SetNextItemOpen( true ); break; }
+            if( revealed == bone && Selected != bone ) { Selected = bone; UpdateRender(); flags |= ImGuiTreeNodeFlags.Selected; }
             var nodeOpen = ImGui.TreeNodeEx( UiText.Label( $"{bone.Name.Value}##{bone.Id}" ), flags );
+            if( revealed == bone ) ImGui.SetScrollHereY( 0.4f );
 
             DragDrop( bone );
 

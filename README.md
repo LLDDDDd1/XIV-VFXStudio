@@ -150,8 +150,21 @@ Effects can be made in Blender with the add-on in `blender/`, starting from noth
 
 ### Showing edits in the game
 
-`bridge/VfxBridge` is a Dalamud plugin that applies the editor's files as a temporary Penumbra mod (export window > 推送到游戏).
-Build it with `dotnet build -c Release` and add the DLL as a dev plugin. MCP: `vfx_push_to_game`, `vfx_game_files`. Not yet run in the game.
+`bridge/VfxStudio` is the game side: a Dalamud plugin called **VFX Studio** (`/vfxstudio` opens its window).
+它把编辑器改过的文件作为 Penumbra 临时模组放进游戏，并在你的角色身上播放：正在预览的技能（.tmb，连同它的特效和声音）、动作编辑器里的动作（.pap）、
+或者特效本身（在脚下生成，跟着角色走）。只调用游戏自己的函数，不挂钩子。
+It shows the editor's changed files as a temporary Penumbra mod and plays them on your character: the skill in the preview (its .tmb, with its
+effects and sounds), the animation in the animation editor (.pap), or the effect itself at your feet. It calls the game's functions and hooks nothing.
+
+- 编辑器预览工具栏：**发送到游戏**（推送并播放）、**实时同步**（每次改动停手 0.6 秒后自动推送并重播）、**停止**。
+  Preview toolbar: **发送到游戏** Send to game (push and play), **实时同步** Live (each change goes over 0.6 s later and plays again), **停止** Stop.
+- 游戏里 `/vfxstudio`：最近发来的文件、正在播放什么、出了什么错，以及“再播放一次 / 停止 / 撤回改动”按钮。
+- CLI: `vfx game status|recent|stop|clear`, `vfx game play effect|timeline|emote <target>`, `vfx game push <game path=file>… [--play kind --target X]`,
+  `vfx game timelines <text>`. MCP: `vfx_push_to_game` (with `playKind`/`playTarget`), `vfx_play_in_game`, `vfx_stop_in_game`, `vfx_game_status`,
+  `vfx_find_timeline`, `vfx_game_files`.
+- 安装 / Install: ready-made packages in `dist/` (see `dist/README.md`), or `dotnet build bridge/VfxStudio -c Release`, then in the game `/xlsettings` > Experimental > Dev Plugin Locations: add
+  `bridge\VfxStudio\bin\Release\VfxStudio.dll`, and enable VFX Studio in `/xlplugins`. Needs Penumbra.
+- The communication is tested against a stand-in for the game (`tests/VfxEditor.McpSmoke`); the plugin itself has not run in the game yet.
 
 ### Node graph, outliner and shortcuts
 

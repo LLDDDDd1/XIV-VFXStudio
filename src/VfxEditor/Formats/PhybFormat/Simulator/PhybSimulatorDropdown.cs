@@ -22,6 +22,8 @@ namespace VfxEditor.Formats.PhybFormat.Simulator {
             Simulation = simulation;
         }
 
+        protected override PhybSimulator Holding( object target ) => Items.Find( s => s.Holds( target ) ); // standalone
+
         protected override void DrawControls() {
             using var style = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, ImGui.GetStyle().ItemInnerSpacing );
 

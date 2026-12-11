@@ -252,11 +252,13 @@ namespace VfxEditor.AvfxFormat {
             DrawParameters();
             DrawData();
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Animation" ) ) ) {
-                if( tab && !Standalone.Playback.Elsewhere( Standalone.Playback.CurvesBelow, "曲线正在“曲线”面板里显示¦The curves are shown in their own panel", Standalone.Playback.ShowCurves ) ) AnimationSplitDisplay.Draw(); // standalone: or in their panel
+            using( var tab = ImRaii.TabItem( UiText.Label( "Animation" ), Standalone.Playback.JumpTab( this, c => !CreatesParticles( c ) ) ) ) { // standalone: a property picked in the timeline brings it forward
+                if( tab && !Standalone.Playback.DrewAnimation( this ) && !Standalone.Playback.Elsewhere( Standalone.Playback.CurvesBelow, "曲线正在“曲线”面板里显示¦The curves are shown in their own panel", Standalone.Playback.ShowCurves ) ) AnimationSplitDisplay.Draw(); // standalone: or in their panel
             }
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Create Particles" ) ) ) {
+            var toCreate = Standalone.Playback.JumpTab( this, CreatesParticles ); // standalone: how many particles are made, picked in the timeline, is set here
+            if( toCreate != 0 && ParticleSplit.Chosen == null && Particles.Count > 0 ) ParticleSplit.Chosen = Particles[0];
+            using( var tab = ImRaii.TabItem( UiText.Label( "Create Particles" ), toCreate ) ) {
                 if( tab ) ParticleSplit.Draw();
             }
 
@@ -264,6 +266,9 @@ namespace VfxEditor.AvfxFormat {
                 if( tab ) EmitterSplit.Draw();
             }
         }
+
+        /// <summary>standalone: the curves of how many particles are made and how often, whose values are set per item under Create Particles.</summary>
+        private bool CreatesParticles( AvfxBase curve ) => curve == CreateCount || curve == CreateCountRandom || curve == CreateInterval || curve == CreateIntervalRandom;
 
         private void DrawParameters() {
             using var tabItem = ImRaii.TabItem( UiText.Label( "Parameters" ) );

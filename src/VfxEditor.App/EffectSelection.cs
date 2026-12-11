@@ -33,9 +33,117 @@ internal sealed class EffectSelection {
 
     /// <summary>Counts changes made here, so a paused preview knows to catch up.</summary>
     public int Version { get; private set; }
+
+    // ===== Labels and solo (After Effects' switches; in the editor only, not written into the effect) =====
+
+    /// <summary>After Effects' label colours: none, red, yellow, aqua, pink, lavender, peach, sea foam, blue, green, purple, orange.</summary>
+    public static readonly (string Name, uint Colour)[] Palette = [
+        ("无¦None", 0), ("红¦Red", 0xFF4A4AC8), ("黄¦Yellow", 0xFF4AC8D8), ("青¦Aqua", 0xFFC8C04A), ("粉¦Pink", 0xFFB490E6), ("淡紫¦Lavender", 0xFFD8A0A8),
+        ("桃¦Peach", 0xFF80B8F0), ("海绿¦Sea foam", 0xFFA8D8B0), ("蓝¦Blue", 0xFFE0703A), ("绿¦Green", 0xFF48B848), ("紫¦Purple", 0xFFB04A8E), ("橙¦Orange", 0xFF3A90F0),
+    ];
+    private readonly Dictionary<AvfxNode, int> Labels = new( ReferenceEqualityComparer.Instance );
+    public uint LabelOf( AvfxNode node ) => Labels.TryGetValue( node, out var i ) ? Palette[i].Colour : 0;
+    public void SetLabel( IEnumerable<AvfxNode> nodes, int index ) { foreach( var n in nodes ) { if( index == 0 ) Labels.Remove( n ); else Labels[n] = index; } SaveMarks(); }
+
+    /// <summary>Locked nodes: not picked in the preview, left out of batch changes, their timeline rows not dragged.</summary>
+    public readonly HashSet<AvfxNode> Locked = new( ReferenceEqualityComparer.Instance );
+    /// <summary>Timeline rows locked in the layer view.</summary>
+    public readonly HashSet<AvfxTimelineItem> LockedLayers = new( ReferenceEqualityComparer.Instance );
+
+    public void ToggleLock( AvfxNode node ) {
+        if( !Locked.Remove( node ) ) Locked.Add( node );
+        SaveMarks();
+    }
+
+    public void ToggleLayerLock( AvfxTimelineItem item ) {
+        if( !LockedLayers.Remove( item ) ) LockedLayers.Add( item );
+        SaveMarks();
+    }
+
+    public void ToggleLayerSolo( AvfxTimelineItem item ) {
+        if( !Standalone.Preview.AvfxRuntime.Soloed.Remove( item ) ) Standalone.Preview.AvfxRuntime.Soloed.Add( item );
+        SaveMarks();
+    }
+
+    // ===== Kept between sessions, per effect file =====
+
+    private sealed class Mark {
+        public int Label { get; set; }
+        public bool Solo { get; set; }
+        public bool Lock { get; set; }
+    }
+
+    private static string MarksPath => Path.Combine( global::VfxEditor.Dalamud.PluginInterface?.ConfigDirectory?.ToString() ?? ".", "editor-marks.json" );
+    private Dictionary<string, Dictionary<string, Mark>>? AllMarks;
+    private string MarksKey = "";
+
+    /// <summary>Where the effect came from (its game path or file), which names its marks; nothing for a new one not saved yet.</summary>
+    private static string KeyOf( AvfxFile file ) {
+        foreach( var doc in global::VfxEditor.Plugin.AvfxManager?.Managers.SelectMany( m => m.Documents ) ?? [] ) {
+            if( doc.File != file ) continue;
+            var summary = doc.AutomationSummary();
+            return ( summary["source"]?.ToString() ?? "" ).Replace( "\\", "/" ).ToLowerInvariant();
+        }
+        return "";
+    }
+
+    private static string LayerId( AvfxTimelineItem item ) => $"{item.Timeline.GetWorkspaceId()}/{item.Timeline.Items.IndexOf( item )}";
+
+    private void LoadMarks() {
+        Labels.Clear();
+        Locked.Clear();
+        LockedLayers.Clear();
+        Standalone.Preview.AvfxRuntime.Soloed.Clear();
+        MarksKey = File == null ? "" : KeyOf( File );
+        if( MarksKey.Length == 0 ) return;
+        try { AllMarks ??= System.IO.File.Exists( MarksPath ) ? System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, Mark>>>( System.IO.File.ReadAllText( MarksPath ) ) : []; }
+        catch { AllMarks = []; }
+        if( AllMarks == null || !AllMarks.TryGetValue( MarksKey, out var marks ) ) return;
+        foreach( var node in EffectBatch.All( File! ) ) {
+            if( !marks.TryGetValue( node.GetWorkspaceId(), out var mark ) ) continue;
+            if( mark.Label > 0 && mark.Label < Palette.Length ) Labels[node] = mark.Label;
+            if( mark.Solo ) Soloed.Add( node );
+            if( mark.Lock ) Locked.Add( node );
+        }
+        foreach( var timeline in File!.Main.Timelines ) foreach( var item in timeline.Items ) {
+            if( !marks.TryGetValue( LayerId( item ), out var mark ) ) continue;
+            if( mark.Solo ) Standalone.Preview.AvfxRuntime.Soloed.Add( item );
+            if( mark.Lock ) LockedLayers.Add( item );
+        }
+    }
+
+    private void SaveMarks() {
+        if( File == null || MarksKey.Length == 0 ) return;
+        AllMarks ??= [];
+        var marks = new Dictionary<string, Mark>();
+        Mark Of( string id ) => marks.TryGetValue( id, out var m ) ? m : marks[id] = new Mark();
+        foreach( var (node, label) in Labels ) Of( node.GetWorkspaceId() ).Label = label;
+        foreach( var node in Soloed ) Of( node.GetWorkspaceId() ).Solo = true;
+        foreach( var node in Locked ) Of( node.GetWorkspaceId() ).Lock = true;
+        foreach( var item in Standalone.Preview.AvfxRuntime.Soloed.Where( i => i.Timeline.File == File ) ) Of( LayerId( item ) ).Solo = true;
+        foreach( var item in LockedLayers ) Of( LayerId( item ) ).Lock = true;
+        if( marks.Count == 0 ) AllMarks.Remove( MarksKey ); else AllMarks[MarksKey] = marks;
+        try { System.IO.File.WriteAllText( MarksPath, System.Text.Json.JsonSerializer.Serialize( AllMarks ) ); } catch { }
+    }
+
+    /// <summary>Nodes soloed in the outliner: the preview makes only them, what they make, and what leads to them.</summary>
+    public readonly HashSet<AvfxNode> Soloed = new( ReferenceEqualityComparer.Instance );
+
+    public void ToggleSolo( AvfxNode node ) {
+        if( !Soloed.Remove( node ) ) Soloed.Add( node );
+        UpdateSolo();
+        SaveMarks();
+        // What is already there was made before; play up to now again so the solo shows at once
+        if( Standalone.Playback.Host is { } host ) host.Seek( host.Frame );
+    }
+
+    public void UpdateSolo() {
+        Soloed.RemoveWhere( n => File == null || n.File != File );
+        Standalone.Preview.AvfxRuntime.SetSolo( File!, Soloed );
+    }
     public void Touch() => Version++;
 
-    public EffectBatch Batch { get { Touch(); return new( File!, Nodes ); } }
+    public EffectBatch Batch { get { Touch(); return new( File!, Nodes.Where( n => !Locked.Contains( n ) ) ); } }
     /// <summary>The selection without what moves along with a selected emitter anyway.</summary>
     public EffectBatch Movable {
         get {
@@ -43,7 +151,7 @@ internal sealed class EffectSelection {
             var carried = new HashSet<AvfxNode>();
             foreach( var emitter in Nodes.OfType<AvfxEmitter>() )
                 carried.UnionWith( emitter.Particles.Select( i => ( AvfxNode )i.ParticleSelect.Selected ).Concat( emitter.Emitters.Select( i => ( AvfxNode )i.EmitterSelect.Selected ) ).Where( n => n != null && n != emitter ) );
-            return new( File!, Nodes.Where( n => !carried.Contains( n ) ) );
+            return new( File!, Nodes.Where( n => !carried.Contains( n ) && !Locked.Contains( n ) ) );
         }
     }
 
@@ -57,7 +165,7 @@ internal sealed class EffectSelection {
 
     /// <summary>Follows the file being edited and forgets nodes that are gone.</summary>
     public void Follow( AvfxFile? file ) {
-        if( file != File ) Nodes.Clear();
+        if( file != File ) { Nodes.Clear(); Soloed.Clear(); File = file; LoadMarks(); UpdateSolo(); }
         File = file;
         if( file == null || Nodes.Count == 0 ) return;
         var there = EffectBatch.All( file ).ToHashSet();

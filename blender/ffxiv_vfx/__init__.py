@@ -3,7 +3,7 @@
 bl_info = {
     "name": "FFXIV VFX",
     "author": "vfxedit",
-    "version": (1, 1, 0),
+    "version": (1, 2, 0),
     "blender": (4, 2, 0),
     "location": "3D View > Sidebar > FFXIV",
     "description": "Export meshes as FFXIV effects, and bring character animations in and out",
@@ -20,6 +20,8 @@ import bmesh
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, PointerProperty, StringProperty
 from mathutils import Matrix, Quaternion
+
+from . import bridge
 
 FPS = 30  # effects run at 30 frames per second
 # Blender is Z up with -Y in front; the game is Y up with +Z in front.
@@ -58,6 +60,9 @@ class FFXIVScene(bpy.types.PropertyGroup):
     effect: StringProperty(name="官方特效 Effect", description="Game path of an .avfx to take apart", default="vfx/common/eff/cmkt_castx0t.avfx")
     program: StringProperty(name="vfx.exe", subtype="FILE_PATH", description="Command line of the standalone editor, to build the mod right away")
     animation: StringProperty(name="动作 Animation", description="Game path of a .pap", default="chara/human/c0101/animation/a0001/bt_common/resident/idle.pap")
+    # The effect the editor sent last; animations and skeletons keep theirs on the armature.
+    link: StringProperty(options={"HIDDEN"})
+    link_name: StringProperty(options={"HIDDEN"})
 
 
 def channels(obj, frames, scene):
@@ -378,6 +383,127 @@ class FFXIV_OT_animation_out(Reporting, bpy.types.Operator):
         return f"已写出 {output}"
 
 
+# ===== The link with the editor =====
+
+def _clear(collection):
+    """What an earlier send brought in, before the new version comes."""
+    data = [obj.data for obj in collection.all_objects if obj.data is not None]
+    for obj in list(collection.all_objects):
+        bpy.data.objects.remove(obj)
+    for block in data:
+        if block.users == 0:
+            for store in (bpy.data.meshes, bpy.data.armatures, bpy.data.cameras, bpy.data.lights):
+                if block.name in store and store[block.name] == block:
+                    store.remove(block)
+                    break
+    for child in list(collection.children_recursive):
+        bpy.data.collections.remove(child)
+    bpy.data.collections.remove(collection)
+
+
+def _sent_before(name):
+    return next((c for c in bpy.data.collections if c.get("ffxiv_from_editor") == name), None)
+
+
+def from_editor(request):
+    """What the editor sent (on Blender's main thread); the message to show there."""
+    context, kind, path = bpy.context, request.get("kind", "effect"), request["path"]
+    name = request.get("name") or os.path.splitext(os.path.basename(path))[0]
+    old = _sent_before(f"{kind}:{name}")
+    if old:
+        _clear(old)
+    scene = context.scene
+    if kind == "effect":
+        made = import_effect(context, path)
+        collection = made[0].users_collection[0] if made else None
+        settings = scene.ffxiv
+        # Exports go next to what came, under their own name, so the editor's next send does not overwrite them.
+        stem = os.path.splitext(os.path.basename(path))[0]
+        settings.name, settings.folder = stem + "_blender", os.path.dirname(path)
+        settings.link, settings.link_name = request.get("id", ""), name
+        message = f"{name}: {len(made)} 个物体"
+    else:
+        scene.render.fps, scene.render.fps_base = FPS, 1
+        before = set(bpy.data.objects)
+        bpy.ops.import_scene.gltf(filepath=path)
+        made = [o for o in bpy.data.objects if o not in before]
+        collection = bpy.data.collections.new(f"FFXIV {name}")
+        scene.collection.children.link(collection)
+        for obj in made:
+            for other in list(obj.users_collection):
+                other.objects.unlink(obj)
+            collection.objects.link(obj)
+        armature = next((o for o in made if o.type == "ARMATURE"), None)
+        if armature is None:
+            raise ValueError("文件里没有骨架 / no armature in the file")
+        armature["ffxiv_link"], armature["ffxiv_kind"], armature["ffxiv_name"] = request.get("id", ""), kind, name
+        armature["ffxiv_folder"] = os.path.dirname(path)  # exports go there: Blender's own temp folder goes when it closes
+        action = armature.animation_data.action if armature.animation_data else None
+        if action:
+            first, last = action.frame_range
+            scene.frame_start, scene.frame_end = int(first), max(int(last), int(first) + 1)
+        for obj in context.view_layer.objects:
+            obj.select_set(False)
+        armature.select_set(True)
+        context.view_layer.objects.active = armature
+        message = f"{name}: {len(armature.data.bones)} 根骨骼" + (f"，{int(action.frame_range[1] - action.frame_range[0]) + 1} 帧" if action else "")
+    if collection is not None:
+        collection["ffxiv_from_editor"] = f"{kind}:{name}"
+    return message
+
+
+def linked_armature(context):
+    """The armature an animation or skeleton from the editor came in on: the selected one, or the one its mesh follows."""
+    obj = context.object
+    if obj and obj.type != "ARMATURE":
+        obj = obj.find_armature() or obj.parent
+    if obj and obj.type == "ARMATURE" and obj.get("ffxiv_link"):
+        return obj
+    found = [o for o in context.scene.objects if o.type == "ARMATURE" and o.get("ffxiv_link")]
+    return found[0] if len(found) == 1 else None
+
+
+def export_armature(context, armature, path, animation):
+    """The armature and what follows it as glTF; constraints, IK and drivers are baked into keys on every frame."""
+    selected, active = list(context.selected_objects), context.view_layer.objects.active
+    try:
+        for obj in selected:
+            obj.select_set(False)
+        armature.select_set(True)
+        for child in armature.children_recursive:
+            child.select_set(True)
+        context.view_layer.objects.active = armature
+        options = {"export_animation_mode": "ACTIVE_ACTIONS", "export_force_sampling": True, "export_bake_animation": True,
+                   "export_anim_single_armature": True} if animation else {"export_animations": False}
+        bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, **options)
+    finally:
+        for obj in context.selected_objects:
+            obj.select_set(False)
+        for obj in selected:
+            obj.select_set(True)
+        context.view_layer.objects.active = active
+
+
+class FFXIV_OT_send_back(Reporting, bpy.types.Operator):
+    bl_idname = "ffxiv.send_back"
+    bl_label = "发送回编辑器 Send to editor"
+    bl_description = "Export what the editor sent (the selected armature's animation or skeleton, or the effect) and update it there"
+
+    def work(self, context):
+        armature = linked_armature(context)
+        if armature is not None:
+            kind = armature["ffxiv_kind"]
+            folder = armature.get("ffxiv_folder") or bpy.app.tempdir
+            path = os.path.join(folder if os.path.isdir(folder) else bpy.app.tempdir, "from_blender.glb")
+            export_armature(context, armature, path, kind == "animation")
+            return bridge.send_to_editor(kind, path, armature["ffxiv_link"])
+        settings = context.scene.ffxiv
+        if settings.link:
+            return bridge.send_to_editor("effect", export_effect(context), settings.link)
+        # Not sent by the editor: the editor opens it as a new effect.
+        return bridge.send_to_editor("effect", export_effect(context), "")
+
+
 class FFXIV_PT_panel(bpy.types.Panel):
     bl_label = "FFXIV 特效"
     bl_space_type = "VIEW_3D"
@@ -386,6 +512,15 @@ class FFXIV_PT_panel(bpy.types.Panel):
 
     def draw(self, context):
         layout, settings, obj = self.layout, context.scene.ffxiv, context.object
+        box = layout.box()
+        box.label(text="编辑器：已连接 / editor connected" if bridge.editor_connected() else "编辑器：未连接（Ctrl+B 从编辑器发送）/ editor not connected",
+                  icon="LINKED" if bridge.editor_connected() else "UNLINKED")
+        armature = linked_armature(context)
+        if armature is not None:
+            box.label(text=f"{'动作' if armature['ffxiv_kind'] == 'animation' else '骨骼'}: {armature.get('ffxiv_name', '')}", icon="ARMATURE_DATA")
+        elif settings.link:
+            box.label(text=f"特效: {settings.link_name}", icon="SHADERFX")
+        box.operator("ffxiv.send_back", icon="EXPORT")
         if obj and obj.type == "MESH":
             box, props = layout.box(), obj.ffxiv
             box.prop(props, "enabled", text=f"{obj.name}: 作为特效导出")
@@ -409,7 +544,7 @@ class FFXIV_PT_panel(bpy.types.Panel):
         row.operator("ffxiv.animation_out")
 
 
-CLASSES = (FFXIVObject, FFXIVScene, FFXIV_OT_export, FFXIV_OT_mod, FFXIV_OT_effect_in, FFXIV_OT_animation_in, FFXIV_OT_animation_out, FFXIV_PT_panel)
+CLASSES = (FFXIVObject, FFXIVScene, FFXIV_OT_export, FFXIV_OT_send_back, FFXIV_OT_mod, FFXIV_OT_effect_in, FFXIV_OT_animation_in, FFXIV_OT_animation_out, FFXIV_PT_panel)
 
 
 def register():
@@ -417,9 +552,14 @@ def register():
         bpy.utils.register_class(cls)
     bpy.types.Object.ffxiv = PointerProperty(type=FFXIVObject)
     bpy.types.Scene.ffxiv = PointerProperty(type=FFXIVScene)
+    try:
+        bridge.start(from_editor)
+    except OSError as error:
+        print("FFXIV VFX: the link with the editor did not start:", error)
 
 
 def unregister():
+    bridge.stop()
     del bpy.types.Object.ffxiv, bpy.types.Scene.ffxiv
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)

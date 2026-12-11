@@ -1,8 +1,0 @@
-{
-  "Author": "vfxedit",
-  "Name": "VFX Editor Bridge",
-  "InternalName": "VfxBridge",
-  "Punchline": "Shows effects from the standalone VFX editor in the game, through Penumbra.",
-  "Description": "Receives files from the standalone VFX editor on this computer and applies them as a temporary Penumbra mod. Uses only Penumbra's public interface: no hooks, nothing is written to the game.",
-  "Tags": ["vfx", "penumbra"]
-}

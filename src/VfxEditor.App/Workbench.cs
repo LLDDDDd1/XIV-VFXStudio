@@ -20,7 +20,20 @@ internal sealed unsafe class Workbench {
         public uint Center { get; set; }
         public uint Right { get; set; }
         public uint Bottom { get; set; }
+        public int Workspace { get; set; }
+        public bool Seconds { get; set; }
     }
+
+    /// <summary>Workspaces, as in After Effects: the same panels, sized for one kind of work. Front = the bottom tab brought forward.</summary>
+    public static readonly (string Name, string Tip, float Editors, float Left, float Bottom, string Front)[] Workspaces = [
+        ("标准¦Standard", "预览、参数和下方面板各占一块¦Preview, settings and the panels below share the room", 0, 0.18f, 0.46f, NodeGraphWindow.Title),
+        ("动画¦Animation", "时间轴放大，用来调关键帧和曲线¦A tall timeline, for keyframes and curves", 0.30f, 0.15f, 0.60f, TimelineWindow.Title),
+        ("预览¦Preview", "预览尽量大，其余面板收窄¦The preview as large as can be, the other panels narrow", 0.27f, 0.13f, 0.26f, TimelineWindow.Title),
+    ];
+
+    /// <summary>Brings a window's tab forward (set by the host).</summary>
+    public Action<string> Front = _ => { };
+    private string? FrontNext;
 
     private static readonly string FilePath = Path.Combine( Dalamud.PluginInterface.ConfigDirectory.ToString(), "interface.json" );
     private readonly Settings Now = Load();
@@ -45,7 +58,7 @@ internal sealed unsafe class Workbench {
         Scale = scale;
         if( modern is { } asked ) Now.Modern = asked;
         // Editor windows sit beside the preview; pickers and dialogs stay free.
-        DalamudWindow.DockTo = window => window is FileManagerBase ? Place( Now.Right ) : null;
+        DalamudWindow.DockTo = window => window is FileManagerBase or global::VfxEditor.Formats.TextureFormat.TextureManager ? Place( Now.Right ) : null;
         Gui.DockOf = DockOf;
         Gui.Docks = () => [.. new[] { ("左侧¦On the left", Now.Left), ("中间¦In the middle", Now.Center), ("右侧¦On the right", Now.Right), ("下方¦Below", Now.Bottom) }.Where( d => Place( d.Item2 ) != 0 )];
         Apply();
@@ -56,6 +69,7 @@ internal sealed unsafe class Workbench {
         Gui.Separate = Now.Modern && Now.Separate;
         Gui.Language = Now.Modern ? Now.ModernLanguage : Now.ClassicLanguage;
         Style.Apply( Scale, Now.Modern );
+        Playback.Seconds = Now.Seconds;
     }
 
     public Language Language {
@@ -82,7 +96,7 @@ internal sealed unsafe class Workbench {
         OutlinerWindow.Title => Now.Left,
         PreviewWindow.Title => Now.Center,
         NodeGraphWindow.Title or TimelineWindow.Title or ArrangeWindow.Title => Now.Bottom,
-        CurvesWindow.Title => Now.Bottom,
+        CurvesWindow.Title or PresetsWindow.Title => Now.Bottom,
         _ when title.EndsWith( "###ExportMod" ) || title.EndsWith( "###EffectMod" ) || title.EndsWith( "###Lights" ) || title.EndsWith( "###Motions" ) || title.EndsWith( "###ReplaceSkill" ) => Now.Right,
         _ => 0,
     } );
@@ -90,6 +104,10 @@ internal sealed unsafe class Workbench {
     /// <summary>Before anything else is drawn.</summary>
     public void Begin( float statusBar ) {
         Gui.Original = ImGui.IsKeyDown( ImGuiKey.F4 );
+        if( Playback.Seconds != Now.Seconds ) {
+            Now.Seconds = Playback.Seconds;
+            Save();
+        }
         if( Next is { } modern && modern != Now.Modern ) {
             Now.Modern = modern;
             Save();
@@ -114,6 +132,7 @@ internal sealed unsafe class Workbench {
         Rebuild = false;
         ImGui.DockSpace( root, Vector2.Zero, ImGuiDockNodeFlags.None );
         ImGui.End();
+        if( FrontNext != null ) { Front( FrontNext ); FrontNext = null; }
     }
 
     private void Build( uint root, Vector2 size ) {
@@ -122,17 +141,20 @@ internal sealed unsafe class Workbench {
         ImGuiP.DockBuilderSetNodeSize( root, size );
         uint left, right, bottom, rest = root;
         // Half of the width for the preview; on small screens the editors keep what their pages need.
-        var editors = Math.Clamp( 560 * Scale / size.X, 0.315f, 0.42f );
+        var space = Workspaces[Math.Clamp( Now.Workspace, 0, Workspaces.Length - 1 )];
+        var editors = space.Editors > 0 ? space.Editors : Math.Clamp( 560 * Scale / size.X, 0.315f, 0.42f );
         ImGuiP.DockBuilderSplitNode( rest, ImGuiDir.Right, editors, &right, &rest );
-        ImGuiP.DockBuilderSplitNode( rest, ImGuiDir.Left, 0.18f / ( 1 - editors ), &left, &rest );
-        ImGuiP.DockBuilderSplitNode( rest, ImGuiDir.Down, 0.46f, &bottom, &rest );
+        ImGuiP.DockBuilderSplitNode( rest, ImGuiDir.Left, space.Left / ( 1 - editors ), &left, &rest );
+        ImGuiP.DockBuilderSplitNode( rest, ImGuiDir.Down, space.Bottom, &bottom, &rest );
+        FrontNext = space.Front;
         (Now.Left, Now.Center, Now.Right, Now.Bottom) = (left, rest, right, bottom);
         // Windows that were open before go back to their places too.
         ImGuiP.DockBuilderDockWindow( Gui.Window( OutlinerWindow.Title ), left );
         ImGuiP.DockBuilderDockWindow( Gui.Window( PreviewWindow.Title ), rest );
-        foreach( var title in new[] { NodeGraphWindow.Title, ArrangeWindow.Title, TimelineWindow.Title } ) ImGuiP.DockBuilderDockWindow( Gui.Window( title ), bottom );
+        // The curves' tab right beside the timeline's
+        foreach( var title in new[] { NodeGraphWindow.Title, TimelineWindow.Title, CurvesWindow.Title, ArrangeWindow.Title, PresetsWindow.Title } ) ImGuiP.DockBuilderDockWindow( Gui.Window( title ), bottom );
         foreach( var manager in HostUi.Managers() ) ImGuiP.DockBuilderDockWindow( Gui.Window( manager.WindowName ), right );
-        ImGuiP.DockBuilderDockWindow( Gui.Window( CurvesWindow.Title ), bottom );
+        if( Plugin.TextureManager != null ) ImGuiP.DockBuilderDockWindow( Gui.Window( Plugin.TextureManager.WindowName ), right ); // the texture editor is a window of its own kind
         foreach( var id in new[] { "ExportMod", "EffectMod", "Motions", "ReplaceSkill", "Lights" } ) ImGuiP.DockBuilderDockWindow( $"###{id}@docked", right );
         ImGuiP.DockBuilderFinish( root );
         // Tabs have their own close buttons.
@@ -140,10 +162,35 @@ internal sealed unsafe class Workbench {
         Save();
     }
 
+    public int Workspace => Now.Workspace;
+
+    /// <summary>Lays the panels out for another workspace (each has its proportions; panels open stay open).</summary>
+    public void UseWorkspace( int index ) {
+        Now.Workspace = index;
+        ResetLayout();
+    }
+
+    /// <summary>The workspaces as tabs in the menu bar.</summary>
+    public void DrawSwitcher() {
+        if( !Now.Modern ) return;
+        Gui.TextDisabled( "工作区¦Workspace" );
+        for( var i = 0; i < Workspaces.Length; i++ ) {
+            var on = i == Now.Workspace;
+            if( on ) ImGui.PushStyleColor( ImGuiCol.Text, 0xFF6CD8FF );
+            if( ImGui.MenuItem( $"{Gui.T( Workspaces[i].Name )}###space{i}", "", false ) ) UseWorkspace( i );
+            if( on ) ImGui.PopStyleColor();
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( Workspaces[i].Tip );
+        }
+    }
+
     public void DrawMenu() {
         if( Gui.MenuItem( "停靠界面（新）¦Docked interface (new)", "", Now.Modern ) ) Switch( true );
         if( Gui.MenuItem( "经典界面¦Classic interface", "", !Now.Modern ) ) Switch( false );
         if( Now.Modern && Gui.MenuItem( "恢复默认布局¦Reset layout" ) ) ResetLayout();
+        if( Now.Modern && Gui.BeginMenu( "工作区¦Workspace" ) ) {
+            for( var i = 0; i < Workspaces.Length; i++ ) if( Gui.MenuItem( Workspaces[i].Name, "", i == Now.Workspace ) ) UseWorkspace( i );
+            ImGui.EndMenu();
+        }
         if( Now.Modern && Gui.MenuItem( "弹出窗口用独立窗口¦Separate windows for pickers", "", Now.Separate ) ) {
             Gui.Separate = Now.Separate = !Now.Separate;
             Save();

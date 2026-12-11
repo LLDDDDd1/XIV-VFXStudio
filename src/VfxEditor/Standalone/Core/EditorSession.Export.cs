@@ -67,7 +67,7 @@ namespace VfxEditor.Standalone.Core {
         // ===== The running game =====
 
         /// <summary>Shows the edits in the running game through the bridge plugin, or takes them back.</summary>
-        public JsonObject PushToGame( string[] documents, bool clear ) => Run( () => {
+        public JsonObject PushToGame( string[] documents, bool clear, string playKind = null, string playTarget = null ) => Run( () => {
             if( clear ) return Wire.Success( GameBridge.Send( new JsonObject { ["command"] = "clear" } ) );
             var (files, issues) = ModExport.Collect( Edited( documents ) );
             if( issues.Any( i => i.Error ) ) {
@@ -75,10 +75,25 @@ namespace VfxEditor.Standalone.Core {
                 failed["data"] = new JsonObject { ["issues"] = Issues( issues ) };
                 return failed;
             }
-            GameBridge.Push( files );
-            return Wire.Success( new JsonObject { ["sent"] = new JsonArray( files.Select( f => ( JsonNode )f.GamePath ).ToArray() ), ["issues"] = Issues( issues ) } );
+            var reply = GameBridge.Push( files, string.IsNullOrEmpty( playKind ) ? null : GameBridge.PlayRequest( playKind, playTarget ?? "" ) );
+            return Wire.Success( new JsonObject { ["sent"] = new JsonArray( files.Select( f => ( JsonNode )f.GamePath ).ToArray() ), ["played"] = reply["played"]?.DeepClone(), ["issues"] = Issues( issues ) } );
         } );
 
         public JsonObject GameFiles() => Run( () => Wire.Success( GameBridge.Send( new JsonObject { ["command"] = "recent" } ) ) );
+
+        /// <summary>Plays something on the player's character: "effect" (.avfx), "timeline" (a skill's .tmb, an animation's .pap, or a timeline key) or "emote".</summary>
+        public JsonObject PlayInGame( string kind, string target ) => Run( () => {
+            if( kind is not ("effect" or "timeline" or "emote") ) throw new ArgumentException( "kind: effect, timeline or emote" );
+            if( string.IsNullOrWhiteSpace( target ) ) throw new ArgumentException( "target: what to play" );
+            return Wire.Success( GameBridge.Play( kind, target ) );
+        } );
+
+        public JsonObject StopInGame() => Run( () => Wire.Success( GameBridge.Stop() ) );
+
+        /// <summary>Whether the game plugin is there, its Penumbra, what it shows and plays.</summary>
+        public JsonObject GameStatus() => Run( () => Wire.Success( GameBridge.Status() ) );
+
+        /// <summary>Action timeline keys containing a text, for playing one.</summary>
+        public JsonObject FindTimelines( string text ) => Run( () => Wire.Success( GameBridge.Timelines( text ?? "" ) ) );
     }
 }

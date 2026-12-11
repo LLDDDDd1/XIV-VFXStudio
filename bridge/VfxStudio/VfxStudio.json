@@ -1,0 +1,8 @@
+{
+  "Author": "vfxedit",
+  "Name": "VFX Studio",
+  "InternalName": "VfxStudio",
+  "Punchline": "Shows and plays your edits from VFX Studio in the game, through Penumbra.",
+  "Description": "The game side of VFX Studio (the standalone FFXIV VFX editor) on this computer. Applies its changed files as a temporary Penumbra mod and plays effects, skills, animations and emotes on your character. /vfxstudio shows what it is doing. Hooks nothing and writes nothing to the game.",
+  "Tags": ["vfx", "penumbra", "animation"]
+}

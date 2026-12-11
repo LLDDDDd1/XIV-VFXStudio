@@ -187,7 +187,7 @@ await Call( "vfx_replace_skill", new() { ["remove"] = true } );
 
 // ----- game bridge: the plugin's own server, with a stand-in for the game behind it -----
 JsonObject? received = null;
-using( new VfxBridge.BridgeServer( request => {
+using( new VfxStudio.BridgeServer( request => {
     received = request;
     return Task.FromResult( new JsonObject { ["ok"] = true, ["loaded"] = new JsonArray() } );
 } ) ) {
@@ -196,6 +196,14 @@ using( new VfxBridge.BridgeServer( request => {
     Check( pushed["ok"]!.GetValue<bool>() && sentFile != null && File.ReadAllBytes( sentFile ).AsSpan().SequenceEqual( File.ReadAllBytes( output ) ), $"vfx_push_to_game hands the edited file over ({pushed["error"]})" );
     Check( ( await Call( "vfx_game_files", [] ) )["ok"]!.GetValue<bool>() && received?["command"]?.ToString() == "recent", "vfx_game_files asks the game" );
     Check( ( await Call( "vfx_push_to_game", new() { ["clear"] = true } ) )["ok"]!.GetValue<bool>() && received?["command"]?.ToString() == "clear", "pushing can be taken back" );
+    var pushPlay = await Call( "vfx_push_to_game", new() { ["playKind"] = "effect", ["playTarget"] = GamePath } );
+    Check( pushPlay["ok"]!.GetValue<bool>() && received?["play"]?["kind"]?.ToString() == "effect" && received?["play"]?["target"]?.ToString() == GamePath, "pushing can play the effect right after" );
+    var played = await Call( "vfx_play_in_game", new() { ["kind"] = "timeline", ["target"] = "chara/action/magic/mgc_stone1.tmb" } );
+    Check( played["ok"]!.GetValue<bool>() && received?["command"]?.ToString() == "play" && received?["kind"]?.ToString() == "timeline" && received?["target"]?.ToString() == "chara/action/magic/mgc_stone1.tmb", "vfx_play_in_game asks the game to play a timeline" );
+    Check( ( await Call( "vfx_play_in_game", new() { ["kind"] = "dance", ["target"] = "x" } ) )["ok"]!.GetValue<bool>() == false, "an unknown kind is refused before the game is asked" );
+    Check( ( await Call( "vfx_stop_in_game", [] ) )["ok"]!.GetValue<bool>() && received?["command"]?.ToString() == "stop", "vfx_stop_in_game" );
+    Check( ( await Call( "vfx_game_status", [] ) )["ok"]!.GetValue<bool>() && received?["command"]?.ToString() == "status", "vfx_game_status" );
+    Check( ( await Call( "vfx_find_timeline", new() { ["text"] = "stone" } ) )["ok"]!.GetValue<bool>() && received?["text"]?.ToString() == "stone", "vfx_find_timeline" );
 }
 Check( ( await Call( "vfx_game_files", [] ) )["ok"]!.GetValue<bool>() == false, "without the plugin the bridge says so" );
 

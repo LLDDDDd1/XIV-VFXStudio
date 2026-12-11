@@ -158,6 +158,9 @@ namespace VfxEditor.PhybFormat.Simulator {
             return ms.ToArray();
         }
 
+        /// <summary>standalone: whether a chain is one of this simulator's.</summary>
+        public bool Holds( object part ) => part is PhybChain chain && Chains.Contains( chain );
+
         public void Draw() {
             using var _ = ImRaii.PushId( "Simulator" );
 
@@ -176,7 +179,7 @@ namespace VfxEditor.PhybFormat.Simulator {
                 if( tab ) CollisionConnectorSplitView.Draw();
             }
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Chains" ) ) ) {
+            using( var tab = ImRaii.TabItem( UiText.Label( "Chains" ), Standalone.Reveal.Tab( Holds( Standalone.Reveal.Target ) ) ) ) { // standalone: picked in the preview
                 if( tab ) ChainDropdown.Draw();
             }
 

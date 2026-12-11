@@ -120,7 +120,7 @@ namespace VfxEditor.SklbFormat {
         }
 
         private void DrawBones() {
-            using var tabItem = ImRaii.TabItem( UiText.Label( "Bones" ) );
+            using var tabItem = ImRaii.TabItem( UiText.Label( "Bones" ), Standalone.Reveal.Tab( Standalone.Reveal.Target is SklbBone b && Bones != null && Bones.Holds( b ) ) ); // standalone: picked in the preview
             if( !tabItem ) return;
 
             using var _ = ImRaii.PushId( "Bones" );

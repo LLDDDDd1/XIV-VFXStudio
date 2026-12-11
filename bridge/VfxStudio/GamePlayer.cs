@@ -1,0 +1,151 @@
+using System.Numerics;
+using System.Text.RegularExpressions;
+using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game.Character;
+using FFXIVClientStructs.FFXIV.Client.Graphics.Scene;
+using Lumina.Excel.Sheets;
+
+namespace VfxStudio;
+
+/// <summary>
+/// Plays things on the player's own character: an effect, an action timeline (a skill's or an animation's) or an emote.
+/// Calls the game's own functions; hooks nothing. An effect is a free-standing one that this plugin made and removes itself, so
+/// it is never one the game has freed already; it follows the character every frame.
+/// </summary>
+internal sealed unsafe class GamePlayer : IDisposable {
+    // From VFXEditor (Interop/Constants.cs): starting and removing a free-standing effect.
+    private const string StaticVfxRunSig = "E8 ?? ?? ?? ?? B0 02 EB 02";
+    private const string StaticVfxRemoveSig = "40 53 48 83 EC 20 48 8B D9 48 8B 89 ?? ?? ?? ?? 48 85 C9 74 28 33 D2 E8 ?? ?? ?? ?? 48 8B 8B ?? ?? ?? ?? 48 85 C9";
+    private const string Pool = "Client.System.Scheduler.Instance.VfxObject";
+
+    private delegate nint StaticVfxRunDelegate( VfxObject* vfx, float a1, uint a2 );
+    private delegate nint StaticVfxRemoveDelegate( VfxObject* vfx );
+
+    private readonly IObjectTable objects;
+    private readonly IDataManager data;
+    private readonly IPluginLog log;
+    private readonly StaticVfxRunDelegate? run;
+    private readonly StaticVfxRemoveDelegate? remove;
+    private Dictionary<string, uint>? timelines;
+
+    private VfxObject* effect;
+    public string Effect { get; private set; } = "";
+    /// <summary>What can't be played after a game update moved the functions, or "" when everything can.</summary>
+    public string Missing { get; } = "";
+
+    public GamePlayer( ISigScanner scanner, IObjectTable objects, IDataManager data, IPluginLog log ) {
+        this.objects = objects;
+        this.data = data;
+        this.log = log;
+        if( scanner.TryScanText( StaticVfxRunSig, out var runAddress ) && scanner.TryScanText( StaticVfxRemoveSig, out var removeAddress ) ) {
+            run = System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer<StaticVfxRunDelegate>( runAddress );
+            remove = System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer<StaticVfxRemoveDelegate>( removeAddress );
+        }
+        else Missing = "effects (the game update moved them; the plugin needs new signatures)";
+        if( Missing.Length > 0 ) log.Warning( $"Cannot play {Missing}" );
+    }
+
+    private Character* Player => objects.LocalPlayer is { } player ? ( Character* )player.Address : null;
+
+    /// <summary>An effect at the character's feet, in place of the one played before.</summary>
+    public string PlayEffect( string path ) {
+        path = path.Trim().Replace( '\\', '/' ).ToLowerInvariant();
+        if( !path.EndsWith( ".avfx" ) ) throw new ArgumentException( $"not an effect: {path}" );
+        if( run == null || remove == null ) throw new InvalidOperationException( $"Cannot play {Missing}" );
+        if( Player == null ) throw new InvalidOperationException( "no character: log in first" );
+        if( !data.FileExists( path ) ) log.Info( $"{path} is not a game file; it plays if a mod provides it" );
+        StopEffect();
+        effect = VfxObject.Create( path, Pool );
+        if( effect == null ) throw new InvalidOperationException( $"the game could not make {path}" );
+        run( effect, 0, 0xFFFFFFFF );
+        Effect = path;
+        Follow();
+        return $"playing {path}";
+    }
+
+    /// <summary>Once a frame: the effect stays with the character.</summary>
+    public void Follow() {
+        var player = Player;
+        if( effect == null || player == null ) return;
+        var position = ( Vector3 )player->Position;
+        effect->Position = position;
+        effect->Rotation = FFXIVClientStructs.FFXIV.Common.Math.Quaternion.CreateFromYawPitchRoll( player->Rotation, 0, 0 );
+        effect->UpdateTransforms( true );
+    }
+
+    public void StopEffect() {
+        if( effect != null && remove != null ) remove( effect );
+        effect = null;
+        Effect = "";
+    }
+
+    /// <summary>
+    /// An action timeline on the character: a skill's (its .tmb, with the effects and sounds it starts) or an animation's.
+    /// Takes the timeline's key ("magic/mgc_stone1"), a game path (chara/action/….tmb, …/bt_common/emote/clap.pap) or a row number.
+    /// </summary>
+    public string PlayTimeline( string text ) {
+        var player = Player;
+        if( player == null ) throw new InvalidOperationException( "no character: log in first" );
+        var id = TimelineId( text ) ?? throw new ArgumentException( $"no action timeline for {text}" );
+        player->Timeline.TimelineSequencer.PlayTimeline( ( ushort )id, null );
+        return $"playing timeline {id} ({text})";
+    }
+
+    /// <summary>An emote by its name or text command (clap, /clap, 鼓掌).</summary>
+    public string PlayEmote( string text ) {
+        var wanted = text.Trim().TrimStart( '/' ).ToLowerInvariant();
+        foreach( var emote in data.GetExcelSheet<Emote>() ) {
+            var command = emote.TextCommand.ValueNullable?.Command.ExtractText().TrimStart( '/' ).ToLowerInvariant();
+            if( emote.Name.ExtractText().ToLowerInvariant() != wanted && command != wanted ) continue;
+            var timeline = emote.ActionTimeline[0].RowId;
+            if( timeline == 0 ) continue;
+            var player = Player;
+            if( player == null ) throw new InvalidOperationException( "no character: log in first" );
+            player->Timeline.TimelineSequencer.PlayTimeline( ( ushort )timeline, null );
+            return $"playing emote {emote.Name.ExtractText()}";
+        }
+        throw new ArgumentException( $"no emote called {text}" );
+    }
+
+    /// <summary>Back to standing, and the effect gone.</summary>
+    public string Stop() {
+        StopEffect();
+        if( Player is var player && player != null && TimelineId( "normal/idle" ) is { } idle ) player->Timeline.TimelineSequencer.PlayTimeline( ( ushort )idle, null );
+        return "stopped";
+    }
+
+    /// <summary>Action timeline keys that contain <paramref name="text"/>, for finding one.</summary>
+    public IEnumerable<(string Key, uint Id)> Find( string text ) =>
+        Timelines().Where( t => t.Key.Contains( text.Trim().ToLowerInvariant() ) ).Take( 50 ).Select( t => (t.Key, t.Value) );
+
+    private Dictionary<string, uint> Timelines() {
+        if( timelines != null ) return timelines;
+        timelines = new( StringComparer.OrdinalIgnoreCase );
+        foreach( var row in data.GetExcelSheet<ActionTimeline>() ) {
+            var key = row.Key.ExtractText();
+            if( key.Length > 0 ) timelines.TryAdd( key, row.RowId );
+        }
+        return timelines;
+    }
+
+    private uint? TimelineId( string text ) {
+        text = text.Trim().Replace( '\\', '/' );
+        if( uint.TryParse( text, out var number ) ) return number;
+        var all = Timelines();
+        foreach( var key in Keys( text ) ) if( all.TryGetValue( key, out var id ) ) return id;
+        return null;
+    }
+
+    /// <summary>The keys a path can stand for: chara/action/magic/mgc_stone1.tmb is magic/mgc_stone1, …/bt_common/emote/clap.pap is emote/clap.</summary>
+    private static IEnumerable<string> Keys( string text ) {
+        var plain = Regex.Replace( text, @"\.(tmb|pap)$", "", RegexOptions.IgnoreCase );
+        yield return plain;
+        if( Regex.Match( plain, @"chara/action/(.+)$", RegexOptions.IgnoreCase ) is { Success: true } action ) yield return action.Groups[1].Value;
+        if( Regex.Match( plain, @"/bt_[^/]+/(.+)$", RegexOptions.IgnoreCase ) is { Success: true } animation ) {
+            yield return animation.Groups[1].Value;
+            yield return "[SKL_ID]/" + animation.Groups[1].Value;
+        }
+    }
+
+    public void Dispose() => StopEffect();
+}

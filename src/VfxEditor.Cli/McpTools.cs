@@ -226,7 +226,25 @@ public sealed class McpTools( EditorSession session ) {
 
     [McpServerTool( Name = "vfx_push_to_game", Destructive = false, OpenWorld = false )]
     [Description( "Show the edits in the running game at once, as a temporary Penumbra mod (needs the bridge plugin); clear takes them back / 把改动推送到正在运行的游戏" )]
-    public string PushToGame( [Description( "As for vfx_export_mod; default: everything edited" )] string[]? documents = null, bool clear = false ) => Out( session.PushToGame( documents, clear ) );
+    public string PushToGame( [Description( "As for vfx_export_mod; default: everything edited" )] string[]? documents = null, bool clear = false,
+        [Description( "Then play on the character: effect, timeline or emote (see vfx_play_in_game)" )] string? playKind = null,
+        [Description( "What to play" )] string? playTarget = null ) => Out( session.PushToGame( documents, clear, playKind, playTarget ) );
+
+    [McpServerTool( Name = "vfx_play_in_game", Destructive = false, OpenWorld = false )]
+    [Description( "Play on the player's character in the running game (needs the VFX Studio plugin): kind effect = an .avfx at the character's feet; timeline = a skill's .tmb, an animation's .pap or an action timeline key (with its effects and sounds); emote = an emote's name or command. Push edits first to see them / 在游戏里的角色身上播放特效、技能、动作或表情" )]
+    public string PlayInGame( [Description( "effect, timeline or emote" )] string kind, [Description( "Game path, timeline key or emote name" )] string target ) => Out( session.PlayInGame( kind, target ) );
+
+    [McpServerTool( Name = "vfx_stop_in_game", Destructive = false, OpenWorld = false )]
+    [Description( "Stop what plays on the character in the game / 停止游戏里正在播放的内容" )]
+    public string StopInGame() => Out( session.StopInGame() );
+
+    [McpServerTool( Name = "vfx_game_status", ReadOnly = true, OpenWorld = false )]
+    [Description( "Whether the game and its VFX Studio plugin are running, with Penumbra's version, how many files are shown and what plays / 游戏端插件状态" )]
+    public string GameStatus() => Out( session.GameStatus() );
+
+    [McpServerTool( Name = "vfx_find_timeline", ReadOnly = true, OpenWorld = false )]
+    [Description( "Action timeline keys containing a text (from the running game), to play with vfx_play_in_game / 查找动作时间轴" )]
+    public string FindTimeline( string text ) => Out( session.FindTimelines( text ) );
 
     [McpServerTool( Name = "vfx_game_files", ReadOnly = true, OpenWorld = false )]
     [Description( "Effects, timelines, animations and sounds the running game loaded most recently (needs the bridge plugin): use a skill, then look here for its files / 游戏刚加载的特效和动作文件" )]

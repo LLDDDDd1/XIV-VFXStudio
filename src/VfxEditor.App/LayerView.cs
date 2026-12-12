@@ -42,7 +42,7 @@ internal sealed class LayerView( EffectSelection selection ) {
     /// One line: a timeline's heading, a layer (a row of a timeline), a particle or emitter it makes, or one of their curves.
     /// Base is the frame their own time counts from.
     /// </summary>
-    private sealed record Row( int Depth, string Label, AvfxNode? Node, AvfxTimelineItem Owner, float Base, AvfxTimelineItem? Layer = null, AvfxCurveData? Curve = null, object? Opens = null, bool Heading = false, AvfxCurveBase? Unset = null, string Unit = "" );
+    private sealed record Row( int Depth, string Label, AvfxNode? Node, AvfxTimelineItem Owner, float Base, AvfxTimelineItem? Layer = null, AvfxCurveData? Curve = null, object? Opens = null, bool Heading = false, AvfxCurveBase? Unset = null, string Unit = "", uint Kind = 0, List<AvfxCurveData>? Summary = null );
 
     // ===== Rows =====
 
@@ -54,8 +54,10 @@ internal sealed class LayerView( EffectSelection selection ) {
             if( timelines.Count > 1 ) rows.Add( new( 0, $"{EffectSelection.NameOf( timeline )}  ·  {Gui.T( "从第¦starts at frame" )} {start}", timeline, timeline.Items[0], start, Heading: true ) );
             foreach( var item in timeline.Items ) {
                 AvfxNode? node = ( AvfxNode? )item.EmitterSelect.Selected ?? item.EffectorSelect.Selected;
-                rows.Add( new( 0, node == null ? Gui.T( "（空）¦(empty)" ) : EffectSelection.NameOf( node ), node, item, start, Layer: item, Opens: node is AvfxEmitter ? item : null ) );
+                var opens = node is AvfxEmitter || node is AvfxEffector && CurveGraph.Sections( node ).Count > 0;
+                rows.Add( new( 0, node == null ? Gui.T( "（空）¦(empty)" ) : EffectSelection.NameOf( node ), node, item, start, Layer: item, Opens: opens ? item : null ) );
                 if( node is AvfxEmitter emitter && Open.Contains( item ) ) Children( rows, emitter, item, start + item.StartTime.Value, 1, [] );
+                else if( node is AvfxEffector && Open.Contains( item ) ) Properties( rows, node, item, start + item.StartTime.Value, 1 );
             }
         }
         return rows;
@@ -68,7 +70,7 @@ internal sealed class LayerView( EffectSelection selection ) {
             if( entry.ParticleSelect.Selected is not { } particle ) continue;
             var curves = CurvesOf( particle );
             if( OnlyAnimated && curves.Count == 0 ) continue;
-            rows.Add( new( depth, EffectSelection.NameOf( particle ), particle, owner, start, Opens: curves.Count > 0 ? particle : null ) );
+            rows.Add( new( depth, EffectSelection.NameOf( particle ), particle, owner, start, Opens: particle ) );
             if( Open.Contains( particle ) ) Properties( rows, particle, owner, start, depth + 1 );
         }
         foreach( var entry in emitter.Emitters ) {
@@ -80,21 +82,45 @@ internal sealed class LayerView( EffectSelection selection ) {
 
     /// <summary>A node's curves, one each (a colour is one row, not three), animated ones only after U.</summary>
     private List<(string Label, AvfxCurveData Curve, string Unit)> CurvesOf( AvfxNode node ) =>
-        [.. CurveGraph.ChannelsOf( node ).DistinctBy( c => c.Curve ).Where( c => !OnlyAnimated || c.Curve.Keys.Count > 1 )
-            .Select( c => (c.Curve.IsColor && c.Label.Length > 2 ? c.Label[..^2] : c.Label, c.Curve, c.Unit.Trim()) )];
+        [.. CurveGraph.Sections( node ).SelectMany( s => CurvesOf( node, s ) )];
 
+    private List<(string Label, AvfxCurveData Curve, string Unit)> CurvesOf( AvfxNode node, CurveGraph.Section section ) =>
+        [.. CurveGraph.ChannelsOf( node, section ).DistinctBy( c => c.Curve ).Where( c => !OnlyAnimated || c.Curve.Keys.Count > 1 )
+            .Select( c => { Kinds[c.Curve] = CurveGraph.ColourOf( node, c.Curve ); return (c.Curve.IsColor && c.Label.Length > 2 ? c.Label[..^2] : c.Label, c.Curve, c.Unit.Trim()); } )];
+
+    private readonly Dictionary<AvfxCurveData, uint> Kinds = new( ReferenceEqualityComparer.Instance );
+
+
+    /// <summary>
+    /// A node's properties, one part for each place it keeps curves (Animation, Data, each UV set, each texture), each
+    /// part a row that opens; under each, its keyed properties, then the rest folded under one row.
+    /// </summary>
     private void Properties( List<Row> rows, AvfxNode node, AvfxTimelineItem owner, float start, int depth ) {
-        foreach( var (label, curve, unit) in CurvesOf( node ) ) rows.Add( new( depth, label, node, owner, start, Curve: curve, Unit: unit ) );
-        if( OnlyAnimated ) return;
-        // The properties not animated yet, folded under one row: a click on one starts keying it
-        var unset = CurveGraph.Curves( node ).OfType<AvfxCurveBase>().Where( c => !Stopwatches.Lit( c ) ).ToList();
-        if( unset.Count == 0 ) return;
-        if( !UnsetKeys.TryGetValue( node, out var key ) ) UnsetKeys[node] = key = new object();
-        rows.Add( new( depth, $"{Gui.T( "其他属性¦Other properties" )}  {unset.Count}", node, owner, start, Opens: key, Heading: true ) );
-        if( Open.Contains( key ) ) foreach( var item in unset ) rows.Add( new( depth + 1, UiText.Text( item.Name ), node, owner, start, Unset: item ) );
+        foreach( var section in CurveGraph.Sections( node ) ) {
+            var curves = CurvesOf( node, section );
+            var unset = OnlyAnimated ? [] : section.Items.Where( c => !Stopwatches.Lit( c ) ).ToList();
+            if( curves.Count == 0 && unset.Count == 0 ) continue;
+            var key = KeyOf( node, section.Title );
+            if( FirstSeen.Add( key ) && ( section.Animation || curves.Count > 0 ) ) Open.Add( key ); // what is keyed is in sight at first
+            if( OnlyAnimated ) Open.Add( key );
+            rows.Add( new( depth, $"{section.Title}  {( curves.Count > 0 ? $"{curves.Count} / " : "" )}{section.Items.Count}", node, owner, start, Opens: key, Heading: true, Summary: [.. curves.Select( c => c.Curve )] ) );
+            if( !Open.Contains( key ) ) continue;
+            foreach( var (label, curve, unit) in curves ) rows.Add( new( depth + 1, label, node, owner, start, Curve: curve, Unit: unit ) );
+            if( unset.Count == 0 ) continue;
+            // The properties not animated yet, folded under one row: a click on one starts keying it
+            var more = KeyOf( node, section.Title + "/unset" );
+            rows.Add( new( depth + 1, $"{Gui.T( "其他属性¦Other properties" )}  {unset.Count}", node, owner, start, Opens: more, Heading: true ) );
+            if( Open.Contains( more ) ) foreach( var item in unset ) rows.Add( new( depth + 2, UiText.Text( item.Name ), node, owner, start, Unset: item ) );
+        }
     }
 
-    private readonly Dictionary<AvfxNode, object> UnsetKeys = [];
+    private object KeyOf( AvfxNode node, string name ) {
+        if( !UnsetKeys.TryGetValue( (node, name), out var key ) ) UnsetKeys[(node, name)] = key = new object();
+        return key;
+    }
+
+    private readonly HashSet<object> FirstSeen = new( ReferenceEqualityComparer.Instance );
+    private readonly Dictionary<(AvfxNode, string), object> UnsetKeys = [];
 
     /// <summary>A row locked here (its layer) or in the outliner (its node).</summary>
     private bool IsLocked( Row row ) => selection.LockedLayers.Contains( row.Owner ) || row.Node != null && selection.Locked.Contains( row.Node );
@@ -102,6 +128,8 @@ internal sealed class LayerView( EffectSelection selection ) {
     // ===== Following the selection =====
 
     private AvfxNode? Revealed;
+    /// <summary>The property whose settings (before and after its keys, random type) the right-click menu shows.</summary>
+    private AvfxCurveData? OptionsFor;
     private AvfxCurveData? PickedRow;
 
     /// <summary>Opens the layers and emitters on the way to a node, and the node itself, so its rows are in sight.</summary>
@@ -204,6 +232,7 @@ internal sealed class LayerView( EffectSelection selection ) {
         var moved = Doing is Drag.Move or Drag.Start or Drag.End or Drag.Keys && ImGui.IsMouseDown( ImGuiMouseButton.Left ) ? MathF.Round( ( io.MousePos.X - DragFrom ) / PixelsPerFrame ) : 0;
         var hoverAny = false;
         var allKeys = new List<float>();
+        KeyAt.Clear();
         for( var r = 0; r < rows.Count; r++ ) {
             var row = rows[r];
             var y = ImGui.GetCursorScreenPos().Y;
@@ -214,6 +243,7 @@ internal sealed class LayerView( EffectSelection selection ) {
             var twice = hovered && ImGui.IsMouseDoubleClicked( ImGuiMouseButton.Left );
             ImGui.PopID();
             hoverAny |= hovered;
+            if( hovered && row.Curve != null && ImGui.IsMouseClicked( ImGuiMouseButton.Right ) ) { OptionsFor = row.Curve; ImGui.OpenPopup( "##curveoptions" ); }
             if( row.Curve != null ) allKeys.AddRange( row.Curve.Keys.Select( k => row.Base + k.Time.Value ) );
             if( y > top.Y + areaHeight + ImGui.GetScrollY() + line && !ImGui.IsRectVisible( new Vector2( size.X, line ) ) ) continue;
 
@@ -255,8 +285,24 @@ internal sealed class LayerView( EffectSelection selection ) {
                     rowsDraw.AddText( new Vector2( valueRight - ImGui.CalcTextSize( value ).X, labelAt.Y ), overValue || scrubbing ? 0xFF8AD0FF : 0xFF5AB4F0, value );
                     if( overValue || scrubbing ) rowsDraw.AddLine( new Vector2( valueRight - ImGui.CalcTextSize( value ).X, labelAt.Y + ImGui.GetTextLineHeight() ), new Vector2( valueRight, labelAt.Y + ImGui.GetTextLineHeight() ), 0x808AD0FF );
                 }
-                if( overValue && Scrub == null && Doing == Drag.None ) Gui.SetTooltip( Gui.T( "左右拖动改数值，单击输入（Shift 快 / Ctrl 细）。没有动画时改整条的值；有动画时改当前帧的关键帧，没有就加一个¦Drag left or right to change, click to type (Shift faster, Ctrl finer). Not animated: the one value; animated: the key at the current frame, added if needed" ) + ( CurveGraph.UnitNote( unitText ) is { } note ? "\n" + note : "" ) );
+                if( overValue && Scrub == null && Doing == Drag.None ) Gui.SetTooltip( Gui.T( "左右拖动改数值，按住 Shift 变快、按住 Ctrl 变慢，单击输入。没有动画时改整条的值；有动画时改当前帧的关键帧，没有就加一个¦Drag left or right to change (hold Shift for faster, Ctrl for slower), click to type. Not animated: the one value; animated: the key at the current frame, added if needed" ) + ( CurveGraph.UnitNote( unitText ) is { } note ? "\n" + note : "" ) );
                 if( clicked && overValue && Doing == Drag.None && Scrub == null ) { Scrub = (row.Curve, row.Base, current, current, io.MousePos.X, false); clicked = false; }
+                if( row.Curve.IsColor ) {
+                    // A colour: a swatch of the colour now; a click opens the picker
+                    var colourNow = CurveEval.EvalColor( row.Curve, now - row.Base, Vector3.One );
+                    var s0 = new Vector2( valueRight - 40 * scale, y + 4 );
+                    var s1 = new Vector2( valueRight, y + line - 4 );
+                    var overSwatch = hovered && io.MousePos.X >= s0.X && io.MousePos.X <= s1.X && !locked;
+                    var shownColour = Vector3.Clamp( colourNow, Vector3.Zero, Vector3.One );
+                    rowsDraw.AddRectFilled( s0, s1, ImGui.ColorConvertFloat4ToU32( new Vector4( shownColour, 1 ) ), 2 );
+                    rowsDraw.AddRect( s0, s1, overSwatch ? 0xFFFFFFFF : 0xFF808080, 2 );
+                    if( overSwatch && Doing == Drag.None ) Gui.SetTooltip( Gui.T( "点击打开取色器：改当前帧的颜色（没有关键帧就加一个）¦Click for the colour picker: the colour at the current frame (a key is added if needed)" ) );
+                    if( clicked && overSwatch && Doing == Drag.None ) {
+                        Colour = (row.Curve, row.Base, Snapshot( row.Curve ), colourNow, colourNow);
+                        ImGui.OpenPopup( "##colour" );
+                        clicked = false;
+                    }
+                }
                 // After Effects' keyframe button: filled when there is a key at the current frame
                 var button = new Vector2( a.X + head - 13 * scale, y + line / 2 );
                 var here = row.Curve.Keys.Any( k => k.Time.Value == now - ( int )row.Base );
@@ -305,6 +351,15 @@ internal sealed class LayerView( EffectSelection selection ) {
                         Gui.SetTooltip( $"{row.Label}  ·  {layer.StartTime.Value} – {( layer.EndTime.Value < 0 ? "∞" : layer.EndTime.Value )}\n" + Gui.T( "拖动移动，拖两端裁剪；Alt+[ / Alt+] 把开始 / 结束设到当前帧¦Drag to move, drag an end to trim; Alt+[ / Alt+] set the start / end to the current frame" ) );
                 }
             }
+            else if( row.Summary is { Count: > 0 } summary ) {
+                // A part's keys together, as Spine's dopesheet sums up a bone: one small mark at each frame any of them has a key
+                foreach( var time in summary.SelectMany( c => c.Keys ).Select( k => k.Time.Value ).Distinct() ) {
+                    var centre = new Vector2( X( row.Base + time ), y + line / 2 );
+                    var all = summary.SelectMany( c => c.Keys ).Where( k => k.Time.Value == time ).ToList();
+                    var r0 = MathF.Min( 4, line / 2 - 3 );
+                    rowsDraw.AddRectFilled( centre - new Vector2( r0 * 0.6f, r0 ), centre + new Vector2( r0 * 0.6f, r0 ), all.All( Picked.Contains ) ? 0xFF40C8FF : 0xFFB0B0B0, 1 );
+                }
+            }
             else if( row.Curve != null ) {
                 // The layer's span, faintly, behind the keys
                 var span0 = X( row.Base );
@@ -314,7 +369,8 @@ internal sealed class LayerView( EffectSelection selection ) {
                     var centre = new Vector2( X( at ), y + line / 2 );
                     var near = hovered && Vector2.Distance( centre, io.MousePos ) < 7;
                     if( near ) keyUnder = key;
-                    Diamond( rowsDraw, centre, MathF.Min( 6, line / 2 - 2 ), Picked.Contains( key ) ? 0xFF40C8FF : near ? 0xFFFFFFFF : KeyColour( key ) );
+                    KeyMark( rowsDraw, centre, MathF.Min( 6, line / 2 - 2 ), key, Kinds.GetValueOrDefault( row.Curve, 0xFFC8C8C8 ), Picked.Contains( key ), near );
+                    if( !locked ) KeyAt.Add( (centre, key) );
                 }
                 if( keyUnder != null && Doing == Drag.None ) Gui.SetTooltip( $"{row.Label}  ·  {Gui.T( "帧¦frame" )} {keyUnder.Time.Value}  ·  {( row.Curve.IsColor ? $"{keyUnder.Data.Value.X:0.##}, {keyUnder.Data.Value.Y:0.##}, {keyUnder.Data.Value.Z:0.##}" : $"{Shown( row.Curve, keyUnder.Data.Value.Z ):0.###}" )}\n" + Gui.T( "拖动改时间，Shift 多选，双击在图表里打开¦Drag to move in time, Shift picks more, double click opens the graph" ) );
             }
@@ -348,14 +404,20 @@ internal sealed class LayerView( EffectSelection selection ) {
                     if( row.Node != null ) { selection.Set( [row.Node] ); file.SelectItem( row.Node ); }
                 }
                 else {
-                    if( !io.KeyShift ) Picked.Clear();
                     var frame = Math.Max( 0, ( int )MathF.Round( FrameAt( io.MousePos.X ) ) );
-                    Playback.Host?.Seek( frame );
+                    if( twice ) Playback.Host?.Seek( frame );
+                    else (BoxFrom, BoxFrame) = (io.MousePos, frame); // a click moves the time when let go; a drag picks keys with a box
                     // A double click on a property's row adds a key there
                     if( twice && row.Curve != null && !IsLocked( row ) && frame >= row.Base ) KeyHere( file, row, frame, add: true );
                 }
             }
             if( twice && keyUnder != null && row.Node != null ) ShowGraph?.Invoke( row.Node );
+        }
+        DrawColourPicker( file );
+        UpdateBox( rowsDraw );
+        if( ImGui.BeginPopup( "##curveoptions" ) ) {
+            if( OptionsFor != null ) Stopwatches.Options( OptionsFor );
+            ImGui.EndPopup();
         }
         UpdateScrub( file );
         var contentBottom = ImGui.GetCursorScreenPos().Y;
@@ -420,8 +482,10 @@ internal sealed class LayerView( EffectSelection selection ) {
             if( Gui.SmallButton( $"{Gui.T( "取消独奏¦Unsolo" )} ({AvfxRuntime.Soloed.Count})" ) ) foreach( var item in AvfxRuntime.Soloed.ToList() ) selection.ToggleLayerSolo( item );
             ImGui.SameLine();
         }
+        KeyTools( file, rows );
+        ImGui.SameLine();
         Gui.TextDisabled( Picked.Count > 0 ? $"{Picked.Count} {Gui.T( "个关键帧选中 · F9 缓动 · Ctrl+Alt+H 定格 · Delete 删除 · J / K 跳关键帧¦keys picked · F9 eases · Ctrl+Alt+H holds · Delete removes · J / K jump between keys" )}"
-            : Gui.T( "点 ▶ 展开图层；拖条移动或裁剪，拖关键帧改时间，双击属性行加关键帧；B / N 设工作区；Alt+滚轮缩放，中键平移¦Click ▶ to open a layer; drag bars to move or trim, keys to move them, double click a property's row to add a key; B / N set the work area; Alt+wheel zooms, middle drag pans" ) );
+            : Gui.T( "点 ▶ 展开图层；空白处拖动框选关键帧；右键属性看循环设置；拖条移动或裁剪，拖关键帧改时间，双击属性行加关键帧；B / N 设工作区；Alt+滚轮缩放，中键平移¦Click ▶ to open a layer; drag on empty space to box keys; right click a property for its loop settings; drag bars to move or trim, keys to move them, double click a property's row to add a key; B / N set the work area; Alt+wheel zooms, middle drag pans" ) );
     }
 
     private void ToggleAnimated( List<Row> rows ) {
@@ -448,8 +512,170 @@ internal sealed class LayerView( EffectSelection selection ) {
         draw.AddQuad( c - new Vector2( 0, r ), c + new Vector2( r, 0 ), c + new Vector2( 0, r ), c - new Vector2( r, 0 ), 0xFF101010 );
     }
 
-    /// <summary>As After Effects marks them: linear grey, smooth (spline) round-ish blue-grey, hold (step) square-ish orange.</summary>
-    private static uint KeyColour( AvfxCurveKey key ) => key.Type.Value switch { KeyType.Spline => 0xFFE0C090, KeyType.Step => 0xFF60A0F0, _ => 0xFFC8C8C8 };
+    /// <summary>
+    /// A key: its colour is its curve's in the graph, its shape how the curve goes into it: a diamond for linear,
+    /// a circle for smooth (spline), a square for a hold (step). Picked keys are outlined in white.
+    /// </summary>
+    private static void KeyMark( ImDrawListPtr draw, Vector2 c, float r, AvfxCurveKey key, uint colour, bool picked, bool near ) {
+        if( near && !picked ) colour = 0xFFFFFFFF;
+        var edge = picked ? 0xFFFFFFFF : 0xFF101010;
+        var thick = picked ? 2f : 1f;
+        switch( key.Type.Value ) {
+            case KeyType.Spline: draw.AddCircleFilled( c, r * 0.85f, colour ); draw.AddCircle( c, r * 0.85f, edge, 0, thick ); break;
+            case KeyType.Step: draw.AddRectFilled( c - new Vector2( r * 0.75f ), c + new Vector2( r * 0.75f ), colour ); draw.AddRect( c - new Vector2( r * 0.75f ), c + new Vector2( r * 0.75f ), edge, 0, 0, thick ); break;
+            default:
+                draw.AddQuadFilled( c - new Vector2( 0, r ), c + new Vector2( r, 0 ), c + new Vector2( 0, r ), c - new Vector2( r, 0 ), colour );
+                draw.AddQuad( c - new Vector2( 0, r ), c + new Vector2( r, 0 ), c + new Vector2( 0, r ), c - new Vector2( r, 0 ), edge, thick );
+                break;
+        }
+    }
+
+    /// <summary>The box being drawn round keys: Shift adds to what is picked, Ctrl takes away; a plain click moves the time.</summary>
+    private void UpdateBox( ImDrawListPtr draw ) {
+        if( BoxFrom is not { } from ) return;
+        var io = ImGui.GetIO();
+        var to = io.MousePos;
+        var dragging = Vector2.Distance( from, to ) > 4;
+        var (a, b) = (Vector2.Min( from, to ), Vector2.Max( from, to ));
+        if( dragging ) {
+            draw.AddRectFilled( a, b, 0x30FFB040 );
+            draw.AddRect( a, b, 0xC0FFB040 );
+        }
+        if( ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) return;
+        BoxFrom = null;
+        if( !dragging ) {
+            if( !io.KeyShift && !io.KeyCtrl ) Picked.Clear();
+            Playback.Host?.Seek( BoxFrame );
+            return;
+        }
+        if( !io.KeyShift && !io.KeyCtrl ) Picked.Clear();
+        foreach( var (at, key) in KeyAt ) {
+            if( at.X < a.X || at.X > b.X || at.Y < a.Y || at.Y > b.Y ) continue;
+            if( io.KeyCtrl ) Picked.Remove( key );
+            else Picked.Add( key );
+        }
+        selection.Say( $"{Picked.Count} {Gui.T( "个关键帧选中：Ctrl+C 复制 · Ctrl+X 剪切 · Ctrl+V 粘贴到当前帧 · Delete 删除 · 拖动改时间¦keys picked: Ctrl+C copy · Ctrl+X cut · Ctrl+V paste at the current frame · Delete removes · drag to move" )}" );
+    }
+
+    // ===== Copy, cut, paste, shift and offset (Spine's dopesheet) =====
+
+    /// <summary>Copied keys: the curve each came from, and its time from the first copied key.</summary>
+    private static List<(AvfxCurveData Curve, KeyType Type, int Time, Vector3 Data)> Clipboard = [];
+
+    private void Copy( AvfxFile file ) {
+        var keys = PickedCurves( file ).SelectMany( c => c.Keys.Where( Picked.Contains ).Select( k => (Curve: c, Type: k.Type.Value, Time: ( int )k.Time.Value, Data: k.Data.Value) ) ).ToList();
+        if( keys.Count == 0 ) return;
+        var first = keys.Min( k => k.Time );
+        Clipboard = [.. keys.Select( k => (k.Curve, k.Type, k.Time - first, k.Data) )];
+        selection.Say( $"{Gui.T( "已复制¦Copied" )} {keys.Count} {Gui.T( "个关键帧，Ctrl+V 粘贴到当前帧¦keys, Ctrl+V pastes them at the current frame" )}" );
+    }
+
+    /// <summary>The copied keys at the current frame, each back on its own curve (a key already there is replaced).</summary>
+    private void Paste( AvfxFile file, List<Row> rows ) {
+        if( Clipboard.Count == 0 ) { selection.Say( "没有复制的关键帧¦No keys copied" ); return; }
+        var frame = Playback.Host?.Frame ?? 0;
+        var changes = new List<(AvfxCurveData, List<(KeyType, int, Vector3)>)>();
+        var wanted = new List<(AvfxCurveData Curve, int Time)>();
+        foreach( var group in Clipboard.GroupBy( k => k.Curve ) ) {
+            var curve = group.Key;
+            var rowBase = rows.FirstOrDefault( r => r.Curve == curve )?.Base ?? 0;
+            var at = Math.Max( 0, frame - ( int )rowBase );
+            var pasted = group.Select( k => (k.Type, at + k.Time, k.Data) ).ToList();
+            var times = pasted.Select( p => p.Item2 ).ToHashSet();
+            var kept = curve.Keys.Where( k => !times.Contains( k.Time.Value ) ).Select( k => (k.Type.Value, ( int )k.Time.Value, k.Data.Value) );
+            changes.Add( (curve, [.. kept.Concat( pasted )]) );
+            wanted.AddRange( times.Select( t => (curve, t) ) );
+        }
+        EffectBatch.SetKeys( file, changes );
+        selection.Touch();
+        Picked.Clear();
+        foreach( var (curve, time) in wanted ) if( curve.Keys.FirstOrDefault( k => k.Time.Value == time ) is { } key ) Picked.Add( key );
+        selection.Say( $"{Gui.T( "已粘贴¦Pasted" )} {Picked.Count} {Gui.T( "个关键帧¦keys" )}" );
+    }
+
+    /// <summary>
+    /// Spine's shift: the picked keys move by some frames, and every key after them on the same curve moves with them, so the
+    /// rest of the animation keeps its timing relative to them.
+    /// </summary>
+    private void ShiftKeys( AvfxFile file, int frames ) {
+        EditPicked( file, ( curve, keys, picked ) => {
+            if( picked.Count == 0 ) return;
+            var from = keys[picked.Min()].Time;
+            for( var i = 0; i < keys.Count; i++ ) if( keys[i].Time >= from ) keys[i] = keys[i] with { Time = Math.Max( 0, keys[i].Time + frames ) };
+        } );
+        selection.Say( $"{Gui.T( "移位¦Shifted" )} {frames:+0;-0} {Gui.T( "帧（后面的关键帧一起移）¦frames (the keys after them along with them)" )}" );
+    }
+
+    /// <summary>
+    /// Spine's offset: the picked keys' values move along by some places, wrapping round between the first and last picked
+    /// key, so a loop starts at another point of itself. The key times stay where they are.
+    /// </summary>
+    private void OffsetKeys( AvfxFile file, int frames ) {
+        EditPicked( file, ( curve, keys, picked ) => {
+            if( picked.Count < 2 ) return;
+            var values = picked.Select( i => (keys[i].Type, keys[i].Data) ).ToList();
+            var n = values.Count;
+            var steps = ( ( frames % n ) + n ) % n;
+            for( var j = 0; j < n; j++ ) {
+                var (type, data) = values[( j - steps + n ) % n];
+                keys[picked[j]] = keys[picked[j]] with { Type = type, Data = data };
+            }
+        } );
+        selection.Say( $"{Gui.T( "偏移¦Offset" )} {frames:+0;-0} {Gui.T( "格（数值在选中的关键帧之间循环挪动）¦places (values moved round the picked keys)" )}" );
+    }
+
+    private int ShiftBy = 5;
+
+    /// <summary>The bar of what can be done with picked keys.</summary>
+    private void KeyTools( AvfxFile file, List<Row> rows ) {
+        var any = Picked.Count > 0;
+        using( new DisabledIf( !any ) ) {
+            if( Gui.Tool( FontAwesomeIcon.Copy, "复制选中的关键帧（Ctrl+C）¦Copy the picked keys (Ctrl+C)" ) ) Copy( file );
+            ImGui.SameLine();
+            if( Gui.Tool( FontAwesomeIcon.Cut, "剪切（Ctrl+X）¦Cut (Ctrl+X)" ) ) { Copy( file ); RemoveKeys( file ); }
+        }
+        ImGui.SameLine();
+        using( new DisabledIf( Clipboard.Count == 0 ) ) {
+            if( Gui.Tool( FontAwesomeIcon.Paste, "粘贴到当前帧（Ctrl+V）¦Paste at the current frame (Ctrl+V)" ) ) Paste( file, rows );
+        }
+        ImGui.SameLine();
+        using( new DisabledIf( !any ) ) {
+            if( Gui.Tool( FontAwesomeIcon.Trash, "删除（Delete）¦Remove (Delete)" ) ) RemoveKeys( file );
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth( 80 * ImGuiHelpers.GlobalScale );
+            ImGui.InputInt( "##shiftby", ref ShiftBy );
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "移位 / 偏移的帧数（负数往前）¦Frames to shift / offset by (negative is earlier)" );
+            ImGui.SameLine();
+            if( Gui.SmallButton( "移位¦Shift" ) ) ShiftKeys( file, ShiftBy );
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "选中的关键帧连同它们后面的关键帧一起挪动这么多帧¦Move the picked keys, and every key after them, by this many frames" );
+            ImGui.SameLine();
+            if( Gui.SmallButton( "偏移¦Offset" ) ) OffsetKeys( file, ShiftBy );
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "关键帧时间不变，数值在选中的关键帧之间循环挪动这么多格（让循环动画从另一处开始）¦Keep the times, move the values round the picked keys by this many places (a loop starts elsewhere)" );
+            ImGui.SameLine();
+            if( Gui.SmallButton( "平滑¦Smooth" ) ) SetType( file, KeyType.Spline );
+            ImGui.SameLine();
+            if( Gui.SmallButton( "直线¦Linear" ) ) SetType( file, KeyType.Linear );
+            ImGui.SameLine();
+            if( Gui.SmallButton( "阶梯¦Step" ) ) SetType( file, KeyType.Step );
+        }
+    }
+
+    private void SetType( AvfxFile file, KeyType type ) {
+        EditPicked( file, ( curve, keys, picked ) => { foreach( var i in picked ) keys[i] = keys[i] with { Type = type }; } );
+        selection.Say( type switch { KeyType.Spline => "平滑¦Smooth", KeyType.Step => "阶梯¦Step", _ => "直线¦Linear" } );
+    }
+
+    private readonly struct DisabledIf : IDisposable {
+        private readonly bool On;
+        public DisabledIf( bool on ) { On = on; if( on ) ImGui.BeginDisabled(); }
+        public void Dispose() { if( On ) ImGui.EndDisabled(); }
+    }
+
+    /// <summary>Where each key was drawn this frame, for picking them with a box.</summary>
+    private readonly List<(Vector2 At, AvfxCurveKey Key)> KeyAt = [];
+    /// <summary>A press on empty space: a click there moves the time, a drag draws a box round keys.</summary>
+    private Vector2? BoxFrom;
+    private int BoxFrame;
 
     private static float Shown( AvfxCurveData curve, float raw ) => curve.Type == CurveType.Angle ? raw * 180 / MathF.PI : raw;
 
@@ -523,6 +749,9 @@ internal sealed class LayerView( EffectSelection selection ) {
             edit( curve, keys, picked );
             changes.Add( (curve, keys) );
             again.Add( (curve, picked.Select( i => keys[i].Item2 ).ToHashSet()) );
+            // A key moved onto another keeps one of them
+            var seen = new HashSet<int>();
+            for( var i = keys.Count - 1; i >= 0; i-- ) if( !seen.Add( keys[i].Item2 ) ) keys.RemoveAt( i );
         }
         if( changes.Count == 0 ) return;
         EffectBatch.SetKeys( file, changes );
@@ -575,8 +804,17 @@ internal sealed class LayerView( EffectSelection selection ) {
         var now = moved ? s.From + delta * ( whole ? MathF.Max( 1, MathF.Round( step ) ) : step ) : s.From;
         if( whole ) now = MathF.Round( now );
         Scrub = s with { Now = now, Moved = moved };
-        if( ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) return;
+        if( ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) {
+            // Shown while dragging: the keys change in place (no undo step yet), and the preview works the frame out again
+            if( moved && now != s.Now ) {
+                ScrubOriginal ??= Snapshot( s.Curve );
+                Write( s.Curve, KeysWith( s.Curve, ScrubOriginal, s.Base, now ) );
+                selection.Touch();
+            }
+            return;
+        }
         Scrub = null;
+        if( ScrubOriginal != null ) { Write( s.Curve, ScrubOriginal ); ScrubOriginal = null; } // back as it was, then once more as one undo step
         if( moved ) SetValue( file, s.Curve, s.Base, now );
         else { (Typing, TypingBase, TypedText, TypingFocus) = (s.Curve, s.Base, $"{s.From:0.###}", true); }
     }
@@ -598,11 +836,83 @@ internal sealed class LayerView( EffectSelection selection ) {
         if( float.TryParse( TypedText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var value ) ) SetValue( file, row.Curve!, TypingBase, value );
     }
 
+    private List<(KeyType Type, int Time, Vector3 Data)>? ScrubOriginal;
+
+    /// <summary>The colour being picked: its curve, the layer's start, the keys before, the colour before and now.</summary>
+    private (AvfxCurveData Curve, float Base, List<(KeyType Type, int Time, Vector3 Data)> Before, Vector3 From, Vector3 Now)? Colour;
+
+    /// <summary>
+    /// Spine's slot colour dialog: hue, saturation and brightness, red, green and blue, and hex; what is picked shows in the
+    /// preview at once. OK (or clicking away) keeps it as one undo step, Cancel puts it back.
+    /// </summary>
+    private void DrawColourPicker( AvfxFile file ) {
+        if( Colour is not { } c ) return;
+        var open = ImGui.BeginPopup( "##colour" );
+        var keep = !open; // clicked away: kept
+        var cancel = false;
+        if( open ) {
+            ImGui.TextUnformatted( Gui.T( "设置颜色¦Set the colour" ) + $"  ·  {Gui.T( "第¦frame" )} {Playback.Host?.Frame ?? 0} {Gui.T( "帧¦" )}" );
+            var colour = c.Now;
+            ImGui.SetNextItemWidth( 260 * ImGuiHelpers.GlobalScale );
+            if( ImGui.ColorPicker3( "##picker", ref colour, ImGuiColorEditFlags.DisplayRgb | ImGuiColorEditFlags.DisplayHsv | ImGuiColorEditFlags.DisplayHex
+                | ImGuiColorEditFlags.PickerHueBar | ImGuiColorEditFlags.Float | ImGuiColorEditFlags.Hdr ) ) {
+                Colour = c with { Now = colour };
+                Write( c.Curve, ColourKeys( c.Curve, c.Before, c.Base, colour ) );
+                selection.Touch();
+            }
+            Gui.TextDisabled( "游戏里颜色可以大于 1（更亮）¦Colours can go above 1 in the game (brighter)" );
+            if( Gui.Button( "确定¦OK" ) || ImGui.IsKeyPressed( ImGuiKey.Enter ) ) { keep = true; ImGui.CloseCurrentPopup(); }
+            ImGui.SameLine();
+            if( Gui.Button( "取消¦Cancel" ) || ImGui.IsKeyPressed( ImGuiKey.Escape ) ) { cancel = true; ImGui.CloseCurrentPopup(); }
+            ImGui.EndPopup();
+        }
+        if( !keep && !cancel ) return;
+        var now = Colour!.Value.Now;
+        Colour = null;
+        Write( c.Curve, c.Before ); // as it was; kept as one undo step below
+        if( keep && now != c.From ) {
+            EffectBatch.SetKeys( file, [(c.Curve, ColourKeys( c.Curve, c.Before, c.Base, now ))] );
+            selection.Say( Gui.T( "颜色已改，Ctrl+Z 撤销¦Colour changed, Ctrl+Z to undo" ) );
+        }
+        selection.Touch();
+    }
+
+    /// <summary>The colour at the current frame becomes this, as a number is set: the key there, the one key, or a new key.</summary>
+    private static List<(KeyType Type, int Time, Vector3 Data)> ColourKeys( AvfxCurveData curve, List<(KeyType Type, int Time, Vector3 Data)> from, float rowBase, Vector3 colour ) {
+        var time = Math.Max( 0, ( Playback.Host?.Frame ?? 0 ) - ( int )rowBase );
+        var keys = from.ToList();
+        var there = keys.FindIndex( k => k.Time == time );
+        if( keys.Count == 0 ) keys.Add( (KeyType.Linear, time, colour) );
+        else if( there >= 0 ) keys[there] = keys[there] with { Data = colour };
+        else if( keys.Count == 1 && !Playback.AutoKey ) keys[0] = keys[0] with { Data = colour };
+        else {
+            var next = keys.FindIndex( k => k.Time > time );
+            keys.Add( (next >= 0 ? keys[next].Type : keys[^1].Type, time, colour) );
+        }
+        return keys;
+    }
+
+    private static List<(KeyType Type, int Time, Vector3 Data)> Snapshot( AvfxCurveData curve ) =>
+        [.. curve.Keys.Select( k => (k.Type.Value, ( int )k.Time.Value, k.Data.Value) )];
+
+    /// <summary>Puts keys straight into a curve, with no undo step: only for what is shown while a drag is going on.</summary>
+    private static void Write( AvfxCurveData curve, List<(KeyType Type, int Time, Vector3 Data)> keys ) {
+        curve.Keys.Clear();
+        foreach( var (type, time, data) in keys.OrderBy( k => k.Time ) ) curve.Keys.Add( new AvfxCurveKey( curve, type, time, data.X, data.Y, data.Z ) );
+    }
+
     /// <summary>The value at the current frame becomes this: the key there changes, or a key is added there.</summary>
     private void SetValue( AvfxFile file, AvfxCurveData curve, float rowBase, float shown ) {
+        var keys = KeysWith( curve, Snapshot( curve ), rowBase, shown );
+        EffectBatch.SetKeys( file, [(curve, keys)] );
+        selection.Touch();
+        selection.Say( $"{Gui.T( "第¦frame" )} {Math.Max( 0, ( Playback.Host?.Frame ?? 0 ) - ( int )rowBase ) + ( int )rowBase} {Gui.T( "帧¦" )} = {shown:0.###}" );
+    }
+
+    private static List<(KeyType Type, int Time, Vector3 Data)> KeysWith( AvfxCurveData curve, List<(KeyType Type, int Time, Vector3 Data)> from, float rowBase, float shown ) {
         var raw = curve.Type == CurveType.Angle ? shown * MathF.PI / 180 : shown;
         var time = Math.Max( 0, ( Playback.Host?.Frame ?? 0 ) - ( int )rowBase );
-        var keys = curve.Keys.Select( k => (Type: k.Type.Value, Time: ( int )k.Time.Value, Data: k.Data.Value) ).ToList();
+        var keys = from.ToList();
         var there = keys.FindIndex( k => k.Time == time );
         if( keys.Count == 0 ) keys.Add( (KeyType.Linear, time, new Vector3( 1, 1, raw )) );
         else if( there >= 0 ) keys[there] = keys[there] with { Data = keys[there].Data with { Z = raw } };
@@ -611,9 +921,7 @@ internal sealed class LayerView( EffectSelection selection ) {
             var next = keys.FindIndex( k => k.Time > time );
             keys.Add( (next >= 0 ? keys[next].Type : keys[^1].Type, time, new Vector3( 1, 1, raw )) );
         }
-        EffectBatch.SetKeys( file, [(curve, keys)] );
-        selection.Touch();
-        selection.Say( $"{Gui.T( "第¦frame" )} {time + ( int )rowBase} {Gui.T( "帧¦" )} = {shown:0.###}" );
+        return keys;
     }
 
     /// <summary>The keyframe button: a key at a frame keeping the curve's value there, or (from the button) removing the one that is there.</summary>
@@ -680,6 +988,9 @@ internal sealed class LayerView( EffectSelection selection ) {
         if( EffectSelection.Key( ImGuiKey.J ) && keys.Where( k => k < host.Frame - 0.5f ).DefaultIfEmpty( -1 ).Max() is var back and >= 0 ) host.Seek( ( int )back );
         if( EffectSelection.Key( ImGuiKey.K ) && keys.Where( k => k > host.Frame + 0.5f ).DefaultIfEmpty( -1 ).Min() is var next and >= 0 ) host.Seek( ( int )next );
         if( EffectSelection.Key( ImGuiKey.Delete ) && Picked.Count > 0 ) RemoveKeys( file );
+        if( EffectSelection.Key( ImGuiKey.C, ctrl: true ) && Picked.Count > 0 ) Copy( file );
+        if( EffectSelection.Key( ImGuiKey.X, ctrl: true ) && Picked.Count > 0 ) { Copy( file ); RemoveKeys( file ); }
+        if( EffectSelection.Key( ImGuiKey.V, ctrl: true ) ) Paste( file, rows );
         if( EffectSelection.Key( ImGuiKey.F9 ) && Picked.Count > 0 ) Ease( file );
         if( EffectSelection.Key( ImGuiKey.H, ctrl: true, alt: true ) && Picked.Count > 0 ) Hold( file );
         if( EffectSelection.Key( ImGuiKey.B ) ) {

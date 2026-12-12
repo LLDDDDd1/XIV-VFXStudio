@@ -90,6 +90,7 @@ namespace VfxEditor.SklbFormat {
         }
 
         public override void Draw() {
+            Standalone.Editor.PapMotionPanel.SkeletonButton(); // standalone: to Blender in one click
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
 

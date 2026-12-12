@@ -39,6 +39,7 @@ internal sealed unsafe class HostUi {
         Preview = preview;
         global::VfxEditor.Standalone.Editor.PapMotionPanel.Preview = preview.PlayClip;
         global::VfxEditor.Standalone.Editor.PapMotionPanel.PlaySkill = preview.PlaySkill;
+        global::VfxEditor.Standalone.Editor.PapMotionPanel.SendToBlender = SendToBlender;
         global::VfxEditor.Standalone.Preview.SkillTimeline.Editing = EditingPap;
         preview.EditMotion = ( pap, clip ) => {
             global::VfxEditor.Standalone.Editor.PapMotionPanel.Want = clip;

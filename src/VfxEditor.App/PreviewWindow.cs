@@ -262,7 +262,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         if( CurrentFile == null && Skill == null ) {
             var front = Gui.Modern ? Gui.ShownEditor : null;
             var text = front == null || front.Group == ( object? )Plugin.AvfxManager ? "在特效编辑器中打开一个 .avfx 文件¦Open an .avfx file in the VFX editor"
-                : front.Group == ( object? )Plugin.PhybManager || front.Group == ( object? )Plugin.SklbManager ? $"在右边打开一个 .{front.Extension} 文件，就会在这里显示¦Open a .{front.Extension} file on the right to see it here"
+                : front.Group == ( object? )Plugin.PhybManager || front.Group == ( object? )Plugin.SklbManager || front.Group == ( object? )Plugin.PapManager || front.Group == ( object? )Plugin.TmbManager ? $"在右边打开一个 .{front.Extension} 文件，就会在这里显示¦Open a .{front.Extension} file on the right to see it here"
                 : $".{front.Extension} 文件没有 3D 预览¦.{front.Extension} files have no 3D preview";
             var textSize = Gui.CalcTextSize( text );
             ImGui.GetWindowDrawList().AddText( imagePos + ( size - textSize ) / 2, 0xFFBBBBBB, Gui.T( text ) );
@@ -574,11 +574,41 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             // Someone to wear it: standing, when nothing else is playing
             if( doc != null && ( Skill == null && Runtime == null || came && Physics.Path.Length > 0 ) && SkeletonShown != source ) StandFor( source );
         }
+        else if( front == ( object? )Plugin.PapManager ) {
+            // An animation shows by itself: the one chosen in the editor (the one the file was opened for at first), again
+            // when another is chosen or the file is replaced (back from Blender)
+            var doc = Plugin.PapManager.Managers.Select( m => m.ActiveDocument ).FirstOrDefault( d => d?.File != null );
+            if( doc?.File is { } pap && pap.Havok.Length >= 16 ) {
+                global::VfxEditor.Standalone.Editor.PapMotionPanel.Choose( pap );
+                if( !global::VfxEditor.Standalone.Editor.PapMotionPanel.Front( pap ) && ( pap.AnimationsDropdown.GetSelected() ?? pap.Animations.FirstOrDefault() ) is { } item ) {
+                    var key = (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( pap ), item.GetName());
+                    if( key != ClipShown ) {
+                        ClipShown = key;
+                        try { PlayClip( pap.ToBytes(), pap.Animations.IndexOf( item ), item.GetName() ); }
+                        catch( Exception e ) { Dalamud.Error( e, "Animation preview" ); }
+                    }
+                }
+            }
+        }
+        else if( front == ( object? )Plugin.TmbManager ) {
+            // A skill's timeline plays by itself, with the edits made to it
+            var doc = Plugin.TmbManager.Managers.Select( m => m.ActiveDocument ).FirstOrDefault( d => d?.File != null );
+            var source = doc?.AutomationSummary()["source"]?.ToString() ?? "";
+            if( source.EndsWith( ".tmb", StringComparison.OrdinalIgnoreCase ) && !System.IO.Path.IsPathRooted( source ) && source != TimelineShown ) {
+                TimelineShown = source;
+                try { PlaySkill( source ); }
+                catch( Exception e ) { Dalamud.Error( e, "Timeline preview" ); }
+            }
+        }
         else if( front == ( object? )Plugin.AvfxManager && came && ( Physics.Path.Length > 0 || SkeletonShown.Length > 0 ) ) {
             CloseSkill();
             SkeletonShown = "";
         }
     }
+
+    /// <summary>The animation (file and name) and the skill timeline last shown by themselves, so they start once.</summary>
+    private (int File, string Clip) ClipShown;
+    private string TimelineShown = "";
 
     private void StandFor( string source ) {
         SkeletonShown = source;
@@ -683,7 +713,17 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             Skill.Scene.Refresh();
             Skill.Pose( Math.Max( 0, Skill.Time - 1 + ( float )Accumulator ) );
         }
+        else if( Physics.Path.Length > 0 && Skill.Sway != null ) {
+            // Paused while trying out physics: the body holds still, so bones are easy to pick, but the chains go on
+            // moving, so pulling at one shows how it swings
+            PhysicsClock += deltaSeconds * FramesPerSecond;
+            var steps = Math.Min( ( int )PhysicsClock, 4 );
+            PhysicsClock -= ( int )PhysicsClock;
+            for( var i = 0; i < steps; i++ ) Skill.Pose( Math.Max( 0, Skill.Time - 1 + ( float )Accumulator ), true, true );
+        }
     }
+
+    private double PhysicsClock;
 
     /// <summary>Sends what is being edited to Blender (Ctrl+B); null when there is no link.</summary>
     public Action? SendBlender;

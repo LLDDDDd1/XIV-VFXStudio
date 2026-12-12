@@ -8,7 +8,11 @@ namespace VfxEditor.FileBrowser {
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() - ImGui.GetStyle().ItemSpacing.Y );
             ImGui.Separator();
 
-            ImGui.SetNextItemWidth( ImGui.GetContentRegionAvail().X - 100 - ( Filters.Filters.Count == 0 ? 0 : 200 ) );
+            // Room for the two buttons as wide as their text is (Chinese labels are wider than the English ones), and the filter
+            var style0 = ImGui.GetStyle();
+            var buttons = ImGui.CalcTextSize( UiText.Label( "OK" ).Split( "##" )[0] ).X + ImGui.CalcTextSize( UiText.Label( "Cancel" ).Split( "##" )[0] ).X
+                + style0.FramePadding.X * 4 + style0.ItemSpacing.X + style0.ItemInnerSpacing.X + 8;
+            ImGui.SetNextItemWidth( ImGui.GetContentRegionAvail().X - buttons - ( Filters.Filters.Count == 0 ? 0 : 200 * global::Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale + style0.ItemSpacing.X ) );
             using( var disabled = ImRaii.Disabled( SelectOnly ) ) {
                 ImGui.InputText( UiText.Label( "##FileName" ), ref FileNameInput, 255, SelectOnly ? ImGuiInputTextFlags.ReadOnly : ImGuiInputTextFlags.None );
             }

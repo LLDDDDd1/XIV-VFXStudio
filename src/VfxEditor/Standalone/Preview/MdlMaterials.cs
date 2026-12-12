@@ -23,9 +23,13 @@ namespace VfxEditor.Standalone.Preview {
             if( Known.TryGetValue( key, out var known ) ) return known;
             string found = null;
             try {
-                foreach( var path in Places( material, model ) ) {
+                // A model often names a variant of its material (_b, _e) that only the game's variant table points elsewhere
+                // for; the first one (_a) has the textures
+                var places = Places( material, model ).ToList();
+                if( Regex.Match( material, @"_[b-z]\.mtrl$", RegexOptions.IgnoreCase ).Success ) places.AddRange( Places( material[..^6] + "a.mtrl", model ) );
+                foreach( var path in places ) {
                     if( Read( path ) is not { } data ) continue;
-                    found = Colour( Textures( data ) );
+                    found = Colour( Textures( data ) ) ?? Flat( data );
                     break;
                 }
             }
@@ -104,6 +108,40 @@ namespace VfxEditor.Standalone.Preview {
                 return Encoding.UTF8.GetString( strings, o, ( end < 0 ? strings.Length : end ) - o );
             } )];
         }
+
+        /// <summary>
+        /// A material whose colour is not in a texture, as "#rrggbb": hair takes the character's hair colour (a dark brown here),
+        /// gear the first row of its colour table (dyes and the id map pick other rows in the game).
+        /// </summary>
+        public static string Flat( byte[] data ) {
+            try {
+                using var reader = new BinaryReader( new MemoryStream( data ) );
+                reader.ReadUInt32();
+                reader.ReadUInt16();
+                int dataSetSize = reader.ReadUInt16(), stringsSize = reader.ReadUInt16(), shaderName = reader.ReadUInt16();
+                int textures = reader.ReadByte(), uvSets = reader.ReadByte(), colorSets = reader.ReadByte(), additional = reader.ReadByte();
+                reader.BaseStream.Position += ( textures + uvSets + colorSets ) * 4;
+                var strings = reader.ReadBytes( stringsSize );
+                var end = Array.IndexOf( strings, ( byte )0, Math.Min( shaderName, strings.Length ) );
+                var shader = shaderName < strings.Length ? Encoding.UTF8.GetString( strings, shaderName, ( end < 0 ? strings.Length : end ) - shaderName ) : "";
+                if( shader.StartsWith( "hair", StringComparison.OrdinalIgnoreCase ) ) return "#4a3628";
+                if( shader.StartsWith( "iris", StringComparison.OrdinalIgnoreCase ) ) return "#3a5a7a";
+                reader.BaseStream.Position += additional;
+                if( dataSetSize < 32 ) return null;
+                // Row 0 begins with its diffuse colour as three halves, kept squared (linear)
+                var r = ( float )BitConverter.ToHalf( reader.ReadBytes( 2 ) );
+                var g = ( float )BitConverter.ToHalf( reader.ReadBytes( 2 ) );
+                var b = ( float )BitConverter.ToHalf( reader.ReadBytes( 2 ) );
+                static int Byte( float v ) => ( int )Math.Round( Math.Clamp( MathF.Sqrt( Math.Max( v, 0 ) ), 0, 1 ) * 255 );
+                return $"#{Byte( r ):x2}{Byte( g ):x2}{Byte( b ):x2}";
+            }
+            catch { return null; }
+        }
+
+        /// <summary>A flat colour Flat gave, or null for a texture path.</summary>
+        public static System.Numerics.Vector3? FlatColour( string texture ) =>
+            texture is { Length: 7 } && texture[0] == '#' && int.TryParse( texture[1..], System.Globalization.NumberStyles.HexNumber, null, out var rgb )
+                ? new( ( rgb >> 16 & 255 ) / 255f, ( rgb >> 8 & 255 ) / 255f, ( rgb & 255 ) / 255f ) : null;
 
         private static readonly string[] Colours = ["_base.tex", "_d.tex", "_diff.tex", "_dif.tex", "_col.tex", "_a.tex"];
         private static readonly string[] NotColour = ["_n.tex", "_norm.tex", "_s.tex", "_m.tex", "_mask.tex", "_id.tex", "_ms.tex", "_e.tex", "dummy", "_mul.tex", "_o.tex"];

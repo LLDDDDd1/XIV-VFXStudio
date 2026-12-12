@@ -75,29 +75,89 @@ internal sealed class CurveGraph( EffectSelection selection ) {
 
     // ===== The channels =====
 
-    internal static IEnumerable<AvfxItem> Curves( AvfxNode node ) => node switch {
-        AvfxParticle p => p.AnimationSplitDisplay.Items,
-        AvfxEmitter e => e.AnimationSplitDisplay.Items,
-        _ => [],
-    };
+    /// <summary>
+    /// One place a node keeps curves, as its tabs have them: Animation, Data, each UV set, each texture, a binder's
+    /// properties. Every one of these can be keyed over time, not only the Animation tab's.
+    /// </summary>
+    internal sealed record Section( string Title, string Short, List<AvfxCurveBase> Items, bool Animation = false );
 
+    private static readonly Dictionary<Type, System.Reflection.FieldInfo[]> CurveFields = [];
+
+    /// <summary>The curves an object holds, in the order the file declares them (as its tabs list them).</summary>
+    internal static List<AvfxCurveBase> CurvesIn( object? owner ) {
+        if( owner == null ) return [];
+        var type = owner.GetType();
+        if( !CurveFields.TryGetValue( type, out var fields ) )
+            CurveFields[type] = fields = [.. type.GetFields( System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance )
+                .Where( f => typeof( AvfxCurveBase ).IsAssignableFrom( f.FieldType ) ).OrderBy( f => f.MetadataToken )];
+        return [.. fields.Select( f => f.GetValue( owner ) ).OfType<AvfxCurveBase>()];
+    }
+
+    internal static List<Section> Sections( AvfxNode node ) {
+        var list = new List<Section>();
+        void Add( string title, string brief, IEnumerable<AvfxCurveBase> items, bool animation = false ) {
+            var curves = items.ToList();
+            if( curves.Count > 0 ) list.Add( new( Gui.T( title ), Gui.T( brief ), curves, animation ) );
+        }
+        AvfxData? Data( AvfxData? d0 ) => d0 is { } d && ( !d.Optional || d.IsAssigned() ) ? d : null;
+        switch( node ) {
+            case AvfxParticle p:
+                Add( "动画¦Animation", "动画¦Anim", p.AnimationSplitDisplay.Items.OfType<AvfxCurveBase>(), true );
+                Add( "数据¦Data", "数据¦Data", CurvesIn( Data( p.GetData() ) ) );
+                for( var i = 0; i < p.UvSets.Count; i++ ) Add( $"UV 集 {i}¦UV set {i}", $"UV{i}¦UV{i}", CurvesIn( p.UvSets[i] ) );
+                foreach( var texture in new AvfxParticleAttribute[] { p.TC1, p.TC2, p.TC3, p.TC4, p.TN, p.TR, p.TD, p.TP } )
+                    if( texture.IsAssigned() ) Add( $"贴图：{UiText.Text( texture.GetDefaultText() )}¦Texture: {texture.GetDefaultText()}", UiText.Text( texture.GetDefaultText() ), CurvesIn( texture ) );
+                break;
+            case AvfxEmitter e:
+                Add( "动画¦Animation", "动画¦Anim", e.AnimationSplitDisplay.Items.OfType<AvfxCurveBase>(), true );
+                Add( "数据¦Data", "数据¦Data", CurvesIn( Data( e.GetData() ) ) );
+                break;
+            case AvfxEffector f:
+                Add( "数据¦Data", "数据¦Data", CurvesIn( Data( f.GetData() ) ) );
+                break;
+            case AvfxBinder b:
+                Add( "数据¦Data", "数据¦Data", CurvesIn( Data( b.GetData() ) ) );
+                foreach( var prop in new[] { b.PropStart, b.Prop1, b.Prop2, b.PropGoal } )
+                    if( prop.IsAssigned() ) Add( $"属性：{UiText.Text( prop.Name )}¦Properties: {prop.Name}", UiText.Text( prop.Name ), CurvesIn( prop ) );
+                break;
+        }
+        return list;
+    }
+
+    internal static IEnumerable<AvfxItem> Curves( AvfxNode node ) => Sections( node ).SelectMany( s => s.Items );
+
+    /// <summary>Every curve of a node, named with where it is when that is not the Animation tab.</summary>
     internal static List<Channel> ChannelsOf( AvfxNode node ) {
         var list = new List<Channel>();
         var colour = 0;
+        foreach( var section in Sections( node ) ) list.AddRange( ChannelsOf( node, section, section.Animation ? "" : section.Short + " · ", ref colour ) );
+        return list;
+    }
+
+    internal static List<Channel> ChannelsOf( AvfxNode node, Section section ) { var colour = 0; return ChannelsOf( node, section, "", ref colour ); }
+
+    private static List<Channel> ChannelsOf( AvfxNode node, Section section, string prefix, ref int colour ) {
+        var list = new List<Channel>();
+        var next = colour;
         void Add( string label, AvfxCurveData curve, AvfxCurveBase? group ) {
+            label = prefix + label;
             if( !CurveEval.Has( curve ) ) return;
             if( curve.IsColor ) for( var i = 0; i < 3; i++ ) list.Add( new( node, $"{label} {"RGB"[i]}", curve, i, Axes[i], group ) );
             else {
                 var axis = curve.Name.Replace( "R", "" ) is { Length: 1 } a && "XYZ".Contains( a[0] ) ? "XYZ".IndexOf( a[0] ) : -1;
-                list.Add( new( node, label, curve, 2, axis >= 0 ? Axes[axis] : Palette[colour++ % Palette.Length], group ) );
+                list.Add( new( node, label, curve, 2, axis >= 0 ? Axes[axis] : Palette[next++ % Palette.Length], group ) );
             }
         }
-        foreach( var item in Curves( node ) ) {
+        foreach( var item in section.Items ) {
             if( item is AvfxCurveData data ) Add( UiText.Text( data.Name ), data, null );
-            else if( item is AvfxCurveBase group ) foreach( var part in EffectBatch.Children( group ).OfType<AvfxCurveData>() ) Add( $"{UiText.Text( group.Name )} {UiText.Text( part.Name )}", part, group );
+            else foreach( var part in EffectBatch.Children( item ).OfType<AvfxCurveData>() ) Add( $"{UiText.Text( item.Name )} {UiText.Text( part.Name )}", part, item );
         }
+        colour = next;
         return list;
     }
+
+    /// <summary>The colour of a node's curve in the graph (the first of its lines, for a colour's red, green and blue).</summary>
+    internal static uint ColourOf( AvfxNode node, AvfxCurveData curve ) => ChannelsOf( node ).FindIndex( c => c.Curve == curve ) is var i and >= 0 ? Hue( i ) : 0xFFC8C8C8;
 
     private static uint Hue( int index ) {
         var h = index * 0.618034f % 1 * 6;
@@ -228,10 +288,10 @@ internal sealed class CurveGraph( EffectSelection selection ) {
         }
         var building = FrameProfile.Now;
         var nodes = ( ShowAll || selection.Nodes.Count == 0 ? EffectBatch.All( file ) : selection.Nodes ).Where( n => n is AvfxParticle or AvfxEmitter ).Distinct().ToList();
-        // Every line its own colour, far round the colour wheel from the one before it
-        var count = 0;
+        // Every line its own colour, far round the colour wheel from the one before it; by its place in its own node, so a
+        // curve keeps its colour whatever else is shown, and the timeline marks its keys in the same colour
         var groups = nodes.Select( n => (Node: n, Channels: ChannelsOf( n )) ).Where( g => g.Channels.Count > 0 ).ToList()
-            .Select( g => (g.Node, Channels: g.Channels.Select( c => c with { Color = Hue( count++ ) } ).ToList()) ).ToList();
+            .Select( g => (g.Node, Channels: g.Channels.Select( ( c, i ) => c with { Color = Hue( i ) } ).ToList()) ).ToList();
         var all = groups.SelectMany( g => g.Channels ).ToList();
         var shown = all.Where( c => !Hidden.Contains( c.Key ) ).ToList();
         Picked.RemoveWhere( p => !shown.Contains( p.Channel ) || !p.Channel.Curve.Keys.Contains( p.Key ) );

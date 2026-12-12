@@ -26,11 +26,16 @@ namespace VfxEditor.AvfxFormat {
         public override void Draw() {
             using var _ = ImRaii.PushId( Name );
             using var child = ImRaii.Child( "Child" );
-            if( Standalone.Gui.Modern && Display.Count >= 6 ) DrawGrouped( Display );
+            // standalone: in the file's own order. Sorting into groups by words in the names put things that go together apart
+            // (Use Screen Copy and Previous Frame Copy, one under Other and one under Timing), so the order is the original's.
+            if( Standalone.Gui.Modern && Display.Count >= 6 && GroupedLists ) DrawGrouped( Display );
             else DrawItems( Display );
         }
 
         // ===== standalone: settings in groups, as After Effects' effect controls =====
+
+        /// <summary>Settings sorted into groups by their names; off, as the groups misled more than they helped.</summary>
+        public static bool GroupedLists = false;
 
         private static readonly (string Label, bool Open)[] Groups = [
             ("变换¦Transform", true), ("外观¦Look", true), ("时间与发射¦Timing and emission", true), ("其他¦Other", true), ("高级（未知用途）¦Advanced (purpose unknown)", false),

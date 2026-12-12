@@ -263,7 +263,7 @@ namespace VfxEditor.Standalone.Core {
 
         // ===== Colour =====
 
-        private static AvfxCurveColor ColorOf( AvfxNode node ) => node switch { AvfxParticle p => p.Color, AvfxEmitter e => e.Color, AvfxEffector { } e => e.GetData() switch { AvfxEffectorDataPointLight l => l.Color, AvfxEffectorDataDirectionalLight l => l.Color, _ => null }, _ => null };
+        public static AvfxCurveColor ColorOf( AvfxNode node ) => node switch { AvfxParticle p => p.Color, AvfxEmitter e => e.Color, AvfxEffector { } e => e.GetData() switch { AvfxEffectorDataPointLight l => l.Color, AvfxEffectorDataDirectionalLight l => l.Color, _ => null }, _ => null };
 
         /// <summary>Turns the hue (degrees) and multiplies saturation, brightness and opacity.</summary>
         public bool Recolor( float hue, float saturation, float brightness, float alpha ) => Run( () => {

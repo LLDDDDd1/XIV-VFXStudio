@@ -45,7 +45,13 @@ namespace VfxEditor.Standalone.Preview {
                 if( weapons.Contains( part ) ) result.FirstWeapon = Math.Min( result.FirstWeapon, result.Rig.Count );
                 var start = result.Rig.Count;
                 result.Rig.AddRange( rig );
+                var first = result.Triangles.Count;
                 result.Triangles.AddRange( part.Triangles );
+                // Each part's materials and texture coordinates come along; a part without them is drawn plain
+                if( part.Uvs.Count == part.Triangles.Count ) result.Uvs.AddRange( part.Uvs );
+                else result.Uvs.AddRange( Enumerable.Repeat( System.Numerics.Vector2.Zero, part.Triangles.Count ) );
+                if( part.Parts.Count > 0 ) foreach( var (from, count, texture, material) in part.Parts ) result.Parts.Add( (first + from, count, texture, material) );
+                else result.Parts.Add( (first, part.Triangles.Count, null, null) );
                 var rigid = new[] { (start, 1f) };
                 for( var i = 0; i < part.Triangles.Count; i++ )
                     result.Skin.Add( rig.Length == 1 || i >= part.Skin.Count || part.Skin[i].Length == 0 ? rigid : start == 0 ? part.Skin[i] : [.. part.Skin[i].Select( w => (w.Bone + start, w.Weight) )] );

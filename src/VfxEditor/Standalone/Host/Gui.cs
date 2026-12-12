@@ -348,7 +348,13 @@ namespace VfxEditor.Standalone {
         public static void TextDisabled( string text ) => ImGui.TextDisabled( ( Message( text ) ?? "" ).Replace( "%", "%%" ) );
         public static void TextWrapped( string text ) => ImGui.TextWrapped( ( Message( text ) ?? "" ).Replace( "%", "%%" ) );
         public static void TextColored( Vector4 color, string text ) => ImGui.TextColored( color, ( Message( text ) ?? "" ).Replace( "%", "%%" ) );
-        public static void SetTooltip( string text ) => ImGui.SetTooltip( ( Message( text ) ?? "" ).Replace( "%", "%%" ) );
+        /// <summary>A tooltip, always in the text font: often asked for with the icon font still pushed, which has no Chinese ("??").</summary>
+        public static void SetTooltip( string text ) {
+            ImGui.BeginTooltip();
+            using var font = global::Dalamud.Interface.Utility.Raii.ImRaii.PushFont( global::Dalamud.Interface.UiBuilder.DefaultFont );
+            ImGui.TextUnformatted( Message( text ) ?? "" );
+            ImGui.EndTooltip();
+        }
         public static bool InputTextWithHint( string label, string hint, ref string value, int size, ImGuiInputTextFlags flags = 0 ) => ImGui.InputTextWithHint( Label( label ), T( hint ), ref value, ( nuint )size, flags );
         public static bool SliderFloat( string label, ref float value, float min, float max, string format = "%.3f" ) => ImGui.SliderFloat( Label( label ), ref value, min, max, Format( format ) );
         public static bool SliderInt( string label, ref int value, int min, int max, string format = "%d" ) => ImGui.SliderInt( Label( label ), ref value, min, max, Format( format ) );

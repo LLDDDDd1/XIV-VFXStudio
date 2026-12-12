@@ -47,7 +47,7 @@ namespace VfxEditor.FileBrowser.Filter {
             if( Filters.Count == 0 ) return;
 
             ImGui.SameLine();
-            ImGui.SetNextItemWidth( 200 );
+            ImGui.SetNextItemWidth( 200 * global::Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale );
 
             var text = Selected == null ? "[NONE]" : Selected.Text;
 

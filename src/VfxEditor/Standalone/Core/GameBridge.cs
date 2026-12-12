@@ -26,10 +26,21 @@ namespace VfxEditor.Standalone.Core {
         /// <summary>Applies the files in the game as a temporary mod, in place of what was sent before; then plays <paramref name="play"/> if given.</summary>
         public static JsonObject Push( IEnumerable<ModExport.Item> items, JsonObject play = null ) {
             var files = new JsonObject();
-            foreach( var item in items ) files[item.GamePath] = SkillReplace.Store( item.GamePath, item.Data );
+            foreach( var item in items ) files[item.GamePath] = Store( item.GamePath, item.Data );
             var request = new JsonObject { ["command"] = "push", ["files"] = files };
             if( play != null ) request["play"] = play;
             return Send( request );
+        }
+
+        /// <summary>
+        /// A file for the game to read, in the system's temporary folder: the settings folder (Roaming) is not always the
+        /// one the game sees (an editor started from a packaged app writes its Roaming somewhere else).
+        /// </summary>
+        private static string Store( string gamePath, byte[] data ) {
+            var file = Path.Combine( Path.GetTempPath(), "ffxiv-vfx-game", Convert.ToHexString( System.Security.Cryptography.SHA256.HashData( data ) )[..16], Path.GetFileName( gamePath ) );
+            Directory.CreateDirectory( Path.GetDirectoryName( file )! );
+            if( !File.Exists( file ) ) File.WriteAllBytes( file, data );
+            return file;
         }
 
         /// <summary>What to play: "effect" (an .avfx at the character's feet), "timeline" (a skill's .tmb, an animation's .pap or a timeline key) or "emote".</summary>

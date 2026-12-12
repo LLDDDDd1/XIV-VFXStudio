@@ -289,10 +289,13 @@ switch( command ) {
         if( attach != null ) setup.AttachSlot = attach == "none" ? null : Enum.Parse<VfxEditor.Standalone.Preview.EquipSlot>( attach, true );
         VfxEditor.Standalone.Preview.CharacterSetup.Set( setup );
         Console.WriteLine( $"race {setup.Race}, base body {setup.BaseBody}, attach {setup.AttachSlot?.ToString() ?? "-"}, preset {( string.IsNullOrEmpty( setup.Preset ) ? "-" : setup.Preset )}" );
-        foreach( var (slot, model) in VfxEditor.Standalone.Preview.CharacterSetup.LoadedParts.OrderBy( x => x.Key ) )
-            Console.WriteLine( $"  {slot,-10} {model.TriangleCount,7} tris  {model.Eids.Count} eids  {model.SourcePath}" );
+        var listMaterials = Flag( "--materials" );
+        foreach( var (slot, model) in VfxEditor.Standalone.Preview.CharacterSetup.LoadedParts.OrderBy( x => x.Key ) ) {
+            Console.WriteLine( $"  {slot,-10} {model.TriangleCount,7} tris  {model.Eids.Count} eids  {model.Parts.Count} parts {model.Uvs.Count}/{model.Triangles.Count} uv  {model.SourcePath}" );
+            if( listMaterials ) foreach( var mesh in model.Parts ) Console.WriteLine( $"      {mesh.Material} -> {mesh.Texture ?? "(none)"}" );
+        }
         var merged = VfxEditor.Standalone.Preview.PreviewScene.ActorModel;
-        Console.WriteLine( merged == null ? "no character (stick figure)" : $"character: {merged.TriangleCount} triangles, height {merged.Height:F2} m" );
+        Console.WriteLine( merged == null ? "no character (stick figure)" : $"character: {merged.TriangleCount} triangles, height {merged.Height:F2} m, {merged.Parts.Count} materials, {merged.Uvs.Count}/{merged.Triangles.Count} uv" );
         if( VfxEditor.Standalone.Preview.CharacterSetup.LastError != null ) Console.WriteLine( "errors: " + VfxEditor.Standalone.Preview.CharacterSetup.LastError );
         var skel = VfxEditor.Standalone.Preview.CharacterSetup.Skeleton;
         Console.WriteLine( skel == null ? "skeleton: built-in bone table" : $"skeleton: {skel.Source} ({skel.Count} bones)" );

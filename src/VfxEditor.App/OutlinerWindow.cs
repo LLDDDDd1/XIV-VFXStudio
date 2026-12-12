@@ -27,6 +27,30 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
     private Vector3 OffsetBy;
     private float Life = 60;
     private Vector3 Tint = Vector3.One;
+    /// <summary>
+    /// The end frame, life and colour boxes show the chosen node's own values and follow them when they change elsewhere
+    /// (the timeline, the settings, undo); once typed into, a box keeps what was typed until it is applied or another node is chosen.
+    /// </summary>
+    private AvfxNode? Followed;
+    private bool EndTyped, LifeTyped, TintTyped;
+
+    private void Follow() {
+        var node = selection.Active;
+        if( node != Followed ) (Followed, EndTyped, LifeTyped, TintTyped) = (node, false, false, false);
+        if( node == null || selection.File is not { } file ) return;
+        if( !EndTyped && EndOf( file, node ) is { } end ) EndFrame = end;
+        if( !LifeTyped && ( node switch { AvfxParticle p => p.Life, AvfxEmitter e => e.Life, _ => null } ) is { } life ) Life = life.IsAssigned() ? life.Value.Value : -1;
+        if( !TintTyped && VfxEditor.Standalone.Core.EffectBatch.ColorOf( node ) is { } colour && colour.IsAssigned() && colour.RGB.Keys.Count > 0 ) Tint = colour.RGB.Keys[0].Data.Value;
+    }
+
+    /// <summary>The end frame of the timeline entry that plays a node (the emitter itself, or the one that makes the particle).</summary>
+    private static int? EndOf( AvfxFile file, AvfxNode node ) {
+        foreach( var timeline in file.Main.Timelines ) foreach( var item in timeline.Items ) {
+            if( item.EmitterSelect.Selected is not { } emitter ) continue;
+            if( emitter == node || node is AvfxParticle && emitter.Particles.Any( i => i.ParticleSelect.Selected == node ) ) return item.EndTime.Value;
+        }
+        return null;
+    }
 
     public void Draw() {
         if( !IsOpen ) return;
@@ -453,22 +477,27 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         }
         if( ImGui.IsItemHovered() ) Gui.SetTooltip( "所有关键帧都加上这个 xyz，动画形状不变¦Adds this xyz to every key; the motion keeps its shape" );
         ImGui.SetNextItemWidth( third * 0.7f );
-        Gui.InputInt( "##endframe", ref EndFrame );
+        Follow();
+        if( Gui.InputInt( "##endframe", ref EndFrame ) ) EndTyped = true;
         ImGui.SameLine();
-        if( Gui.Button( "结束帧¦End frame" ) && !selection.Batch.End( EndFrame, -1 ) ) selection.Say( "没有播放它们的时间轴条目¦No timeline entry plays them" );
+        if( Gui.Button( "结束帧¦End frame" ) ) {
+            if( !selection.Batch.End( EndFrame, -1 ) ) selection.Say( "没有播放它们的时间轴条目¦No timeline entry plays them" );
+            EndTyped = false;
+        }
         if( ImGui.IsItemHovered() ) Gui.SetTooltip( "时间轴里播放选中项的条目，结束帧都改成这个¦The timeline entries that play the selection end at this frame" );
         ImGui.SameLine();
         ImGui.SetNextItemWidth( third * 0.7f );
-        VfxEditor.Standalone.Editor.Scrub.Float( "##life", ref Life, "%.0f" );
+        if( VfxEditor.Standalone.Editor.Scrub.Float( "##life", ref Life, "%.0f" ) ) LifeTyped = true;
         ImGui.SameLine();
-        if( Gui.Button( "寿命¦Life" ) ) selection.Batch.End( -1, Life );
+        if( Gui.Button( "寿命¦Life" ) ) { selection.Batch.End( -1, Life ); LifeTyped = false; }
         if( ImGui.IsItemHovered() ) Gui.SetTooltip( "粒子和发射器的寿命（帧），-1 为一直存在¦Life of particles and emitters in frames; -1 for ever" );
-        Gui.ColorEdit3( "##tint", ref Tint, ImGuiColorEditFlags.NoInputs );
+        if( Gui.ColorEdit3( "##tint", ref Tint, ImGuiColorEditFlags.NoInputs ) ) TintTyped = true;
         ImGui.SameLine();
-        if( Gui.Button( "统一颜色¦Tint" ) ) selection.Batch.Tint( Tint );
+        if( Gui.Button( "统一颜色¦Tint" ) ) { selection.Batch.Tint( Tint ); TintTyped = false; }
         ImGui.SameLine();
         ImGui.SetNextItemWidth( third );
-        if( Gui.BeginCombo( "##blend", "混合¦Blend" ) ) {
+        var blendNow = selection.Active is AvfxParticle bp && bp.DrawModeType.IsAssigned() ? $"{Gui.T( "混合¦Blend" )}：{Gui.Choice( bp.DrawModeType.Value ) ?? bp.DrawModeType.Value.ToString()}" : "混合¦Blend";
+        if( Gui.BeginCombo( "##blend", blendNow ) ) {
             foreach( var mode in Enum.GetValues<DrawMode>() ) if( Gui.Selectable( Gui.Choice( mode ) ?? mode.ToString() ) ) selection.Batch.Blend( mode );
             ImGui.EndCombo();
         }

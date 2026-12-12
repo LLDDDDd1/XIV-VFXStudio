@@ -14,6 +14,8 @@ namespace VfxEditor.Parsing.Data {
 
             Item.UpdateData(); // Actually updates the data
             NewData = Item.GetData();
+            // standalone: what the old and new types have in common keeps its values
+            if( OldData is AvfxFormat.AvfxData before && NewData is AvfxFormat.AvfxData after ) Standalone.Core.DataCarry.Carry( before, after );
         }
 
         public void Redo() {

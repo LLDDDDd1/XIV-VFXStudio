@@ -28,19 +28,34 @@ internal static class Stopwatches {
         ImGui.Separator();
 
         var age = Playback.Host?.AgeOf( node ) ?? 0;
-        var rows = CurveGraph.Curves( node ).OfType<AvfxCurveBase>().ToList();
-        // Lit ones first, as the timeline lists them
+        var sections = CurveGraph.Sections( node );
         var jump = Playback.Jump is { } j && j.Node == node ? j.Curve : null;
         var scroll = jump != null && jump != Picked;
         if( jump != null ) Picked = jump;
+        // Each place the node keeps curves (Animation, Data, UV sets, textures...) as a part that folds; lit ones first in each
+        foreach( var section in sections ) {
+            ImGui.PushID( section.Title );
+            var litCount = section.Items.Count( Lit );
+            var holdsPicked = Picked != null && section.Items.Any( i => i == Picked || Parts( i ).Contains( Picked ) );
+            if( section.Animation || litCount > 0 ) ImGui.SetNextItemOpen( true, ImGuiCond.Once );
+            if( holdsPicked && scroll ) ImGui.SetNextItemOpen( true );
+            var open = ImGui.CollapsingHeader( $"{section.Title}  ({section.Items.Count}{( litCount > 0 ? $" · {litCount} {Gui.T( "个在 K 帧¦keyed" )}" : "" )})###section" );
+            if( open ) DrawRows( node, section.Items, age, scroll, selection );
+            ImGui.PopID();
+        }
+        if( sections.Count == 0 ) Gui.TextDisabled( "这个节点没有可以做动画的属性¦This node has no properties to animate" );
+    }
+
+    private static void DrawRows( AvfxNode node, List<AvfxCurveBase> rows, float age, bool scroll, EffectSelection selection ) {
         foreach( var item in rows.OrderBy( r => Lit( r ) ? 0 : 1 ) ) {
             ImGui.PushID( item.Name );
             // The property picked in the timeline: in sight and marked
             var picked = Picked != null && ( item == Picked || Parts( item ).Contains( Picked ) );
+            var scrollHere = scroll && picked;
             if( picked ) {
                 var at = ImGui.GetCursorScreenPos();
                 ImGui.GetWindowDrawList().AddRectFilled( at - new System.Numerics.Vector2( 2, 1 ), at + new System.Numerics.Vector2( ImGui.GetContentRegionAvail().X, ImGui.GetFrameHeight() + 1 ), 0x50FFB040, 3 );
-                if( scroll ) ImGui.SetScrollHereY( 0.3f );
+                if( scrollHere ) ImGui.SetScrollHereY( 0.3f );
             }
             var lit = Lit( item );
             if( lit ) ImGui.PushStyleColor( ImGuiCol.Text, 0xFF40C8FF );
@@ -55,11 +70,32 @@ internal static class Stopwatches {
                 ImGui.SameLine();
                 var now = string.Join( ", ", parts.Where( p => !p.IsColor ).Select( p => $"{( p.Type == CurveType.Angle ? CurveEval.Eval( p, age, 0 ) * 180 / MathF.PI : CurveEval.Eval( p, age, 0 ) ):0.###}" ) );
                 Gui.TextDisabled( $"{keys} {Gui.T( "个关键帧¦keys" )}{( now.Length > 0 ? $"  ·  {now}" : "" )}" );
+                ImGui.SameLine();
+                if( Gui.Tool( FontAwesomeIcon.Cog, "循环前置行为、循环后置行为、随机类型¦Before the first key, after the last key, random type" ) ) ImGui.OpenPopup( "##options" );
+                if( ImGui.BeginPopup( "##options" ) ) { Options( item ); ImGui.EndPopup(); }
             }
             if( hit ) Toggle( node.File, item, lit, selection );
             ImGui.PopID();
         }
-        if( rows.Count == 0 ) Gui.TextDisabled( "这个节点没有可以做动画的属性¦This node has no properties to animate" );
+    }
+
+    /// <summary>
+    /// What a curve does outside its keys and how its random part is added: the original editor's three settings above
+    /// each curve, here for a property keyed in the timeline. A property of several axes has them for each axis.
+    /// </summary>
+    internal static void Options( AvfxCurveBase item ) {
+        var parts = Parts( item ).ToList();
+        foreach( var part in parts ) {
+            ImGui.PushID( part.Name );
+            if( parts.Count > 1 || part != item ) { ImGui.SeparatorText( UiText.Text( part.Name ) ); }
+            else ImGui.SeparatorText( UiText.Text( item.Name ) );
+            ImGui.PushItemWidth( 160 * global::Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale );
+            part.PreBehavior.Draw();
+            part.PostBehavior.Draw();
+            part.Random.Draw();
+            ImGui.PopItemWidth();
+            ImGui.PopID();
+        }
     }
 
     private static object? Picked;

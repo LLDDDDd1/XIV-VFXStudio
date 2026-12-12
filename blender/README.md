@@ -1,6 +1,6 @@
 # Blender 插件 / Blender add-on
 
-需要 Blender 4.2 或更高版本。在 编辑 > 偏好设置 > 插件 里从磁盘安装 `dist/ffxiv_vfx.zip`（或自己打包 `ffxiv_vfx` 文件夹），然后在 3D 视图侧栏的 FFXIV 页使用。
+需要 Blender 4.2 或更高版本。`dist/ffxiv_vfx.zip` 是 Blender 扩展格式（带 `blender_manifest.toml`）：把它拖进 Blender 窗口，或在 编辑 > 偏好设置 > 获取扩展 > 右上角 ⌄ > 从磁盘安装，装好会自动启用。然后在 3D 视图按 N 打开侧栏，选 FFXIV 页。自己打包时把 `ffxiv_vfx` 文件夹里的文件放在 zip 根目录。
 Needs Blender 4.2 or later. Zip the `ffxiv_vfx` folder, install it from disk, and find it in the 3D view's sidebar under FFXIV.
 
 - **特效 Effects**: mark meshes with 作为特效导出, animate them (location, rotation, scale, colour, alpha, brightness), then export.

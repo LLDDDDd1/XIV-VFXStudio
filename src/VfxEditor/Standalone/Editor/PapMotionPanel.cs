@@ -69,6 +69,16 @@ namespace VfxEditor.Standalone.Editor {
             }
         }
 
+        /// <summary>Sends the chosen animation to Blender through the live link.</summary>
+        public static Action SendToBlender;
+
+        /// <summary>At the top of the skeleton editor: the skeleton to Blender, as the animation editor has it.</summary>
+        public static void SkeletonButton() {
+            if( SendToBlender == null ) return;
+            if( Gui.Button( "发送到 Blender¦Send to Blender" ) ) SendToBlender();
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "把这个骨骼发到 Blender（需要 FFXIV VFX 插件）；在 Blender 里移动、添加骨骼后点“发送回编辑器”就会替换这里（Ctrl+B）¦Sends this skeleton to Blender (with the FFXIV VFX add-on); Send back there replaces it here (Ctrl+B)" );
+        }
+
         /// <summary>Plays an animation in the editor's preview.</summary>
         public static Action<byte[], int, string> Preview;
 
@@ -122,8 +132,13 @@ namespace VfxEditor.Standalone.Editor {
             if( index < 0 || file.Havok.Length < 16 ) return;
             Gui.TextWrapped( "动作本身在 Blender 里改：导出、修改、再导入。¦Edit the movement in Blender: export, change, import." );
             if( Preview != null ) {
-                if( Gui.Button( "预览¦Preview" ) ) Try( () => Preview( file.ToBytes(), index, item.GetName() ), item.GetName() );
-                if( ImGui.IsItemHovered() ) Gui.SetTooltip( "只放这个动作和它自带的特效¦Just this animation and its own effects" );
+                if( Gui.Button( "重新预览¦Preview again" ) ) Try( () => Preview( file.ToBytes(), index, item.GetName() ), item.GetName() );
+                if( ImGui.IsItemHovered() ) Gui.SetTooltip( "选中的动作会自动在预览里播放；这里从头再放一次（只放这个动作和它自带的特效）¦The chosen animation plays in the preview by itself; this starts it again (just this animation and its own effects)" );
+                ImGui.SameLine();
+            }
+            if( SendToBlender != null ) {
+                if( Gui.Button( "发送到 Blender¦Send to Blender" ) ) SendToBlender();
+                if( ImGui.IsItemHovered() ) Gui.SetTooltip( "把这个动作连同角色发到 Blender（需要打开 Blender 并装好 FFXIV VFX 插件）；在 Blender 里改完点“发送回编辑器”就会替换这里（Ctrl+B）¦Sends this animation with its character to Blender (with the FFXIV VFX add-on); Send back there replaces it here (Ctrl+B)" );
                 ImGui.SameLine();
             }
             // The skills that start this animation: the whole of one, every effect included

@@ -108,7 +108,8 @@ namespace VfxEditor.Standalone.Preview {
         }
 
         /// <summary>Poses the caster for a moment of the skill, easing between its stance and the animations.</summary>
-        public void Pose( float time, bool advance = false ) {
+        /// <param name="still">Paused: the physics carries on (to be pulled at and to settle) while the body and its swing hold still.</param>
+        public void Pose( float time, bool advance = false, bool still = false ) {
             if( Skill.Actor != null ) Dress();
             var skeleton = Scene.Caster.Skeleton;
             if( skeleton == null ) return;
@@ -129,7 +130,7 @@ namespace VfxEditor.Standalone.Preview {
                 for( var i = 0; i < pose.Length; i++ ) pose[i] = BoneTransform.Blend( pose[i], next[i], weight );
             }
             if( Shake > 0 && pose.Length > 0 ) {
-                if( advance ) Swung += MathF.Tau / 45; // once in a second and a half
+                if( advance && !still ) Swung += MathF.Tau / 45; // once in a second and a half
                 pose[0].Translation += new Vector3( MathF.Sin( Swung ) * 0.3f * Shake, 0, 0 );
                 pose[0].Rotation = Quaternion.Normalize( Quaternion.CreateFromAxisAngle( Vector3.UnitY, MathF.Sin( Swung + 1 ) * Shake ) * pose[0].Rotation );
             }

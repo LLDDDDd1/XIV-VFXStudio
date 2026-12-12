@@ -133,6 +133,13 @@ float4 PS(PSIn i) : SV_TARGET {
     if (Pixel[0].w > 0.5) i.uv2.zw = OnScreen(i.pos.xy, 3);
     if (Pixel[1].x > 0.5) i.bend.xy = OnScreen(i.pos.xy, 4);
     if (Pixel[1].y > 0.5) i.nuv = OnScreen(i.pos.xy, 5);
+    // The screen copy is read where the pixel is on the screen, as the game does, moved by the UV set's scroll (and below by
+    // the distortion): strips of a model each showing what is behind them, shifted, make the glitch and heat haze effects.
+    float2 screen = i.pos.xy / Soft.yz;
+    if (L[0].x > 1.5 && Pixel[0].x < 0.5) i.uv.xy = screen + Move[0].zw;
+    if (L[1].x > 1.5 && Pixel[0].y < 0.5) i.uv.zw = screen + Move[1].zw;
+    if (L[2].x > 1.5 && Pixel[0].z < 0.5) i.uv2.xy = screen + Move[2].zw;
+    if (L[3].x > 1.5 && Pixel[0].w < 0.5) i.uv2.zw = screen + Move[3].zw;
     if (any(Distorted > 0.5)) {
         float2 by = (Bend.Sample(BendS, i.bend.xy).xy - 0.5) * i.bend.z; // as the game's shaders do
         i.uv += by.xyxy * Distorted.xxyy;
@@ -219,7 +226,7 @@ float4 PS(PSIn i) : SV_TARGET {
         float near = At[k].w > 0 ? saturate(1 - length(to) / At[k].w) : 1;
         light += Glow[k].rgb * pow(near, Glow[k].w) * saturate(dot(n, normalize(to + 1e-5)));
     }
-    float3 albedo = Flags.x > 0 ? Base.Sample(Wrap, i.uv).rgb : float3(0.74, 0.76, 0.80);
+    float3 albedo = Flags.x > 0 ? Base.Sample(Wrap, i.uv).rgb : Flags.x < 0 ? Flags.yzw : float3(0.74, 0.76, 0.80); // -1: the material's flat colour
     return float4(albedo * light, 1);
 }";
 
@@ -981,8 +988,9 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                     // Each material with its colour texture; the sampler repeats, as scenery tiles its textures
                     Ctx.PixelShader.SetSampler( 0, Samplers[0] );
                     foreach( var (start, count, texture, _) in model.Parts ) {
-                        var srv = texture == null ? 0 : TextureView( texture );
-                        constants.Flags = new( srv != 0 ? 1 : 0, 0, 0, 0 );
+                        var flat = MdlMaterials.FlatColour( texture );
+                        var srv = texture == null || flat != null ? 0 : TextureView( texture );
+                        constants.Flags = flat is { } colour ? new( -1, colour.X, colour.Y, colour.Z ) : new( srv != 0 ? 1 : 0, 0, 0, 0 );
                         Ctx.UpdateSubresource( ref constants, ConstantBuffer );
                         Ctx.PixelShader.SetShaderResource( 1, srv == 0 ? null : new ShaderResourceView( srv ) ); // borrowed
                         Ctx.Draw( count, start );

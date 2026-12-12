@@ -30,6 +30,15 @@ while time.time() < end:
                 for fc in obj.animation_data.action.fcurves:
                     if fc.data_path == "location":
                         for k in fc.keyframe_points: k.co.y += 0.5 if fc.array_index == 2 else 0
+        elif request["kind"] == "model":
+            model = ffxiv_vfx.linked_model(bpy.context)
+            moved = 0
+            for obj in (model.all_objects if model else []):
+                if obj.type == "MESH":
+                    for v in obj.data.vertices:
+                        if v.co.z > 1.2:
+                            v.co.z += 0.05; moved += 1
+            say("MODEL", model.name if model else None, "moved", moved)
         else:
             arm = ffxiv_vfx.linked_armature(bpy.context)
             say("ARMATURE", arm.name if arm else None, "bones", len(arm.data.bones) if arm else 0)

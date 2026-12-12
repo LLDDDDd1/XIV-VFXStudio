@@ -351,8 +351,8 @@ namespace VfxEditor.Standalone {
         /// <summary>A tooltip, always in the text font: often asked for with the icon font still pushed, which has no Chinese ("??").</summary>
         public static void SetTooltip( string text ) {
             ImGui.BeginTooltip();
-            using var font = global::Dalamud.Interface.Utility.Raii.ImRaii.PushFont( global::Dalamud.Interface.UiBuilder.DefaultFont );
-            ImGui.TextUnformatted( Message( text ) ?? "" );
+            // The font is taken off inside the tooltip, before it ends
+            using( global::Dalamud.Interface.Utility.Raii.ImRaii.PushFont( global::Dalamud.Interface.UiBuilder.DefaultFont ) ) ImGui.TextUnformatted( Message( text ) ?? "" );
             ImGui.EndTooltip();
         }
         public static bool InputTextWithHint( string label, string hint, ref string value, int size, ImGuiInputTextFlags flags = 0 ) => ImGui.InputTextWithHint( Label( label ), T( hint ), ref value, ( nuint )size, flags );

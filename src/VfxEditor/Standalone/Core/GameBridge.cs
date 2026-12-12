@@ -9,7 +9,8 @@ using System.Threading;
 namespace VfxEditor.Standalone.Core {
     /// <summary>Talks to the bridge plugin in the running game (bridge/VfxStudio, "VFX Studio" in Dalamud), over a named pipe on this computer.</summary>
     public static class GameBridge {
-        private const string PipeName = "ffxiv-vfx-bridge";
+        /// <summary>The plugin's pipe; FFXIV_VFX_PIPE names another, so tests never reach a running game.</summary>
+        private static string PipeName => Environment.GetEnvironmentVariable( "FFXIV_VFX_PIPE" ) is { Length: > 0 } other ? other : "ffxiv-vfx-bridge";
 
         public static JsonObject Send( JsonObject request ) {
             using var pipe = new NamedPipeClientStream( ".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly );
@@ -56,6 +57,9 @@ namespace VfxEditor.Standalone.Core {
         public static JsonObject Stop() => Send( new JsonObject { ["command"] = "stop" } );
 
         public static JsonObject Status() => Send( new JsonObject { ["command"] = "status" } );
+
+        /// <summary>What the character is made of right now (models, materials, textures… each game path and the file it really is) and the animations it plays.</summary>
+        public static JsonObject Character() => Send( new JsonObject { ["command"] = "character" } );
 
         /// <summary>Action timeline keys containing <paramref name="text"/>.</summary>
         public static JsonObject Timelines( string text ) => Send( new JsonObject { ["command"] = "timelines", ["text"] = text } );

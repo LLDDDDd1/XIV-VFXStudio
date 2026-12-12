@@ -252,6 +252,7 @@ namespace VfxEditor.Formats.MdlFormat {
         }
 
         public override void Draw() {
+            Standalone.Editor.PapMotionPanel.ModelButton();
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
 

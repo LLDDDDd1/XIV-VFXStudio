@@ -33,6 +33,7 @@ public sealed class Plugin : IDalamudPlugin {
     private readonly RemoveTemporaryModAll removeMod;
     private readonly RedrawObject redraw;
     private readonly ApiVersion version;
+    private readonly GetPlayerResourceTrees trees;
     private readonly Penumbra.Api.Helpers.EventSubscriber<nint, string, string> loaded;
     private readonly LinkedList<(string Path, string File, DateTime Time)> recent = [];
     private readonly BridgeServer server;
@@ -50,6 +51,7 @@ public sealed class Plugin : IDalamudPlugin {
         removeMod = new( dalamud );
         redraw = new( dalamud );
         version = new( dalamud );
+        trees = new( dalamud );
         loaded = GameObjectResourcePathResolved.Subscriber( dalamud, OnLoaded );
         Player = new GamePlayer( scanner, objects, data, log );
         window = new StatusWindow( this );
@@ -136,6 +138,8 @@ public sealed class Plugin : IDalamudPlugin {
                     ["ok"] = true,
                     ["timelines"] = new JsonArray( [.. Player.Find( request["text"]?.ToString() ?? "" ).Select( t => ( JsonNode )new JsonObject { ["key"] = t.Key, ["id"] = t.Id } )] ),
                 };
+            case "character":
+                return Character();
             case "recent":
                 lock( recent )
                     return new JsonObject { ["ok"] = true, ["loaded"] = new JsonArray( [.. recent.Select( r => ( JsonNode )new JsonObject { ["path"] = r.Path, ["file"] = r.File, ["secondsAgo"] = Math.Round( ( DateTime.UtcNow - r.Time ).TotalSeconds, 1 ) } )] ) };
@@ -155,6 +159,35 @@ public sealed class Plugin : IDalamudPlugin {
         State.LastPlay = new JsonObject { ["kind"] = request["kind"]?.ToString(), ["target"] = target };
         State.Playing = done;
         return done;
+    }
+
+    /// <summary>
+    /// What the character (and its minion, mount, …) is made of right now, as Penumbra resolves it: every model, material,
+    /// texture, skeleton and so on with the game path it stands for and the file it really is (a mod's, or the game's own),
+    /// and the action timelines it is playing.
+    /// </summary>
+    private JsonObject Character() {
+        var objects = new JsonArray();
+        foreach( var (index, tree) in trees.Invoke( true ) ) {
+            var files = new JsonArray();
+            var seen = new HashSet<(string, string)>();
+            void Walk( IEnumerable<Penumbra.Api.Helpers.ResourceNodeDto> nodes, int depth ) {
+                foreach( var node in nodes ) {
+                    var game = node.GamePath ?? "";
+                    var actual = node.ActualPath ?? "";
+                    if( ( game.Length > 0 || actual.Length > 0 ) && seen.Add( (game, actual) ) )
+                        files.Add( new JsonObject { ["type"] = node.Type.ToString(), ["name"] = node.Name ?? "", ["gamePath"] = game, ["actualPath"] = actual, ["depth"] = depth } );
+                    if( node.Children is { Count: > 0 } children ) Walk( children, depth + 1 );
+                }
+            }
+            Walk( tree.Nodes, 0 );
+            objects.Add( new JsonObject { ["index"] = index, ["name"] = tree.Name, ["race"] = tree.RaceCode, ["files"] = files } );
+        }
+        var playing = new JsonArray( [.. Player.Playing().Select( p => ( JsonNode )new JsonObject { ["id"] = p.Id, ["key"] = p.Key } )] );
+        JsonArray animations;
+        lock( recent ) animations = new JsonArray( [.. recent.Where( r => r.Path.EndsWith( ".pap" ) || r.Path.EndsWith( ".tmb" ) ).Take( 20 )
+            .Select( r => ( JsonNode )new JsonObject { ["path"] = r.Path, ["file"] = r.File, ["secondsAgo"] = Math.Round( ( DateTime.UtcNow - r.Time ).TotalSeconds, 1 ) } )] );
+        return new JsonObject { ["ok"] = true, ["objects"] = objects, ["playing"] = playing, ["recentAnimations"] = animations };
     }
 
     internal string Clear() {

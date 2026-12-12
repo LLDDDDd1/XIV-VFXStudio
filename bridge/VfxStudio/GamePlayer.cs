@@ -114,6 +114,21 @@ internal sealed unsafe class GamePlayer : IDisposable {
         return "stopped";
     }
 
+    /// <summary>The action timelines the character is playing now (base, upper body, face, …): id and key.</summary>
+    public List<(uint Id, string Key)> Playing() {
+        var player = Player;
+        if( player == null ) return [];
+        var names = Timelines().GroupBy( t => t.Value ).ToDictionary( g => g.Key, g => g.First().Key );
+        var result = new List<(uint, string)>();
+        var sequencer = player->Timeline.TimelineSequencer;
+        for( var i = 0; i < 14; i++ ) {
+            uint id = sequencer.TimelineIds[i];
+            if( id == 0 || result.Any( r => r.Item1 == id ) ) continue;
+            result.Add( (id, names.GetValueOrDefault( id, "" )) );
+        }
+        return result;
+    }
+
     /// <summary>Action timeline keys that contain <paramref name="text"/>, for finding one.</summary>
     public IEnumerable<(string Key, uint Id)> Find( string text ) =>
         Timelines().Where( t => t.Key.Contains( text.Trim().ToLowerInvariant() ) ).Take( 50 ).Select( t => (t.Key, t.Value) );

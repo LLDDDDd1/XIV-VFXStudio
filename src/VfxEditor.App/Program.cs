@@ -224,6 +224,7 @@ internal static unsafe class Program {
     }
 
     private static void OpenDropped( string path ) {
+        if( Ui.DropOnLibrary( path ) ) return;
         if( path.EndsWith( ".pmp", StringComparison.OrdinalIgnoreCase ) ) Ui.OpenMod( path );
         else if( path.EndsWith( ".vfxproj", StringComparison.OrdinalIgnoreCase ) ) Ui.Projects.Open( path );
         else if( path.EndsWith( ".json", StringComparison.OrdinalIgnoreCase ) ) Ui.OpenSpec( path );

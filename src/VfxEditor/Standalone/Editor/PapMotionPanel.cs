@@ -79,6 +79,19 @@ namespace VfxEditor.Standalone.Editor {
             if( ImGui.IsItemHovered() ) Gui.SetTooltip( "把这个骨骼发到 Blender（需要 FFXIV VFX 插件）；在 Blender 里移动、添加骨骼后点“发送回编辑器”就会替换这里（Ctrl+B）¦Sends this skeleton to Blender (with the FFXIV VFX add-on); Send back there replaces it here (Ctrl+B)" );
         }
 
+        /// <summary>Above a model: send it to Blender, with what can and cannot come back.</summary>
+        public static void ModelButton() {
+            if( SendToBlender == null ) return;
+            ImGui.PushStyleColor( ImGuiCol.Button, new System.Numerics.Vector4( 0.91f, 0.48f, 0.13f, 1 ) );
+            ImGui.PushStyleColor( ImGuiCol.ButtonHovered, new System.Numerics.Vector4( 1f, 0.58f, 0.22f, 1 ) );
+            ImGui.PushStyleColor( ImGuiCol.Text, new System.Numerics.Vector4( 1, 1, 1, 1 ) );
+            if( Gui.Button( "发送到 Blender 编辑形状¦Edit the shape in Blender" ) ) SendToBlender();
+            ImGui.PopStyleColor( 3 );
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "把模型发到 Blender（需要 FFXIV VFX 插件 1.3+，人物模型带骨架）。在那里移动、雕刻顶点或改 UV，点“发送回编辑器”就写回这里（Ctrl+B）。新增或删除的顶点不会写回。¦Sends the model to Blender (FFXIV VFX add-on 1.3+, with the skeleton for characters). Move or sculpt vertices or change UVs, then Send back writes them here (Ctrl+B). Added or deleted vertices do not come back." );
+            ImGui.SameLine();
+            Gui.TextDisabled( "改完在模组库里写回模组¦Then write it into a mod from the mod browser" );
+        }
+
         /// <summary>Plays an animation in the editor's preview.</summary>
         public static Action<byte[], int, string> Preview;
 
@@ -182,6 +195,7 @@ namespace VfxEditor.Standalone.Editor {
                 FileBrowserManager.OpenFileDialog( "Select a File", "glTF{.glb,.gltf}", ( ok, path ) => {
                     if( ok ) Try( () => Edit( file, pap => { MotionGltf.Import( path, "", Race( file ), pap, index ); return index; } ), "已导入¦Imported" );
                 } );
+            MotionLayerPanel.Draw( item, index, Race( file ), Preview );
         }
 
         /// <summary>A bake asked for from the pose window: done once the animation is shown.</summary>

@@ -237,6 +237,23 @@ switch( command ) {
         Console.WriteLine( $"wrote {outPath} ({result.Png.Length} bytes)" );
         return 0;
     }
+    case "model" when rest.Count >= 3 && rest[0] == "export": {
+        // vfx model export <mdl path or game path> <out.glb>: the model for Blender, each vertex numbered
+        var data = FormatRegistry.ReadBytes( rest[1], out _ );
+        var modelGamePath = SkillReplace.GamePathOf( rest[1] ) ?? rest[1];
+        var (meshes, skinned) = ModelGltf.Export( data, modelGamePath, rest[2] );
+        Console.WriteLine( $"wrote {rest[2]}: {meshes} meshes{( skinned ? ", skinned to the race's skeleton" : "" )}" );
+        return 0;
+    }
+    case "model" when rest.Count >= 4 && rest[0] == "import": {
+        // vfx model import <mdl path or game path> <in.glb> <out.mdl>: the file's vertex places, normals and UVs written back
+        var data = FormatRegistry.ReadBytes( rest[1], out _ );
+        var result = ModelGltf.Import( rest[2], data );
+        Directory.CreateDirectory( Path.GetDirectoryName( Path.GetFullPath( rest[3] ) )! );
+        File.WriteAllBytes( rest[3], result.Data );
+        Console.WriteLine( $"wrote {rest[3]}: {result.Moved} vertices moved in {result.Meshes} meshes; {result.Ignored} vertices not from the model left out" + ( result.Skipped.Count > 0 ? $"; not written: {string.Join( ", ", result.Skipped )}" : "" ) );
+        return 0;
+    }
     case "model": {
         // vfx model <fbx|glb|gltf>: what the preview would use from a character model
         var model = VfxEditor.Standalone.Preview.CharacterModel.Load( argList[1], Flag( "--flip" ) );
@@ -356,6 +373,57 @@ switch( command ) {
     case "library": {
         // vfx library [--root dir] [list | install <pmp>]: Penumbra's mods; --root uses another folder (for trying things)
         if( Option( "--root" ) is { } root ) PenumbraLibrary.Override = Path.GetFullPath( root );
+        if( Option( "--backups" ) is { } backups ) ModFolder.BackupRoot = Path.GetFullPath( backups );
+        if( argList.Count > 2 && argList[1] == "mod" ) {
+            // vfx library mod <folder> [show | write <group/option or default> gamepath=file… [--multi] | remove <option> <gamepath> | check | clean | backups | restore <n>]
+            var folder = Path.GetFullPath( argList[2] );
+            var verb = argList.Count > 3 ? argList[3] : "show";
+            var words2 = argList.Skip( 4 ).ToList();
+            ModFolder.Option Pick( ModFolder.Layout l, string label ) => l.Options.FirstOrDefault( o => label == "default" ? o.IsDefault : $"{o.Group}/{o.Name}" == label ) ?? throw new ArgumentException( $"no option {label}" );
+            switch( verb ) {
+                case "show": {
+                    var layout = ModFolder.Read( folder );
+                    Console.WriteLine( $"{layout.Name}: {layout.Options.Count} options, {layout.Entries.Count} files, {layout.Unused.Count} unused, {layout.Missing.Count} missing" );
+                    foreach( var option in layout.Options ) {
+                        Console.WriteLine( $"  [{option.Type}] {( option.IsDefault ? "default" : $"{option.Group}/{option.Name}" )}" );
+                        foreach( var e in layout.In( option ) ) Console.WriteLine( $"      {e.GamePath} -> {e.Relative}" );
+                    }
+                    foreach( var u in layout.Unused ) Console.WriteLine( $"  unused {u}" );
+                    break;
+                }
+                case "write": {
+                    var target = words2[0];
+                    var multi = words2.Remove( "--multi" );
+                    var files = words2.Skip( 1 ).Select( pair => pair.Split( '=', 2 ) is [var g, var l] ? (g, File.ReadAllBytes( l )) : throw new ArgumentException( pair ) ).ToList();
+                    var (group, name) = target == "default" ? ("", "") : (target[..target.IndexOf( '/' )], target[( target.IndexOf( '/' ) + 1 )..]);
+                    Console.WriteLine( $"backup {ModFolder.Write( folder, group, name, files, multi ? "Multi" : "Single" )}" );
+                    break;
+                }
+                case "remove": {
+                    var layout = ModFolder.Read( folder );
+                    var option = Pick( layout, words2[0] );
+                    var entry = layout.In( option ).First( e => e.GamePath == words2[1] );
+                    Console.WriteLine( $"backup {ModFolder.Remove( folder, entry )}" );
+                    break;
+                }
+                case "check":
+                    foreach( var issue in ModFolder.Check( ModFolder.Read( folder ) ) ) Console.WriteLine( $"{( issue.Error ? "ERROR" : "warn " )} {issue.Path}: {issue.Message}" );
+                    break;
+                case "clean":
+                    Console.WriteLine( $"cleaned {ModFolder.CleanUp( folder )}" );
+                    break;
+                case "backups": {
+                    var i = 0;
+                    foreach( var b in ModFolder.Backups( folder ) ) Console.WriteLine( $"  {i++}: {b.Time:HH:mm:ss.fff} {b.Reason} ({b.Files} files)" );
+                    break;
+                }
+                case "restore":
+                    ModFolder.Restore( ModFolder.Backups( folder )[int.Parse( words2[0] )] );
+                    Console.WriteLine( "restored" );
+                    break;
+            }
+            return 0;
+        }
         if( argList.Count > 2 && argList[1] == "install" ) {
             var folder = PenumbraLibrary.Install( argList[2] );
             Console.WriteLine( $"installed into {folder}" );
@@ -460,6 +528,37 @@ switch( command ) {
         Console.WriteLine( motionResult.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
         return motionResult["ok"]!.GetValue<bool>() ? 0 : 2;
     }
+    case "layers": {
+        // vfx layers <pap> --clip name [--bone j_x] [--amp 1.5 | --turn x,y,z] [--range a-b] [--fade n] [--rest] --out new.pap
+        var layerPap = new PapEdit( FormatRegistry.ReadBytes( argList[1], out _ ), argList[1] );
+        var layerClip = layerPap.IndexOf( Option( "--clip" ) ?? layerPap.Clips[0].Name );
+        var layerRange = ( Option( "--range" ) ?? "0--1" ).Split( '-', 2 );
+        var layer = new MotionLayers.Layer {
+            Bone = Option( "--bone" ) ?? "", Start = int.Parse( layerRange[0] ), End = int.Parse( layerRange[1] ), Fade = int.Parse( Option( "--fade" ) ?? "5" ), FromAverage = !Flag( "--rest" ),
+        };
+        if( Option( "--turn" ) is { } turn ) {
+            var t = turn.Split( ',' ).Select( x => float.Parse( x, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray();
+            (layer.Kind, layer.Turn) = (MotionLayers.Kind.Offset, new System.Numerics.Vector3( t[0], t[1], t[2] ));
+        }
+        else (layer.Kind, layer.Amount) = (MotionLayers.Kind.Amplitude, float.Parse( Option( "--amp" ) ?? "1.5", System.Globalization.CultureInfo.InvariantCulture ));
+        var layerRace = layerPap.Code;
+        // How far the bone swings: the largest angle between two of its frames, before and after
+        float Swing( PapEdit pap ) {
+            var animation = pap.Animation( layerClip );
+            var skeleton = VfxEditor.Standalone.Preview.CharacterSetup.LoadSkeleton( layerRace, vanilla: true );
+            var track = Array.IndexOf( animation.Bones, skeleton.IndexOf( layer.Bone.Length > 0 ? layer.Bone : "j_kosi" ) );
+            if( track < 0 ) return float.NaN;
+            var frames = Enumerable.Range( 0, ( int )( animation.Duration * 30 ) + 1 ).Select( f => animation.Sample( f / 30f )[track].Rotation ).ToList();
+            return frames.SelectMany( a => frames.Select( b => 2 * MathF.Acos( Math.Min( 1, MathF.Abs( System.Numerics.Quaternion.Dot( a, b ) ) ) ) ) ).Max() * 180 / MathF.PI;
+        }
+        var swingBefore = Swing( layerPap );
+        var (layerFrames, layerSkipped) = MotionLayers.Apply( layerPap, layerClip, layerRace, [layer] );
+        var layerOut = Option( "--out" ) ?? throw new ArgumentException( "--out" );
+        File.WriteAllBytes( layerOut, layerPap.ToBytes() );
+        var reread = new PapEdit( File.ReadAllBytes( layerOut ), layerOut );
+        Console.WriteLine( $"{layer.Kind} on {( layer.Bone.Length > 0 ? layer.Bone : "every bone" )}: {layerFrames} frames written to {layerOut}; swing {swingBefore:F1}° -> {Swing( reread ):F1}°" + ( layerSkipped.Count > 0 ? $"; no track for {string.Join( ", ", layerSkipped )}" : "" ) );
+        return 0;
+    }
     case "spec": {
         // vfx spec <x.json> … [--out x.pmp|x.avfx] [--render x.png]: builds an effect from a description
         var (specOut, specRender, specOver) = (Option( "--out" ), Option( "--render" ), Flag( "--overwrite" ));
@@ -527,7 +626,7 @@ switch( command ) {
         return packed["ok"]!.GetValue<bool>() ? 0 : 2;
     }
     case "game": {
-        // vfx game status | recent | stop | clear | timelines <text> | play <kind> <target> | push <game path=file>… [--play kind --target X]
+        // vfx game status | recent | character | stop | clear | timelines <text> | play <kind> <target> | push <game path=file>… [--play kind --target X]
         var (playKind, playTarget) = (Option( "--play" ), Option( "--target" ));
         var words = argList.Skip( 1 ).ToList();
         JsonObject reply;
@@ -535,6 +634,7 @@ switch( command ) {
             reply = words.FirstOrDefault() switch {
                 "status" => GameBridge.Status(),
                 "recent" => GameBridge.Send( new JsonObject { ["command"] = "recent" } ),
+                "character" => GameBridge.Character(),
                 "stop" => GameBridge.Stop(),
                 "clear" => GameBridge.Send( new JsonObject { ["command"] = "clear" } ),
                 "timelines" when words.Count > 1 => GameBridge.Timelines( string.Join( " ", words.Skip( 1 ) ) ),
@@ -542,7 +642,7 @@ switch( command ) {
                 "push" when words.Count > 1 => GameBridge.Push( words.Skip( 1 ).Select( pair => pair.Split( '=', 2 ) is [var game, var local] && File.Exists( local )
                     ? new ModExport.Item( game.Trim().Replace( '\\', '/' ).ToLowerInvariant(), File.ReadAllBytes( local ) )
                     : throw new ArgumentException( $"expected <game path>=<local file>: {pair}" ) ).ToList(), playKind == null ? null : GameBridge.PlayRequest( playKind, playTarget ?? "" ) ),
-                _ => throw new ArgumentException( "vfx game status | recent | stop | clear | timelines <text> | play <effect|timeline|emote> <target> | push <game path=file>…" ),
+                _ => throw new ArgumentException( "vfx game status | recent | character | stop | clear | timelines <text> | play <effect|timeline|emote> <target> | push <game path=file>…" ),
             };
         }
         catch( Exception e ) when( e is ArgumentException or IOException or InvalidOperationException ) {

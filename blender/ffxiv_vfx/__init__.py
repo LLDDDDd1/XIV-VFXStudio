@@ -3,7 +3,7 @@
 bl_info = {
     "name": "FFXIV VFX",
     "author": "vfxedit",
-    "version": (1, 2, 0),
+    "version": (1, 3, 0),
     "blender": (4, 2, 0),
     "location": "3D View > Sidebar > FFXIV",
     "description": "Export meshes as FFXIV effects, and bring character animations in and out",
@@ -434,6 +434,19 @@ def from_editor(request):
                 other.objects.unlink(obj)
             collection.objects.link(obj)
         armature = next((o for o in made if o.type == "ARMATURE"), None)
+        if kind == "model":
+            # Each vertex carries its number in the model (_FFXIV_INDEX): move, sculpt and unwrap freely, but new
+            # vertices cannot go back into the game's model.
+            collection["ffxiv_link"], collection["ffxiv_folder"] = request.get("id", ""), os.path.dirname(path)
+            collection["ffxiv_from_editor"] = f"{kind}:{name}"
+            meshes = [o for o in made if o.type == "MESH" and "_FFXIV_INDEX" in o.data.attributes]
+            for obj in context.view_layer.objects:
+                obj.select_set(False)
+            for obj in meshes:
+                obj.select_set(True)
+            if meshes:
+                context.view_layer.objects.active = meshes[0]
+            return f"{name}: {len(meshes)} 个网格，{sum(len(o.data.vertices) for o in meshes)} 个顶点" + ("，带骨架" if armature else "")
         if armature is None:
             raise ValueError("文件里没有骨架 / no armature in the file")
         armature["ffxiv_link"], armature["ffxiv_kind"], armature["ffxiv_name"] = request.get("id", ""), kind, name
@@ -450,6 +463,37 @@ def from_editor(request):
     if collection is not None:
         collection["ffxiv_from_editor"] = f"{kind}:{name}"
     return message
+
+
+def linked_model(context):
+    """The model from the editor the selected object belongs to, or the only one there is."""
+    def is_model(c):
+        return str(c.get("ffxiv_from_editor", "")).startswith("model:") and c.get("ffxiv_link")
+    obj = context.object
+    if obj:
+        for c in obj.users_collection:
+            if is_model(c):
+                return c
+    found = [c for c in bpy.data.collections if is_model(c)]
+    return found[0] if len(found) == 1 and not (obj and obj.type == "ARMATURE" and obj.get("ffxiv_link")) else None
+
+
+def export_model(context, collection, path):
+    """A model's meshes (and the skeleton they follow) as glTF, with each vertex's number in the model."""
+    selected, active = list(context.selected_objects), context.view_layer.objects.active
+    try:
+        for obj in selected:
+            obj.select_set(False)
+        for obj in collection.all_objects:
+            if obj.type in ("MESH", "ARMATURE"):
+                obj.select_set(True)
+        bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_attributes=True, export_animations=False)
+    finally:
+        for obj in context.selected_objects:
+            obj.select_set(False)
+        for obj in selected:
+            obj.select_set(True)
+        context.view_layer.objects.active = active
 
 
 def linked_armature(context):
@@ -490,6 +534,12 @@ class FFXIV_OT_send_back(Reporting, bpy.types.Operator):
     bl_description = "Export what the editor sent (the selected armature's animation or skeleton, or the effect) and update it there"
 
     def work(self, context):
+        model = linked_model(context)
+        if model is not None:
+            folder = model.get("ffxiv_folder") or bpy.app.tempdir
+            path = os.path.join(folder if os.path.isdir(folder) else bpy.app.tempdir, "from_blender.glb")
+            export_model(context, model, path)
+            return bridge.send_to_editor("model", path, model["ffxiv_link"])
         armature = linked_armature(context)
         if armature is not None:
             kind = armature["ffxiv_kind"]
@@ -515,8 +565,10 @@ class FFXIV_PT_panel(bpy.types.Panel):
         box = layout.box()
         box.label(text="编辑器：已连接 / editor connected" if bridge.editor_connected() else "编辑器：未连接（Ctrl+B 从编辑器发送）/ editor not connected",
                   icon="LINKED" if bridge.editor_connected() else "UNLINKED")
-        armature = linked_armature(context)
-        if armature is not None:
+        armature, model = linked_armature(context), linked_model(context)
+        if model is not None:
+            box.label(text=f"模型: {model['ffxiv_from_editor'][6:]}", icon="MESH_DATA")
+        elif armature is not None:
             box.label(text=f"{'动作' if armature['ffxiv_kind'] == 'animation' else '骨骼'}: {armature.get('ffxiv_name', '')}", icon="ARMATURE_DATA")
         elif settings.link:
             box.label(text=f"特效: {settings.link_name}", icon="SHADERFX")

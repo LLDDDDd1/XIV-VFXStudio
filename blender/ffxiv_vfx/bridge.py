@@ -79,7 +79,7 @@ class _Handler(BaseHTTPRequestHandler):
         except (ValueError, AttributeError) as error:
             return self._reply(400, {"ok": False, "error": str(error)})
         wanted = ".json" if kind == "effect" else (".glb", ".gltf")
-        if kind not in ("effect", "animation", "skeleton") or not (isinstance(path, str) and path.lower().endswith(wanted) and os.path.isfile(path)):
+        if kind not in ("effect", "animation", "skeleton", "model") or not (isinstance(path, str) and path.lower().endswith(wanted) and os.path.isfile(path)):
             return self._reply(400, {"ok": False, "error": f"no such file: {path}"})
         job = {"request": request, "done": threading.Event(), "result": None}
         try:

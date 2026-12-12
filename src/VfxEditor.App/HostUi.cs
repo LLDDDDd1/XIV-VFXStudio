@@ -200,7 +200,7 @@ internal sealed unsafe class HostUi {
             } );
         }
         foreach( var (name, draw) in new (string, Action?)[] { ("Mods", Mods == null ? null : Mods.Draw), ("Export", Exports == null ? null : Exports.Draw), ("Replace", Replacing == null ? null : Replacing.Draw), ("Motions", Motions == null ? null : Motions.Draw),
-            ("Lights", Lights == null ? null : Lights.Draw), ("Pose", Pose == null ? null : Pose.Draw), ("Arrange", Arrange == null ? null : Arrange.Draw), ("Library", Library == null ? null : Library.Draw), ("Materials", Materials == null ? null : Materials.Draw), ("Outliner", Outliner == null ? null : Outliner.Draw), ("Graph", Graph == null ? null : Graph.Draw),
+            ("Lights", Lights == null ? null : Lights.Draw), ("Pose", Pose == null ? null : Pose.Draw), ("Arrange", Arrange == null ? null : Arrange.Draw), ("Library", Library == null ? null : Library.Draw), ("Character", Character == null ? null : Character.Draw), ("Materials", Materials == null ? null : Materials.Draw), ("Outliner", Outliner == null ? null : Outliner.Draw), ("Graph", Graph == null ? null : Graph.Draw),
             ("Timeline", Timeline == null ? null : Timeline.Draw), ("Curves", Curves == null ? null : Curves.Draw), ("Presets", Presets == null ? null : Presets.Draw) } ) if( draw != null ) Safely.Draw( name, draw );
         WatchSpec();
         Blender?.Work();
@@ -255,7 +255,13 @@ internal sealed unsafe class HostUi {
     private ArrangeWindow Arrange;
     private PenumbraWindow Library;
 
-    public void OpenLibrary() => ( Library ??= new( Hwnd, OpenMod, () => ( Exports ??= new( Hwnd ) ).Changed() ) ).Open();
+    public void OpenLibrary() => ( Library ??= new( Hwnd, OpenMod, () => ( Exports ??= new( Hwnd ) ).Changed(), OpenModFile ) ).Open();
+
+    /// <summary>A file dropped on a row of the mod browser replaces that file in the mod.</summary>
+    public bool DropOnLibrary( string path ) => Library?.TakeDrop( path ) == true;
+
+    private GameCharacterWindow Character;
+    public void OpenCharacter() => ( Character ??= new( path => OpenGameFile( path ), OpenModFile ) ).Open();
 
     public void OpenArrange( bool toggle = false ) {
         Arrange ??= new( Preview ) {
@@ -379,6 +385,7 @@ internal sealed unsafe class HostUi {
             var shown = Gui.ShownEditor;
             if( shown != null && shown.Group == ( object? )Plugin.PapManager ) SendFile( shown, "animation" );
             else if( shown != null && shown.Group == ( object? )Plugin.SklbManager ) SendFile( shown, "skeleton" );
+            else if( shown != null && shown.Group == ( object? )Plugin.MdlManager ) SendFile( shown, "model" );
             else SendEffect();
         }
         catch( Exception e ) {
@@ -413,7 +420,7 @@ internal sealed unsafe class HostUi {
         var source = ( ( JsonObject )( ( dynamic )document ).AutomationSummary() )["source"]?.ToString() ?? "";
         // Where it is in the game, which tells the race (and so the character and skeleton) of an animation.
         var gamePath = File.Exists( source ) ? SkillReplace.GamePathOf( source ) ?? Path.GetFileName( source ) : source;
-        if( string.IsNullOrWhiteSpace( gamePath ) ) gamePath = kind == "animation" ? "animation.pap" : "skeleton.sklb";
+        if( string.IsNullOrWhiteSpace( gamePath ) ) gamePath = kind switch { "animation" => "animation.pap", "model" => "model.mdl", _ => "skeleton.sklb" };
         var link = $"{kind}{++SentCount}";
         var folder = Path.Combine( Path.GetTempPath(), "ffxiv-vfx-bridge", link );
         var copy = Path.Combine( folder, gamePath.Replace( '/', Path.DirectorySeparatorChar ) );
@@ -431,10 +438,14 @@ internal sealed unsafe class HostUi {
             result = Session.ExportAnimation( copy, clip, glb, true );
             clip = result["data"]?["clip"]?.ToString() ?? clip;
         }
+        else if( kind == "model" ) {
+            var (meshes, skinned) = global::VfxEditor.Standalone.Core.ModelGltf.Export( file.ToBytes(), gamePath, glb );
+            result = new JsonObject { ["ok"] = true, ["data"] = new JsonObject { ["meshes"] = meshes, ["skinned"] = skinned } };
+        }
         else result = Session.ExportSkeleton( copy, glb, true );
         if( result["ok"]?.GetValue<bool>() != true ) throw new ArgumentException( result["error"]?["message"]?.ToString() ?? "导出失败 / failed" );
         Sent[link] = (document, kind, copy, clip);
-        Notify( kind == "animation" ? $"正在发送动作 {clip} 到 Blender…" : "正在发送骨骼到 Blender…" );
+        Notify( kind switch { "animation" => $"正在发送动作 {clip} 到 Blender…", "model" => "正在发送模型到 Blender…（可以移动、雕刻顶点和改 UV；新增的顶点不会写回）", _ => "正在发送骨骼到 Blender…" } );
         Blender!.Send( kind, glb, link, kind == "animation" ? $"{Path.GetFileNameWithoutExtension( gamePath )} {clip}" : Path.GetFileNameWithoutExtension( gamePath ), Notify );
     }
 
@@ -547,6 +558,14 @@ internal sealed unsafe class HostUi {
             }
             if( back["id"]?.ToString() is not { } link || !Sent.TryGetValue( link, out var sent ) || sent.Kind != kind )
                 throw new ArgumentException( "编辑器里找不到它是从哪个文件发出的，请从编辑器重新发送 / not sent from this editor: send it again" );
+            if( kind == "model" ) {
+                var written = global::VfxEditor.Standalone.Core.ModelGltf.Import( path, File.ReadAllBytes( sent.Source ) );
+                if( !( bool )( ( dynamic )sent.Document ).Load( written.Data ) ) throw new ArgumentException( "读不了写回后的模型 / could not read the model written back" );
+                File.WriteAllBytes( sent.Source, written.Data );
+                Notify( $"已从 Blender 更新模型：移动了 {written.Moved} 个顶点" + ( written.Ignored > 0 ? $"，{written.Ignored} 个新顶点无法写回（只能改已有的顶点）" : "" )
+                    + ( written.Skipped.Count > 0 ? $"，没写入：{string.Join( "、", written.Skipped )}" : "" ) );
+                return;
+            }
             var output = Path.Combine( Path.GetDirectoryName( sent.Source )!, "back" + Path.GetExtension( sent.Source ) );
             var result = kind == "animation" ? Session.ImportAnimation( sent.Source, sent.Clip, path, null, output, false, true ) : Session.ImportSkeleton( sent.Source, path, output, true );
             if( result["ok"]?.GetValue<bool>() != true ) throw new ArgumentException( result["error"]?["message"]?.ToString() ?? "导入失败 / failed" );
@@ -653,11 +672,12 @@ internal sealed unsafe class HostUi {
             if( Gui.MenuItem( "打开本地文件…¦Open local file", "Ctrl+O" ) ) OpenLocalFileDialog();
             if( Gui.MenuItem( "打开游戏文件…¦Open game file", "Ctrl+G", false, GamePath != null ) ) OpenGameDialog = true;
             if( Gui.MenuItem( "Penumbra 模组库…¦Penumbra mods…" ) ) OpenLibrary();
+            if( Gui.MenuItem( "游戏里的角色…¦Character in the game…" ) ) OpenCharacter();
             if( Gui.MenuItem( "打开特效模组…¦Open effect mod" ) && NativeDialogs.OpenFile( Hwnd, "Penumbra 模组¦Penumbra mod", "*.pmp" ) is { } modPath ) {
                 try { OpenMod( modPath ); }
                 catch( Exception e ) { Notify( e.Message ); }
             }
-            if( Gui.MenuItem( Blender?.Connected == true ? "发送到 Blender（已连接）¦Send to Blender (connected)" : "发送到 Blender（未连接）¦Send to Blender (not connected)", "Ctrl+B", false, Preview?.Selection.File != null && Blender != null ) ) SendToBlender();
+            if( Gui.MenuItem( Blender?.Connected == true ? "发送到 Blender（已连接）¦Send to Blender (connected)" : "发送到 Blender（未连接）¦Send to Blender (not connected)", "Ctrl+B", false, Blender != null && ( Preview?.Selection.File != null || Gui.ShownEditor?.Group is { } g && ( g == ( object? )Plugin.MdlManager || g == ( object? )Plugin.PapManager || g == ( object? )Plugin.SklbManager ) ) ) ) SendToBlender();
             if( Gui.MenuItem( "打开特效描述（Blender）…¦Open effect description", "", false, GamePath != null ) && NativeDialogs.OpenFile( Hwnd, "特效描述¦Effect description", "*.json" ) is { } specPath ) OpenSpec( specPath );
             ImGui.Separator();
             Projects.DrawMenu();

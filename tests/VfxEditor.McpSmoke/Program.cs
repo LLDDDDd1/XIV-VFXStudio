@@ -10,6 +10,10 @@ const string Param = "Main.ClipBoxSizeX.Value";
 var output = Path.Combine( Path.GetTempPath(), "vfx-mcp-smoke", "o_fire0001_o.avfx" );
 if( File.Exists( output ) ) File.Delete( output );
 
+// The game bridge is checked against a stand-in on a pipe of its own: a game that is running is left alone
+var pipe = $"ffxiv-vfx-bridge-test-{Environment.ProcessId}";
+Environment.SetEnvironmentVariable( "FFXIV_VFX_PIPE", pipe );
+
 var failures = 0;
 void Check( bool condition, string what ) {
     Console.WriteLine( $"{( condition ? "PASS" : "FAIL" )}  {what}" );
@@ -190,7 +194,7 @@ JsonObject? received = null;
 using( new VfxStudio.BridgeServer( request => {
     received = request;
     return Task.FromResult( new JsonObject { ["ok"] = true, ["loaded"] = new JsonArray() } );
-} ) ) {
+}, pipe ) ) {
     var pushed = await Call( "vfx_push_to_game", [] );
     var sentFile = received?["files"]?[GamePath]?.ToString();
     Check( pushed["ok"]!.GetValue<bool>() && sentFile != null && File.ReadAllBytes( sentFile ).AsSpan().SequenceEqual( File.ReadAllBytes( output ) ), $"vfx_push_to_game hands the edited file over ({pushed["error"]})" );

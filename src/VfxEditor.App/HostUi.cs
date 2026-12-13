@@ -106,7 +106,7 @@ internal sealed unsafe class HostUi {
         if( Preview == null ) return;
         Preview.IsOpen = true;
         ( Outliner ??= new( Preview.Selection ) { Instead = Preview.PhysicsPanel } ).IsOpen = true;
-        OpenGraph();
+        // The node graph no longer opens by itself: Tab or Interface > Node graph opens it
         (Playback.ShowTimeline, Playback.ShowCurves) = (ShowTimeline, ShowCurves);
         var chosen = Preview.Selection;
         Playback.Stopwatches = node => Stopwatches.Draw( node, chosen );
@@ -128,8 +128,17 @@ internal sealed unsafe class HostUi {
     /// The effect's own panels (node graph, timeline, curves, presets) are there only while the effect editor is in front:
     /// with the skeleton, physics or sound editors they are put away, and come back as they were with the effect.
     /// </summary>
+    private bool PapInFront;
+
     private void FollowEditor() {
         if( !Gui.Modern || Preview == null || Gui.ShownEditor is not { } shown ) return;
+        // An animation in front: the pose studio opens as a tab beside the outliner
+        var pap = shown.Group == ( object? )Plugin.PapManager;
+        if( pap && !PapInFront ) {
+            if( Pose?.IsOpen != true ) Gui.Redock.Add( PoseWindow.Title );
+            OpenPose();
+        }
+        PapInFront = pap;
         var effect = shown.Group == ( object? )Plugin.AvfxManager;
         if( effect == EffectInFront ) return;
         EffectInFront = effect;
@@ -139,7 +148,9 @@ internal sealed unsafe class HostUi {
             if( Timeline != null ) Timeline.IsOpen = false;
             if( Curves != null ) Curves.IsOpen = false;
             if( Presets != null ) Presets.IsOpen = false;
-            if( Arrange != null ) Arrange.IsOpen = false;
+            // The skill's arrangement belongs with the skill timeline and animation editors too (moving a bar there opens the TMB editor)
+            var skill = shown.Group == ( object? )Plugin.TmbManager || pap;
+            if( Arrange != null && !skill ) Arrange.IsOpen = false;
         }
         else {
             if( Graph != null ) Graph.IsOpen = Parked.Graph;
@@ -199,7 +210,7 @@ internal sealed unsafe class HostUi {
                 FrameProfile.Time( "  preview: draw", Preview.Draw );
             } );
         }
-        foreach( var (name, draw) in new (string, Action?)[] { ("Mods", Mods == null ? null : Mods.Draw), ("Export", Exports == null ? null : Exports.Draw), ("Replace", Replacing == null ? null : Replacing.Draw), ("Motions", Motions == null ? null : Motions.Draw),
+        foreach( var (name, draw) in new (string, Action?)[] { ("Mods", Mods == null ? null : Mods.Draw), ("Export", Exports == null ? null : Exports.Draw), ("Replace", Replacing == null ? null : Replacing.Draw), ("Motions", Motions == null ? null : Motions.Draw), ("Texture", Textures == null ? null : Textures.Draw),
             ("Lights", Lights == null ? null : Lights.Draw), ("Pose", Pose == null ? null : Pose.Draw), ("Arrange", Arrange == null ? null : Arrange.Draw), ("Library", Library == null ? null : Library.Draw), ("Character", Character == null ? null : Character.Draw), ("Materials", Materials == null ? null : Materials.Draw), ("Outliner", Outliner == null ? null : Outliner.Draw), ("Graph", Graph == null ? null : Graph.Draw),
             ("Timeline", Timeline == null ? null : Timeline.Draw), ("Curves", Curves == null ? null : Curves.Draw), ("Presets", Presets == null ? null : Presets.Draw) } ) if( draw != null ) Safely.Draw( name, draw );
         WatchSpec();
@@ -239,7 +250,6 @@ internal sealed unsafe class HostUi {
         get => new() { ["preview"] = Preview?.View, ["graph"] = Graph?.IsOpen == true, ["outliner"] = Outliner?.IsOpen == true, ["description"] = string.Join( ";", Specs.Keys ) };
         set {
             if( value["preview"] is JsonObject preview && Preview != null ) Preview.View = preview;
-            if( value["graph"]?.GetValue<bool>() == true ) OpenGraph();
             if( value["outliner"]?.GetValue<bool>() == true && Outliner?.IsOpen != true ) ToggleOutliner();
             Specs.Clear();
             foreach( var spec in ( value["description"]?.ToString() ?? "" ).Split( ';' ).Where( File.Exists ) ) Specs[spec] = (File.GetLastWriteTimeUtc( spec ), "");
@@ -250,6 +260,12 @@ internal sealed unsafe class HostUi {
 
     private SkillReplaceWindow Replacing;
     private MotionWindow Motions;
+    private TexViewer? Textures;
+
+    /// <summary>A .tex / .atex shown by itself (game path or file).</summary>
+    public void OpenTexture( string path ) => ( Textures ??= new( Hwnd ) ).Open( path );
+
+    public static bool IsTexture( string path ) => path.EndsWith( ".tex", StringComparison.OrdinalIgnoreCase ) || path.EndsWith( ".atex", StringComparison.OrdinalIgnoreCase );
     private LightWindow Lights;
     private PoseWindow Pose;
     private ArrangeWindow Arrange;
@@ -275,10 +291,15 @@ internal sealed unsafe class HostUi {
         if( Arrange.IsOpen ) Gui.ToFront( ArrangeWindow.Title );
     }
 
-    public void OpenPose( string? file ) {
+    public void OpenPose( string? file, string? bone = null, bool timeline = false, bool curves = false, string? card = null ) {
         OpenPose();
+        Pose.ShowCard = card;
         Pose.Pending = file;
+        if( bone != null ) Pose.Choose( bone, false );
+        if( timeline ) Pose.ShowTimeline( curves );
     }
+
+    public void PoseFrame( int frame ) { if( Pose != null ) Pose.PendingFrame = frame; }
 
     public void OpenPose( bool toggle = false ) {
         Pose ??= new( Preview, Hwnd );
@@ -709,6 +730,7 @@ internal sealed unsafe class HostUi {
             if( Preview != null && Gui.MenuItem( "技能排布¦Skill arrangement", "", Arrange?.IsOpen == true ) ) OpenArrange( toggle: true );
             if( Preview != null && Gui.MenuItem( "素材库…¦Material library…", "", Materials?.IsOpen == true ) ) OpenMaterials();
             if( GamePath != null && Gui.MenuItem( "角色动作¦Animations" ) ) OpenMotions();
+            if( Gui.MenuItem( "查看贴图…¦View a texture…" ) ) OpenTexture( "" );
             if( GamePath != null && Gui.MenuItem( "技能替换¦Replace skill" ) ) OpenReplace();
             if( Gui.MenuItem( "节点库¦Library" ) ) Plugin.LibraryManager?.Show();
             if( Preview != null && Gui.MenuItem( "实时预览¦Live preview", "", Preview.IsOpen ) ) Preview.IsOpen = !Preview.IsOpen;
@@ -839,6 +861,7 @@ internal sealed unsafe class HostUi {
     }
 
     public void OpenGameFile( string gamePath, bool newTab = false ) {
+        if( IsTexture( gamePath ) ) { OpenTexture( gamePath ); return; }
         if( EffectMod.Resolve( gamePath ) is { } modFile ) {
             OpenLocalFile( modFile, newTab );
             Notify( $"已打开 {gamePath}（替换后的）¦Opened {gamePath} (replaced)" );

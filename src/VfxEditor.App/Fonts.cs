@@ -124,7 +124,7 @@ internal static unsafe class Style {
         Set( Grey( 0.52f ), ImGuiCol.TextDisabled );
         Set( Grey( 0.19f ), ImGuiCol.WindowBg );
         Set( Grey( 0, 0 ), ImGuiCol.ChildBg );
-        Set( Grey( 0.13f, 0.99f ), ImGuiCol.PopupBg );
+        Set( Grey( 0.23f, 0.99f ), ImGuiCol.PopupBg ); // lighter than the fields (0.13), so sliders and boxes in menus show
         Set( Grey( 0.10f ), ImGuiCol.MenuBarBg, ImGuiCol.TitleBg, ImGuiCol.TitleBgActive, ImGuiCol.TitleBgCollapsed, ImGuiCol.DockingEmptyBg, ImGuiCol.Separator );
         Set( Grey( 0.30f, 0.6f ), ImGuiCol.Border );
         Set( Grey( 0.13f ), ImGuiCol.FrameBg );

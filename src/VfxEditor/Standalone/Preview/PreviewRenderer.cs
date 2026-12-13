@@ -36,9 +36,62 @@ namespace VfxEditor.Standalone.Preview {
 
         public NVector3 Eye => Target + new NVector3( MathF.Cos( Pitch ) * MathF.Sin( Yaw ), MathF.Sin( Pitch ), MathF.Cos( Pitch ) * MathF.Cos( Yaw ) ) * Distance;
         public NMatrix View => NMatrix.CreateLookAt( Eye, Target, NVector3.UnitY );
-        public NMatrix Projection( float aspect ) => NMatrix.CreatePerspectiveFieldOfView( Fov, aspect, 0.05f, 1000f );
+        /// <summary>Flat (orthographic) view, as Blender's numpad 5: sizes do not shrink with distance.</summary>
+        public bool Orthographic;
+        /// <summary>Set flat by a front / side / top view; turning the view by hand makes it deep again (Blender's auto perspective).</summary>
+        public bool FlatByView;
+
+        /// <summary>How tall the flat view is: what the deep one shows at the target.</summary>
+        public float FlatHeight => 2 * Distance * MathF.Tan( Fov / 2 );
+
+        public NMatrix Projection( float aspect ) => Orthographic
+            ? NMatrix.CreateOrthographic( FlatHeight * aspect, FlatHeight, -500f, 1000f )
+            : NMatrix.CreatePerspectiveFieldOfView( Fov, aspect, 0.05f, 1000f );
+
+        /// <summary>How far one pixel of a view <paramref name="pixelsHigh"/> tall reaches, at <paramref name="at"/>.</summary>
+        public float PerPixel( NVector3 at, float pixelsHigh ) =>
+            ( Orthographic ? FlatHeight : 2 * MathF.Max( 0.05f, NVector3.Distance( Eye, at ) ) * MathF.Tan( Fov / 2 ) ) / pixelsHigh;
+
+        /// <summary>The ray under a point of the view (x, y in -1..1, up positive) for a view-projection.</summary>
+        public (NVector3 From, NVector3 Direction) Ray( System.Numerics.Vector2 flat, NMatrix viewProjection ) {
+            if( !NMatrix.Invert( viewProjection, out var back ) ) return (Eye, NVector3.Normalize( Target - Eye ));
+            NVector3 At( float z ) { var p = System.Numerics.Vector4.Transform( new System.Numerics.Vector4( flat, z, 1 ), back ); return new NVector3( p.X, p.Y, p.Z ) / p.W; }
+            if( !Orthographic ) return (Eye, NVector3.Normalize( At( 0.9f ) - Eye ));
+            var near = At( 0 );
+            return (near, NVector3.Normalize( At( 1 ) - near ));
+        }
+
+        /// <summary>A saved view to come back to.</summary>
+        public sealed record Bookmark( string Name, NVector3 Target, float Yaw, float Pitch, float Distance, bool Orthographic );
+
+        public Bookmark Mark( string name ) => new( name, Target, Yaw, Pitch, Distance, Orthographic );
+
+        private (Bookmark From, Bookmark To, float Time)? Moving;
+
+        /// <summary>Goes to a saved view, smoothly over a third of a second.</summary>
+        public void GoTo( Bookmark to ) {
+            Moving = (Mark( "" ), to, 0);
+            Orthographic = to.Orthographic;
+            FlatByView = false;
+        }
+
+        /// <summary>Moves on towards the view it is going to.</summary>
+        public void Update( float seconds ) {
+            if( Moving is not { } move ) return;
+            var t = Math.Min( 1, move.Time + seconds / 0.33f );
+            var e = t * t * ( 3 - 2 * t );
+            var turn = move.To.Yaw - move.From.Yaw;
+            turn = MathF.IEEERemainder( turn, MathF.Tau ); // the short way round
+            Target = NVector3.Lerp( move.From.Target, move.To.Target, e );
+            Yaw = move.From.Yaw + turn * e;
+            Pitch = move.From.Pitch + ( move.To.Pitch - move.From.Pitch ) * e;
+            Distance = move.From.Distance + ( move.To.Distance - move.From.Distance ) * e;
+            Moving = t >= 1 ? null : move with { Time = t };
+        }
 
         public void Orbit( float dx, float dy ) {
+            Moving = null;
+            if( FlatByView ) Orthographic = FlatByView = false;
             Yaw -= dx * 0.008f;
             Pitch = Math.Clamp( Pitch + dy * 0.008f, -1.5f, 1.5f );
         }
@@ -302,11 +355,21 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
         public Texture2D OutputTexture => ColorTexture;
         public System.Numerics.Vector4 Background = new( 0.11f, 0.115f, 0.13f, 1f );
         public bool ShowGrid = true;
-        public bool ShowGround;
+        public bool ShowGround = true; // the preview shows its ground from the start
         /// <summary>Models drawn with their materials' colour textures.</summary>
         public bool ShowTextures = true;
         public System.Numerics.Vector4 GroundColor = new( 0.32f, 0.3f, 0.27f, 1f );
+        /// <summary>
+        /// The ground hides what is under it, as the game's terrain does: effects that test depth vanish below it and
+        /// soft ones fade where they meet it. Works with the ground shown or not.
+        /// </summary>
+        public bool GroundOccludes = true;
+        /// <summary>How high the ground is, in metres (the character stands at 0).</summary>
+        public float GroundHeight;
+        /// <summary>Particles drawn last frame that the ground hides (below it, with depth testing), by node.</summary>
+        public readonly Dictionary<VfxEditor.AvfxFormat.AvfxNode, int> BelowGround = new( ReferenceEqualityComparer.Instance );
         public bool ShowCharacters = true;
+        private PreviewScene EmptyScene;
         /// <summary>Lets effects shake the camera and blur the picture.</summary>
         public bool ShowCamera = true;
         public bool ShowBindPoints = false;
@@ -515,11 +578,14 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             Ctx.Rasterizer.State = Raster;
 
             scene?.Refresh();
-            if( ShowGround ) DrawGround( viewProj );
+            if( ShowGround || GroundOccludes ) DrawGround( viewProj );
             if( ShowGrid ) DrawGrid( viewProj );
+            BelowGround.Clear();
             var lights = runtimes.SelectMany( r => r.Lights() ).OrderByDescending( l => l.Color.Length() ).Take( MaxLights ).ToList();
             var characters = FrameProfile.Now;
-            if( ShowCharacters && scene != null ) DrawCharacters( viewProj, scene, lights );
+            // Models put in the scene (a model file being looked at) show even with no effect open
+            var drawn = scene ?? ( SceneProps.All.Count > 0 ? ( EmptyScene ??= new PreviewScene() ) : null );
+            if( ShowCharacters && drawn != null ) DrawCharacters( viewProj, drawn, lights );
             FrameProfile.Add( "      characters", characters );
             var around = Pack( lights );
             Ctx.UpdateSubresource( ref around, LightBuffer );
@@ -611,13 +677,17 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             return [.. seen.OrderByDescending( s => s.Much ).Select( s => s.Node )];
         }
 
-        /// <summary>A plain floor of one colour, 40 m across, under the grid.</summary>
+        /// <summary>
+        /// A plain floor of one colour, 200 m across, under the grid. Hiding what is under it, it writes depth (even unseen);
+        /// it sits 2 mm low so a decal lying at its height still shows, as the game lifts them.
+        /// </summary>
         private void DrawGround( NMatrix viewProj ) {
             Vertices.Clear();
-            var c = new NVector4( GroundColor.X, GroundColor.Y, GroundColor.Z, GroundColor.W );
-            NVector3 a = new( -20, -0.002f, -20 ), b = new( 20, -0.002f, -20 ), d = new( 20, -0.002f, 20 ), e = new( -20, -0.002f, 20 );
+            var c = new NVector4( GroundColor.X, GroundColor.Y, GroundColor.Z, ShowGround ? GroundColor.W : 0 );
+            var y = GroundHeight - 0.002f;
+            NVector3 a = new( -100, y, -100 ), b = new( 100, y, -100 ), d = new( 100, y, 100 ), e = new( -100, y, 100 );
             foreach( var at in new[] { a, b, d, a, d, e } ) Vertices.Add( new( at, default, c ) );
-            Draw( viewProj, PrimitiveTopology.TriangleList, Blends[DrawMode.Blend], DepthRead );
+            Draw( viewProj, PrimitiveTopology.TriangleList, Blends[DrawMode.Blend], GroundOccludes ? DepthReadWrite : DepthRead );
         }
 
         private void DrawGrid( NMatrix viewProj ) {
@@ -626,8 +696,8 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             var major = new NVector4( 1, 1, 1, 0.16f );
             for( var i = -10; i <= 10; i++ ) {
                 var c = i % 5 == 0 ? major : minor;
-                Vertices.Add( new( new( i, 0, -10 ), default, c ) ); Vertices.Add( new( new( i, 0, 10 ), default, c ) );
-                Vertices.Add( new( new( -10, 0, i ), default, c ) ); Vertices.Add( new( new( 10, 0, i ), default, c ) );
+                Vertices.Add( new( new( i, GroundHeight, -10 ), default, c ) ); Vertices.Add( new( new( i, GroundHeight, 10 ), default, c ) );
+                Vertices.Add( new( new( -10, GroundHeight, i ), default, c ) ); Vertices.Add( new( new( 10, GroundHeight, i ), default, c ) );
             }
             // Axes: X red, Y green, Z blue (1 m) and a 1.7 m character-height marker.
             void Axis( NVector3 a, NVector3 b, NVector4 col ) { Vertices.Add( new( a, default, col ) ); Vertices.Add( new( b, default, col ) ); }
@@ -651,6 +721,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             foreach( var p in runtime.Particles ) {
                 if( p.Color.W <= 0.001f || Only != null && p.Node != Only ) continue;
                 if( !IsSupported( p ) ) { Skipped[p.Kind] = Skipped.GetValueOrDefault( p.Kind ) + 1; continue; }
+                if( GroundOccludes && p.DepthTest && Only == null && p.Position.Y < GroundHeight - 0.01f ) BelowGround[p.Node] = BelowGround.GetValueOrDefault( p.Node ) + 1;
                 visible.Add( p );
             }
             visible = visible.OrderBy( p => p.Priority ).ThenByDescending( p => NVector3.DistanceSquared( p.Position, eye ) ).ToList();
@@ -963,11 +1034,13 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             var meshes = new[] { scene.Caster, scene.Target }.Where( a => a.Model != null && !Stage.HideActors ).Select( a => (Actor: a, a.Model, Bones: a.Model.SkinMatrices( a.Pose, weapons: a == scene.Caster )) )
                 .Concat( scene.Props.Select( p => (scene.Caster, p.Model, p.Bones) ) );
             if( Stage.Current is { } stage ) meshes = meshes.Append( (scene.Caster, stage.Model, stage.Bones) );
-            foreach( var (actor, model, bones) in meshes ) {
+            NMatrix Placed( ActorRig actor ) => NMatrix.CreateFromQuaternion( actor.Rotation ) * NMatrix.CreateTranslation( actor.Position );
+            var placed = meshes.Select( m => (m.Model, m.Bones, World: Placed( m.Item1 )) )
+                .Concat( SceneProps.All.Where( p => p.Visible ).Select( p => (p.Model, p.Bones, World: p.OnCharacter ? p.World * Placed( scene.Caster ) : p.World) ) ).ToList();
+            foreach( var (model, bones, world) in placed ) {
                 if( model.Triangles.Count == 0 ) continue;
                 var buffer = MeshBuffer( model );
                 UploadBones( bones );
-                var world = NMatrix.CreateFromQuaternion( actor.Rotation ) * NMatrix.CreateTranslation( actor.Position );
                 var constants = new Constants { ViewProjection = world * viewProj };
                 Ctx.UpdateSubresource( ref constants, ConstantBuffer );
                 var textured = ShowTextures && model.Uvs.Count == model.Triangles.Count && model.Parts.Any( p => p.Texture != null );

@@ -56,6 +56,12 @@ namespace VfxEditor.Standalone.Core {
 
         public static JsonObject Stop() => Send( new JsonObject { ["command"] = "stop" } );
 
+        /// <summary>
+        /// Puts a pose (a Brio .pose as text) on the character in the game's group pose, through Brio there; with
+        /// <paramref name="release"/> the character is let go again (Brio's pose reset).
+        /// </summary>
+        public static JsonObject Pose( string json, bool release = false ) => Send( new JsonObject { ["command"] = "pose", ["json"] = json, ["release"] = release } );
+
         public static JsonObject Status() => Send( new JsonObject { ["command"] = "status" } );
 
         /// <summary>What the character is made of right now (models, materials, textures… each game path and the file it really is) and the animations it plays.</summary>

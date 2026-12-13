@@ -315,11 +315,13 @@ internal sealed class PenumbraWindow( nint owner, Action<string> openMod, Func<L
         var height = ImGui.GetFrameHeight();
         ImGui.PushID( $"{entry.Option.Json}{entry.Option.Index}{entry.GamePath}" );
         var width = ImGui.GetContentRegionAvail().X;
-        ImGui.InvisibleButton( "##row", new Vector2( width - 100 * S, height ) );
+        ImGui.InvisibleButton( "##row", new Vector2( width - 130 * S, height ) );
         var hovered = ImGui.IsItemHovered();
         if( hovered ) (Hovered, HoveredFrame) = (entry, ImGui.GetFrameCount());
         if( ImGui.IsItemClicked() && !missing ) Edit( entry );
-        if( hovered ) Gui.SetTooltip( $"{entry.GamePath}\n{entry.Relative}\n\n{Gui.T( missing ? "文件不在模组里¦The file is not in the mod" : "点击编辑；拖一个文件到这里替换它¦Click to edit; drop a file here to replace it" )}" );
+        var tip = $"{entry.GamePath}\n{entry.Relative}\n\n{Gui.T( missing ? "文件不在模组里¦The file is not in the mod" : "点击编辑；拖一个文件到这里替换它¦Click to edit; drop a file here to replace it" )}";
+        if( hovered && !missing && TexThumbs.IsTexture( entry.GamePath ) ) TexThumbs.Tooltip( Path.Combine( Chosen!.Folder, entry.Relative ), tip );
+        else if( hovered ) Gui.SetTooltip( tip );
         var draw = ImGui.GetWindowDrawList();
         if( hovered ) draw.AddRectFilled( at, at + new Vector2( width, height ), ImGui.GetColorU32( new Vector4( 1, 1, 1, 0.06f ) ), 4 * S );
         var y = at.Y + ( height - ImGui.GetTextLineHeight() ) / 2;
@@ -328,6 +330,11 @@ internal sealed class PenumbraWindow( nint owner, Action<string> openMod, Func<L
         draw.AddText( new Vector2( at.X + 30 * S, y ), ImGui.GetColorU32( missing ? Modern.Red : new Vector4( 0.92f, 0.93f, 0.95f, 1 ) ), name );
         var folder = Path.GetDirectoryName( entry.GamePath )?.Replace( '\\', '/' ) ?? "";
         draw.AddText( new Vector2( at.X + 40 * S + ImGui.CalcTextSize( name ).X, y ), ImGui.GetColorU32( ImGuiCol.TextDisabled ), folder );
+        ImGui.SameLine();
+        if( entry.GamePath.EndsWith( ".mdl", StringComparison.OrdinalIgnoreCase ) ) {
+            if( Modern.Icon( FontAwesomeIcon.Cube, "放进预览画面（场景模型）¦Put it in the preview (scene model)", "prop", Modern.Green ) && !missing ) PutInPreview( entry );
+        }
+        else ImGui.Dummy( new Vector2( ImGui.GetFrameHeight() ) );
         ImGui.SameLine();
         if( Modern.Icon( FontAwesomeIcon.Edit, "在编辑器里打开¦Open in its editor", "edit" ) && !missing ) Edit( entry );
         ImGui.SameLine();
@@ -360,6 +367,19 @@ internal sealed class PenumbraWindow( nint owner, Action<string> openMod, Func<L
             OpenedFrom[entry.GamePath] = entry.Option;
             (TargetKind, TargetOption) = entry.Option.IsDefault ? (0, null) : (1, entry.Option);
             openFile( copy, entry.GamePath );
+        }
+        catch( Exception e ) { Say( e.Message, true ); }
+    }
+
+    private void PutInPreview( ModFolder.Entry entry ) {
+        try {
+            // A copy where the game path is, so its materials are found beside it
+            var copy = Path.Combine( Path.GetTempPath(), "ffxiv-vfx-mods", Safe( Path.GetFileName( Chosen!.Folder ) ), Safe( entry.Option.Label ), entry.GamePath.Replace( '/', Path.DirectorySeparatorChar ) );
+            Directory.CreateDirectory( Path.GetDirectoryName( copy )! );
+            File.Copy( Path.Combine( Chosen.Folder, entry.Relative ), copy, true );
+            var prop = VfxEditor.Standalone.Preview.SceneProps.Add( copy );
+            prop.Name = $"{Path.GetFileName( entry.GamePath )} ({Path.GetFileName( Chosen.Folder )})";
+            Say( Gui.T( $"已放进预览：{prop.Name}，在预览的“环境”里调整位置¦In the preview: {prop.Name}; place it under Surroundings" ) );
         }
         catch( Exception e ) { Say( e.Message, true ); }
     }

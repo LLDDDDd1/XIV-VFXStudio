@@ -55,7 +55,9 @@ namespace VfxEditor.Standalone.Editor {
             ImGui.Spacing();
             if( !ImGui.CollapsingHeader( Gui.T( "动作编辑层：时间段偏移 / 幅度¦Edit layers: offset over time / amplitude" ) + "###motionlayers", ImGuiTreeNodeFlags.DefaultOpen ) ) return;
             var (last, bones) = Info( item, index, race );
-            Gui.TextDisabled( "不用去 Blender：给某根骨骼在一段时间里加一点转动，或把整个动作（或一条胳膊）做得更夸张、更收敛。先预览，满意再写入。¦No Blender needed: turn a bone a little more over some frames, or make the whole animation (or one arm) bigger or smaller. Preview, then write." );
+            ImGui.PushStyleColor( ImGuiCol.Text, ImGui.GetStyle().Colors[( int )ImGuiCol.TextDisabled] );
+            Gui.TextWrapped( "不用去 Blender：给某根骨骼在一段时间里加一点转动，或把整个动作（或一条胳膊）做得更夸张、更收敛。先预览，满意再写入。¦No Blender needed: turn a bone a little more over some frames, or make the whole animation (or one arm) bigger or smaller. Preview, then write." );
+            ImGui.PopStyleColor();
             if( Big( global::Dalamud.Interface.FontAwesomeIcon.Plus, "偏移层¦Offset", Orange ) ) Layers.Add( new MotionLayers.Layer { Kind = MotionLayers.Kind.Offset, Bone = bones.FirstOrDefault( b => b == "j_kubi" ) ?? bones.FirstOrDefault() ?? "", Start = 0, End = -1 } );
             if( ImGui.IsItemHovered() ) Gui.SetTooltip( "某根骨骼在一段帧里额外转动 / 移动，两端平滑过渡¦A bone turned or moved more over some frames, easing in and out" );
             ImGui.SameLine();

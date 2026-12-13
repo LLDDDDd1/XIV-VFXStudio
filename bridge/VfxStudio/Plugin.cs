@@ -40,9 +40,10 @@ public sealed class Plugin : IDalamudPlugin {
     private readonly WindowSystem windows = new( "VfxStudio" );
     private readonly StatusWindow window;
     internal readonly GamePlayer Player;
+    private readonly BrioPose brio;
     internal readonly Status State = new();
 
-    public Plugin( IDalamudPluginInterface dalamud, IFramework framework, ICommandManager commands, IPluginLog log, ISigScanner scanner, IObjectTable objects, IDataManager data ) {
+    public Plugin( IDalamudPluginInterface dalamud, IFramework framework, ICommandManager commands, IPluginLog log, ISigScanner scanner, IObjectTable objects, IDataManager data, ITargetManager targets, IClientState client ) {
         this.dalamud = dalamud;
         this.framework = framework;
         this.commands = commands;
@@ -54,6 +55,7 @@ public sealed class Plugin : IDalamudPlugin {
         trees = new( dalamud );
         loaded = GameObjectResourcePathResolved.Subscriber( dalamud, OnLoaded );
         Player = new GamePlayer( scanner, objects, data, log );
+        brio = new BrioPose( dalamud, targets, client );
         window = new StatusWindow( this );
         windows.AddWindow( window );
         dalamud.UiBuilder.Draw += windows.Draw;
@@ -138,6 +140,12 @@ public sealed class Plugin : IDalamudPlugin {
                     ["ok"] = true,
                     ["timelines"] = new JsonArray( [.. Player.Find( request["text"]?.ToString() ?? "" ).Select( t => ( JsonNode )new JsonObject { ["key"] = t.Key, ["id"] = t.Id } )] ),
                 };
+            case "pose": {
+                // A pose from the editor's pose studio, put on through Brio (in group pose)
+                var done = request["release"]?.GetValue<bool>() == true ? brio.Release() : brio.Apply( request["json"]?.ToString() ?? throw new ArgumentException( "json: the pose" ) );
+                State.Playing = done;
+                return new JsonObject { ["ok"] = true, ["message"] = done };
+            }
             case "character":
                 return Character();
             case "recent":

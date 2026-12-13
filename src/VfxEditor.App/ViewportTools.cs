@@ -154,10 +154,9 @@ internal sealed class ViewportTools( EffectSelection selection, OrbitCamera came
         Pressed = false;
         if( !hovered || Vector2.Distance( mouse, Down ) > 4 ) return; // that was a drag
         if( Place != null ) {
-            if( !Matrix4x4.Invert( ViewProjection, out var back ) ) return;
             var flat = new Vector2( ( mouse.X - Corner.X ) / Size.X * 2 - 1, 1 - ( mouse.Y - Corner.Y ) / Size.Y * 2 );
-            var far = Vector4.Transform( new Vector4( flat, 0.9f, 1 ), back );
-            Place( camera.Eye, Vector3.Normalize( new Vector3( far.X, far.Y, far.Z ) / far.W - camera.Eye ), mouse );
+            var (from, direction) = camera.Ray( flat, ViewProjection );
+            Place( from, direction, mouse );
             return;
         }
         var near = Under( mouse ).Where( n => !selection.Locked.Contains( n ) ).ToList(); // locked ones are not picked
@@ -272,7 +271,7 @@ internal sealed class ViewportTools( EffectSelection selection, OrbitCamera came
         }
         else {
             var view = camera.View;
-            var perPixel = 2 * MathF.Max( 0.05f, Vector3.Distance( camera.Eye, Pivot ) ) * MathF.Tan( camera.Fov / 2 ) / Size.Y;
+            var perPixel = camera.PerPixel( Pivot, Size.Y );
             by = ( new Vector3( view.M11, view.M21, view.M31 ) * drag.X - new Vector3( view.M12, view.M22, view.M32 ) * drag.Y ) * perPixel;
             if( Plane ) by[Axis] = 0;
         }

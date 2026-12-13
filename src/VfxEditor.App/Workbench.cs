@@ -93,13 +93,29 @@ internal sealed unsafe class Workbench {
     private static uint Place( uint node ) => node != 0 && ImGuiP.DockBuilderGetNode( node ).Handle != null ? node : 0;
 
     private uint DockOf( string title ) => Place( title switch {
-        OutlinerWindow.Title => Now.Left,
+        OutlinerWindow.Title or PoseWindow.Title => Now.Left,
         PreviewWindow.Title => Now.Center,
         NodeGraphWindow.Title or TimelineWindow.Title or ArrangeWindow.Title => Now.Bottom,
         CurvesWindow.Title or PresetsWindow.Title => Now.Bottom,
+        // The pose timeline under the preview; when that panel has gone (nothing left in it), it is made again
+        PoseTimeline.Title => Gui.Redock.Contains( title ) ? Below() : Now.Bottom,
         _ when title.EndsWith( "###ExportMod" ) || title.EndsWith( "###EffectMod" ) || title.EndsWith( "###Lights" ) || title.EndsWith( "###Motions" ) || title.EndsWith( "###ReplaceSkill" ) => Now.Right,
         _ => 0,
     } );
+
+    /// <summary>The panel under the preview, split off the preview again if it closed.</summary>
+    private uint Below() {
+        if( Place( Now.Bottom ) != 0 ) return Now.Bottom;
+        if( Place( Now.Center ) == 0 ) return 0;
+        uint below, above;
+        var space = Workspaces[Math.Clamp( Now.Workspace, 0, Workspaces.Length - 1 )];
+        ImGuiP.DockBuilderSplitNode( Now.Center, ImGuiDir.Down, Math.Max( 0.3f, space.Bottom * 0.7f ), &below, &above );
+        ImGuiP.DockBuilderGetNode( below ).LocalFlags |= ( ImGuiDockNodeFlags )( 1 << 14 | 1 << 15 );
+        (Now.Bottom, Now.Center) = (below, above);
+        ImGuiP.DockBuilderFinish( below );
+        Save();
+        return below;
+    }
 
     /// <summary>Before anything else is drawn.</summary>
     public void Begin( float statusBar ) {
@@ -150,9 +166,10 @@ internal sealed unsafe class Workbench {
         (Now.Left, Now.Center, Now.Right, Now.Bottom) = (left, rest, right, bottom);
         // Windows that were open before go back to their places too.
         ImGuiP.DockBuilderDockWindow( Gui.Window( OutlinerWindow.Title ), left );
+        ImGuiP.DockBuilderDockWindow( Gui.Window( PoseWindow.Title ), left ); // the pose studio a tab beside the outliner
         ImGuiP.DockBuilderDockWindow( Gui.Window( PreviewWindow.Title ), rest );
         // The curves' tab right beside the timeline's
-        foreach( var title in new[] { NodeGraphWindow.Title, TimelineWindow.Title, CurvesWindow.Title, ArrangeWindow.Title, PresetsWindow.Title } ) ImGuiP.DockBuilderDockWindow( Gui.Window( title ), bottom );
+        foreach( var title in new[] { NodeGraphWindow.Title, TimelineWindow.Title, CurvesWindow.Title, ArrangeWindow.Title, PresetsWindow.Title, PoseTimeline.Title } ) ImGuiP.DockBuilderDockWindow( Gui.Window( title ), bottom );
         foreach( var manager in HostUi.Managers() ) ImGuiP.DockBuilderDockWindow( Gui.Window( manager.WindowName ), right );
         if( Plugin.TextureManager != null ) ImGuiP.DockBuilderDockWindow( Gui.Window( Plugin.TextureManager.WindowName ), right ); // the texture editor is a window of its own kind
         foreach( var id in new[] { "ExportMod", "EffectMod", "Motions", "ReplaceSkill", "Lights" } ) ImGuiP.DockBuilderDockWindow( $"###{id}@docked", right );

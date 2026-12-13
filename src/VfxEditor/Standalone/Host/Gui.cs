@@ -308,6 +308,9 @@ namespace VfxEditor.Standalone {
         /// <summary>The dock a window starts in, or 0 for a free one.</summary>
         public static Func<string, uint> DockOf { get; set; } = _ => 0;
 
+        /// <summary>Windows to put back in their dock the next time they are drawn, wherever they were.</summary>
+        public static readonly System.Collections.Generic.HashSet<string> Redock = [];
+
         public static bool Begin( string title, ImGuiWindowFlags flags = 0 ) {
             if( Modern && DockOf( title ) is > 0 and var dock ) ImGui.SetNextWindowDockID( dock, ImGuiCond.FirstUseEver );
             BeforeWindow( title );
@@ -317,7 +320,7 @@ namespace VfxEditor.Standalone {
         }
 
         public static bool Begin( string title, ref bool open, ImGuiWindowFlags flags = 0 ) {
-            if( Modern && DockOf( title ) is > 0 and var dock ) ImGui.SetNextWindowDockID( dock, ImGuiCond.FirstUseEver );
+            if( Modern && DockOf( title ) is > 0 and var dock ) ImGui.SetNextWindowDockID( dock, Redock.Remove( title ) ? ImGuiCond.Always : ImGuiCond.FirstUseEver );
             BeforeWindow( title );
             var visible = ImGui.Begin( Window( title ), ref open, flags );
             AfterWindow( title );
@@ -357,6 +360,8 @@ namespace VfxEditor.Standalone {
         }
         public static bool InputTextWithHint( string label, string hint, ref string value, int size, ImGuiInputTextFlags flags = 0 ) => ImGui.InputTextWithHint( Label( label ), T( hint ), ref value, ( nuint )size, flags );
         public static bool SliderFloat( string label, ref float value, float min, float max, string format = "%.3f" ) => ImGui.SliderFloat( Label( label ), ref value, min, max, Format( format ) );
+        public static bool DragFloat( string label, ref float value, float speed = 0.01f, float min = 0, float max = 0, string format = "%.3f" ) => ImGui.DragFloat( Label( label ), ref value, speed, min, max, Format( format ) );
+        public static bool DragFloat3( string label, ref Vector3 value, float speed = 0.01f, string format = "%.3f" ) => ImGui.DragFloat3( Label( label ), ref value, speed, 0, 0, Format( format ) );
         public static bool SliderInt( string label, ref int value, int min, int max, string format = "%d" ) => ImGui.SliderInt( Label( label ), ref value, min, max, Format( format ) );
         public static bool InputInt( string label, ref int value ) => ImGui.InputInt( Label( label ), ref value );
         public static bool ColorEdit4( string label, ref Vector4 value, ImGuiColorEditFlags flags = 0 ) => ImGui.ColorEdit4( Label( label ), ref value, flags );

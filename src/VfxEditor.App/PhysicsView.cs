@@ -301,7 +301,7 @@ internal sealed class PhysicsView {
         }
         drag.Moved |= Vector2.Distance( mouse, drag.From ) > 3;
         if( !drag.Moved ) return;
-        var perPixel = 2 * MathF.Max( 0.05f, Vector3.Distance( camera.Eye, world ) ) * MathF.Tan( camera.Fov / 2 ) / size.Y;
+        var perPixel = camera.PerPixel( world, size.Y );
         var by = ( right * ( mouse.X - drag.From.X ) - up * ( mouse.Y - drag.From.Y ) ) * perPixel;
         if( part is PhybChain chain ) { if( where > 0 ) sway.Held = (chain, where, world + by); return; }
         Restore( drag.Values );

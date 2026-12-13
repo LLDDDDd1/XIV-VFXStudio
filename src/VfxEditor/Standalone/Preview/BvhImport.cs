@@ -1,0 +1,297 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using VfxEditor.Standalone.Core;
+
+namespace VfxEditor.Standalone.Preview {
+    /// <summary>
+    /// Reads a BVH motion (what mocap tools such as RGBMoCap, Rokoko or Mixamo give) and puts it on the game skeleton as
+    /// keys of the pose layer: each body bone turns as the matching joint does, the hips also move. The rest poses may
+    /// differ (a T pose against the game's A pose): a limb's turn is measured from its own rest, then laid over the game's.
+    /// </summary>
+    public static class BvhImport {
+        public sealed class Joint {
+            public string Name = "";
+            public int Parent = -1;
+            public Vector3 Offset;
+            public List<string> Channels = [];
+            public int First; // where its channels start in a frame's numbers
+        }
+
+        public sealed class Motion {
+            public List<Joint> Joints = [];
+            public List<float[]> Frames = [];
+            public float FrameTime = 1 / 30f;
+            /// <summary>The hips move from where they stand at rest (MMD), not from the first frame (mocap, which starts wherever the actor stood).</summary>
+            public bool MovesFromRest;
+        }
+
+        public static Motion Read( string path ) => Parse( File.ReadAllText( path ) );
+
+        public static Motion Parse( string text ) {
+            var motion = new Motion();
+            var words = text.Split( (char[])[' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries );
+            var at = 0;
+            var stack = new Stack<int>();
+            var channels = 0;
+            float Number() => float.Parse( words[at++], CultureInfo.InvariantCulture );
+            while( at < words.Length ) {
+                var word = words[at++];
+                switch( word.ToUpperInvariant() ) {
+                    case "ROOT":
+                    case "JOINT":
+                        motion.Joints.Add( new Joint { Name = words[at++], Parent = stack.Count > 0 ? stack.Peek() : -1 } );
+                        break;
+                    case "END": // End Site: a tip, no channels
+                        at++;
+                        motion.Joints.Add( new Joint { Name = "", Parent = stack.Count > 0 ? stack.Peek() : -1 } );
+                        break;
+                    case "{":
+                        stack.Push( motion.Joints.Count - 1 );
+                        break;
+                    case "}":
+                        stack.Pop();
+                        break;
+                    case "OFFSET":
+                        motion.Joints[stack.Peek()].Offset = new( Number(), Number(), Number() );
+                        break;
+                    case "CHANNELS": {
+                        var joint = motion.Joints[stack.Peek()];
+                        var count = int.Parse( words[at++], CultureInfo.InvariantCulture );
+                        joint.First = channels;
+                        for( var i = 0; i < count; i++ ) joint.Channels.Add( words[at++] );
+                        channels += count;
+                        break;
+                    }
+                    case "MOTION": {
+                        at++; // Frames:
+                        var frames = int.Parse( words[at++], CultureInfo.InvariantCulture );
+                        at += 2; // Frame Time:
+                        motion.FrameTime = Number();
+                        for( var f = 0; f < frames && at + channels <= words.Length; f++ ) {
+                            var values = new float[channels];
+                            for( var c = 0; c < channels; c++ ) values[c] = Number();
+                            motion.Frames.Add( values );
+                        }
+                        at = words.Length;
+                        break;
+                    }
+                }
+            }
+            if( motion.Joints.Count == 0 || motion.Frames.Count == 0 ) throw new InvalidDataException( "不是 BVH 动作文件，或者里面没有帧 / not a BVH motion, or it has no frames" );
+            return motion;
+        }
+
+        /// <summary>A joint's turn and place (against its parent) at a frame; rest when no frame is given.</summary>
+        private static (Quaternion Turn, Vector3 Place) Local( Joint joint, float[]? frame ) {
+            var turn = Quaternion.Identity;
+            var place = joint.Offset;
+            if( frame == null ) return (turn, place);
+            var moved = Vector3.Zero;
+            var hasPlace = false;
+            var q = new Quaternion( 0, 0, 0, 1 );
+            var hasQuaternion = false;
+            for( var c = 0; c < joint.Channels.Count; c++ ) {
+                var value = frame[joint.First + c];
+                switch( joint.Channels[c].ToLowerInvariant() ) {
+                    // Channels apply in the order written: the first is the outermost turn
+                    case "xrotation": turn *= Quaternion.CreateFromAxisAngle( Vector3.UnitX, value * MathF.PI / 180 ); break;
+                    case "yrotation": turn *= Quaternion.CreateFromAxisAngle( Vector3.UnitY, value * MathF.PI / 180 ); break;
+                    case "zrotation": turn *= Quaternion.CreateFromAxisAngle( Vector3.UnitZ, value * MathF.PI / 180 ); break;
+                    case "xposition": moved.X = value; hasPlace = true; break;
+                    case "yposition": moved.Y = value; hasPlace = true; break;
+                    case "zposition": moved.Z = value; hasPlace = true; break;
+                    // Not BVH: a whole turn as a quaternion (VMD and other sources read into a motion)
+                    case "qx": q.X = value; hasQuaternion = true; break;
+                    case "qy": q.Y = value; hasQuaternion = true; break;
+                    case "qz": q.Z = value; hasQuaternion = true; break;
+                    case "qw": q.W = value; hasQuaternion = true; break;
+                }
+            }
+            if( hasQuaternion && q.LengthSquared() > 1e-12f ) turn = q;
+            return (Quaternion.Normalize( turn ), hasPlace ? moved : place);
+        }
+
+        /// <summary>Every joint's turn and place in the file's space.</summary>
+        public static (Quaternion[] Turns, Vector3[] Places) World( Motion motion, float[]? frame ) {
+            var turns = new Quaternion[motion.Joints.Count];
+            var places = new Vector3[motion.Joints.Count];
+            for( var i = 0; i < motion.Joints.Count; i++ ) {
+                var joint = motion.Joints[i];
+                var (turn, place) = Local( joint, frame );
+                if( joint.Parent < 0 ) (turns[i], places[i]) = (turn, place);
+                else {
+                    turns[i] = Quaternion.Normalize( turns[joint.Parent] * turn );
+                    places[i] = places[joint.Parent] + Vector3.Transform( place, turns[joint.Parent] );
+                }
+            }
+            return (turns, places);
+        }
+
+        // ===== Names =====
+
+        /// <summary>The game's body bones and the joint names mocap tools give them (lower case, without separators).</summary>
+        private static readonly (string Bone, string[] Names)[] Map = [
+            // MMD's names (VMD) last
+            ("j_kosi", ["hips", "pelvis", "hip", "root", "下半身"]),
+            ("j_sebo_a", ["spine", "spine1", "spine01", "abdomen", "waist", "lowerback", "上半身"]),
+            ("j_sebo_b", ["spine2", "spine02", "chest", "spine1x", "上半身2"]),
+            ("j_sebo_c", ["spine3", "spine03", "upperchest", "chest2", "上半身3"]),
+            ("j_kubi", ["neck", "neck1", "首"]),
+            ("j_kao", ["head", "頭"]),
+            ("j_sako_l", ["leftshoulder", "lcollar", "leftcollar", "lclavicle", "leftclavicle", "shoulderl", "claviclel", "左肩"]),
+            ("j_ude_a_l", ["leftarm", "lshoulder", "leftupperarm", "lupperarm", "upperarml", "arml", "左腕"]),
+            ("j_ude_b_l", ["leftforearm", "lelbow", "leftlowerarm", "lforearm", "forearml", "lowerarml", "左ひじ"]),
+            ("j_te_l", ["lefthand", "lwrist", "lhand", "handl", "wristl", "左手首"]),
+            ("j_asi_a_l", ["leftupleg", "lhip", "leftupperleg", "lthigh", "leftthigh", "thighl", "upperlegl", "左足"]),
+            ("j_asi_c_l", ["leftleg", "lknee", "leftlowerleg", "lshin", "leftshin", "shinl", "calfl", "lowerlegl", "左ひざ"]),
+            ("j_asi_d_l", ["leftfoot", "lankle", "lfoot", "footl", "anklel", "左足首"]),
+            ("j_asi_e_l", ["lefttoebase", "lefttoe", "lfoot2", "ltoe", "ltoes", "toel", "toesl", "lefttoes", "左つま先"]),
+            // Fingers: the game has two bones each; the second takes the fingertip's turn, so a fist closes all the way
+            ("j_oya_a_l", ["lefthandthumb2", "leftthumbintermediate", "lthumb2", "左親指１"]),
+            ("j_oya_b_l", ["lefthandthumb3", "leftthumbdistal", "lthumb3", "左親指２"]),
+            ("j_hito_a_l", ["lefthandindex1", "leftindexproximal", "lindex1", "左人指１"]),
+            ("j_hito_b_l", ["lefthandindex3", "leftindexdistal", "lindex3", "lefthandindex2", "左人指３", "左人指２"]),
+            ("j_naka_a_l", ["lefthandmiddle1", "leftmiddleproximal", "lmid1", "左中指１"]),
+            ("j_naka_b_l", ["lefthandmiddle3", "leftmiddledistal", "lmid3", "lefthandmiddle2", "左中指３", "左中指２"]),
+            ("j_kusu_a_l", ["lefthandring1", "leftringproximal", "lring1", "左薬指１"]),
+            ("j_kusu_b_l", ["lefthandring3", "leftringdistal", "lring3", "lefthandring2", "左薬指３", "左薬指２"]),
+            ("j_ko_a_l", ["lefthandpinky1", "leftlittleproximal", "lpinky1", "左小指１"]),
+            ("j_ko_b_l", ["lefthandpinky3", "leftlittledistal", "lpinky3", "lefthandpinky2", "左小指３", "左小指２"]),
+        ];
+
+        private static string Plain( string name ) {
+            var colon = name.LastIndexOf( ':' );
+            if( colon >= 0 ) name = name[( colon + 1 )..];
+            return new string( name.Where( char.IsLetterOrDigit ).ToArray() ).ToLowerInvariant();
+        }
+
+        /// <summary>Which joint drives each game bone (by name); the right side from the left's names.</summary>
+        public static Dictionary<string, int> Match( Motion motion ) {
+            var result = new Dictionary<string, int>();
+            var names = motion.Joints.Select( j => Plain( j.Name ) ).ToList();
+            foreach( var (bone, choices) in Map ) {
+                foreach( var (side, wanted) in bone.EndsWith( "_l" )
+                    ? new[] { (bone, choices), (bone[..^1] + "r", choices.Select( c => c.StartsWith( '左' ) ? "右" + c[1..] : c.StartsWith( "left" ) ? "right" + c[4..] : c.StartsWith( "l" ) ? "r" + c[1..] : c.EndsWith( "l" ) ? c[..^1] + "r" : c ).ToArray()) }
+                    : new[] { (bone, choices) } ) {
+                    var found = wanted.Select( w => names.IndexOf( w ) ).FirstOrDefault( i => i >= 0, -1 );
+                    if( found >= 0 && !result.ContainsValue( found ) ) result[side] = found;
+                }
+            }
+            // The hips are the first joint when no name says so
+            if( !result.ContainsKey( "j_kosi" ) && motion.Joints.Count > 0 ) result["j_kosi"] = 0;
+            return result;
+        }
+
+        // ===== Onto the game skeleton =====
+
+        /// <summary>The game bone a limb's direction is measured to, for matching rest poses.</summary>
+        private static readonly Dictionary<string, string> Towards = new() {
+            ["j_sako_l"] = "j_ude_a_l", ["j_ude_a_l"] = "j_ude_b_l", ["j_ude_b_l"] = "j_te_l",
+            ["j_sako_r"] = "j_ude_a_r", ["j_ude_a_r"] = "j_ude_b_r", ["j_ude_b_r"] = "j_te_r",
+            ["j_asi_a_l"] = "j_asi_c_l", ["j_asi_c_l"] = "j_asi_d_l", ["j_asi_d_l"] = "j_asi_e_l",
+            ["j_asi_a_r"] = "j_asi_c_r", ["j_asi_c_r"] = "j_asi_d_r", ["j_asi_d_r"] = "j_asi_e_r",
+        };
+
+        private static Quaternion Rot( Matrix4x4 m ) {
+            Matrix4x4.Decompose( m, out _, out var r, out _ );
+            return Quaternion.Normalize( r );
+        }
+
+        /// <summary>The turn taking the file's space to the game's: its up onto the game's up, its left onto the game's left.</summary>
+        private static Quaternion Space( Motion motion, Dictionary<string, int> match, Vector3[] rest, HavokSkeleton skeleton, Matrix4x4[] game ) {
+            Vector3 GameAt( string bone ) => skeleton.IndexOf( bone ) is >= 0 and var i ? game[i].Translation : Vector3.Zero;
+            Vector3? FileAt( string bone ) => match.TryGetValue( bone, out var i ) ? rest[i] : null;
+            // Files and the game stand along their axes: the nearest axis, so a body leaning a little tilts nothing
+            static Vector3 Axis( Vector3 v ) {
+                var a = Vector3.Abs( v );
+                return a.X >= a.Y && a.X >= a.Z ? new( MathF.Sign( v.X ), 0, 0 ) : a.Y >= a.Z ? new( 0, MathF.Sign( v.Y ), 0 ) : new( 0, 0, MathF.Sign( v.Z ) );
+            }
+            var fileUp = Axis( ( FileAt( "j_kao" ) ?? FileAt( "j_kubi" ) ?? FileAt( "j_sebo_c" ) ) is { } top ? top - rest[match["j_kosi"]] : Vector3.UnitY );
+            var gameUp = Axis( GameAt( "j_kao" ) - GameAt( "j_kosi" ) );
+            var first = PoseIk.FromTo( fileUp, gameUp );
+            if( FileAt( "j_asi_a_l" ) is { } fl && FileAt( "j_asi_a_r" ) is { } fr ) {
+                var up = Vector3.Normalize( gameUp );
+                Vector3 Flat( Vector3 v ) => v - up * Vector3.Dot( v, up );
+                var fileLeft = Axis( Flat( Vector3.Transform( fl - fr, first ) ) );
+                var gameLeft = Axis( Flat( GameAt( "j_asi_a_l" ) - GameAt( "j_asi_a_r" ) ) );
+                if( fileLeft.LengthSquared() > 1e-8f && gameLeft.LengthSquared() > 1e-8f ) return Quaternion.Normalize( PoseIk.FromTo( fileLeft, gameLeft ) * first );
+            }
+            return first;
+        }
+
+        /// <summary>
+        /// Keys the motion on the pose layer from a frame on, at 30 frames a second. Returns the frames keyed and the game
+        /// bones it found joints for.
+        /// </summary>
+        public static (int Frames, List<string> Bones) Apply( Motion motion, HavokSkeleton skeleton, int start = 0, bool moveHips = true ) {
+            var match = Match( motion ).Where( m => skeleton.IndexOf( m.Key ) >= 0 ).ToDictionary( m => m.Key, m => m.Value );
+            var restLocal = skeleton.ReferencePose;
+            var game = skeleton.WorldMatrices( restLocal );
+            var (restTurns, restPlaces) = World( motion, null );
+            var space = Space( motion, match, restPlaces, skeleton, game );
+            var back = Quaternion.Inverse( space );
+            Vector3 ToGame( Vector3 v ) => Vector3.Transform( v, space );
+
+            // Where the rests differ (T pose against A pose): the turn taking the game's limb onto the file's
+            var fix = new Dictionary<string, Quaternion>();
+            foreach( var (bone, joint) in match ) {
+                fix[bone] = Quaternion.Identity;
+                if( !Towards.TryGetValue( bone, out var next ) || !match.TryGetValue( next, out var nextJoint ) ) continue;
+                var fileDirection = ToGame( restPlaces[nextJoint] - restPlaces[joint] );
+                var gameDirection = game[skeleton.IndexOf( next )].Translation - game[skeleton.IndexOf( bone )].Translation;
+                fix[bone] = PoseIk.FromTo( gameDirection, fileDirection );
+            }
+            // How big the file's people are against the game's: hip height
+            var hipsJoint = match["j_kosi"];
+            var fileHips = MathF.Abs( ToGame( restPlaces[hipsJoint] ).Y );
+            var gameHips = game[skeleton.IndexOf( "j_kosi" )].Translation.Y;
+            var scale = fileHips > 1e-4f ? gameHips / fileHips : 1;
+
+            var order = match.Keys.OrderBy( skeleton.IndexOf ).ToList();
+            var frames = Math.Max( 1, ( int )MathF.Round( ( motion.Frames.Count - 1 ) * motion.FrameTime * 30 ) + 1 );
+            var firstFrame = motion.MovesFromRest ? (Turns: restTurns, Places: restPlaces) : World( motion, motion.Frames[0] );
+            // What carries the hips' travel: n_hara when the spine hangs off it beside the hips (the game's bodies), so all of it moves
+            var hipsAt = skeleton.IndexOf( "j_kosi" );
+            var carrier = skeleton.IndexOf( "n_hara" ) is >= 0 and var hara && skeleton.Parents[hipsAt] == hara && skeleton.IndexOf( "j_sebo_a" ) is >= 0 and var spine && skeleton.Parents[spine] == hara ? hara : hipsAt;
+            var driven = new string[skeleton.Count];
+            foreach( var bone in order ) driven[skeleton.IndexOf( bone )] = bone;
+            var worldTurn = new Quaternion[skeleton.Count];
+            for( var f = 0; f < frames; f++ ) {
+                // The file's frame nearest this game frame
+                var at = Math.Min( motion.Frames.Count - 1, ( int )MathF.Round( f / 30f / Math.Max( motion.FrameTime, 1e-4f ) ) );
+                var (turns, places) = World( motion, motion.Frames[at] );
+                // Bones come after their parents: each one's world turn from its parent's, as the frame is put together
+                for( var i = 0; i < skeleton.Count; i++ ) {
+                    var parent = skeleton.Parents[i] >= 0 ? worldTurn[skeleton.Parents[i]] : Quaternion.Identity;
+                    if( driven[i] is not { } bone ) { worldTurn[i] = Quaternion.Normalize( parent * restLocal[i].Rotation ); continue; }
+                    var joint = match[bone];
+                    // How far the joint has turned from its rest, in the game's space
+                    var turned = Quaternion.Normalize( space * ( turns[joint] * Quaternion.Inverse( restTurns[joint] ) ) * back );
+                    var wanted = Quaternion.Normalize( turned * fix[bone] * Rot( game[i] ) );
+                    var rotation = Quaternion.Normalize( Quaternion.Inverse( parent ) * wanted );
+                    worldTurn[i] = Quaternion.Normalize( parent * rotation );
+                    var hipsMove = bone == "j_kosi" && moveHips && carrier == hipsAt;
+                    var move = Vector3.Zero;
+                    if( hipsMove ) move = Vector3.Transform( ToGame( places[joint] - firstFrame.Places[joint] ) * scale, Quaternion.Inverse( parent ) );
+                    var change = PoseTools.ChangeFor( restLocal[i], rotation, restLocal[i].Translation + move, Vector3.Zero );
+                    PoseLayer.Set( bone, start + f, change, true, PoseLayer.TurnKey | ( hipsMove ? PoseLayer.MoveKey : 0 ) );
+                }
+                if( moveHips && carrier != hipsAt ) {
+                    // The whole body moves (the spine hangs off n_hara, beside the hips, in the game): as the file's hips do, scaled
+                    var joint = match["j_kosi"];
+                    var parent = skeleton.Parents[carrier] >= 0 ? Rot( game[skeleton.Parents[carrier]] ) : Quaternion.Identity;
+                    var move = Vector3.Transform( ToGame( places[joint] - firstFrame.Places[joint] ) * scale, Quaternion.Inverse( parent ) );
+                    PoseLayer.Set( skeleton.Names[carrier], start + f, new PoseLayer.Change( Vector3.Zero, move, Vector3.Zero ), true, PoseLayer.MoveKey );
+                }
+            }
+            if( moveHips && carrier != hipsAt ) order.Add( skeleton.Names[carrier] );
+            // Straight lines between every frame's keys
+            PoseLayer.SetEase( order.SelectMany( b => Enumerable.Range( start, frames ).Select( f => (b, f) ) ), PoseLayer.Linear );
+            return (frames, order);
+        }
+    }
+}

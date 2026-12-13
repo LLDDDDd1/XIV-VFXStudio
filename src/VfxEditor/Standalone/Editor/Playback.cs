@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using System;
@@ -11,6 +12,8 @@ namespace VfxEditor.Standalone {
         int Length { get; }
         bool Playing { get; set; }
         bool Loop { get; set; }
+        /// <summary>How fast it plays: 1 is the game's speed.</summary>
+        float Speed { get => 1; set { } }
         void Seek( int frame );
         /// <summary>Frames a node has been there for, or null when it is not there now.</summary>
         float? AgeOf( AvfxNode node );
@@ -18,6 +21,17 @@ namespace VfxEditor.Standalone {
 
     public static class Playback {
         public static IPlayback Host { get; set; }
+
+        /// <summary>
+        /// The part played over and over (Spine's loop start and end); null plays it all. While playing, reaching the end
+        /// goes back to the start; a frame before the start goes to it.
+        /// </summary>
+        public static (int Start, int End)? Range { get; set; }
+        /// <summary>Named frames on the ruler, to find moments again (a hit, a step).</summary>
+        public static List<(int Frame, string Name)> Markers { get; } = [];
+
+        /// <summary>Where play goes next from a frame, keeping to the range: null to carry on.</summary>
+        public static int? Wrap( float frame ) => Range is { } r && r.End > r.Start && ( frame >= r.End || frame < r.Start ) ? r.Start : null;
 
         /// <summary>
         /// Auto key (the record button): changes made in the preview, the timeline and the settings write a key at the frame

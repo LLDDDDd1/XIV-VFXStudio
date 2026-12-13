@@ -108,6 +108,9 @@ namespace VfxEditor.Standalone.Preview {
             Last = null;
         }
 
+        /// <summary>The sway found by the last step: skeleton bone -> turn after the animated one, in the bone's own frame.</summary>
+        public IReadOnlyDictionary<int, Quaternion> Turns => Turn;
+
         /// <summary>Adds the sway found so far to an animated pose.</summary>
         public void Apply( BoneTransform[] local ) {
             foreach( var (bone, turn) in Turn ) local[bone].Rotation = Quaternion.Normalize( local[bone].Rotation * turn );

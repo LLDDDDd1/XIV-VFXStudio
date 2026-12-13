@@ -43,6 +43,8 @@ namespace VfxEditor.Standalone.Preview {
         public bool StandingPose = true;
         /// <summary>Presets picked before, newest first, for switching back.</summary>
         public List<string> RecentPresets = [];
+        /// <summary>A Mare character file (.mcdf) whose mods dress the character, or "".</summary>
+        public string Mcdf = "";
 
         public const string DefaultPreset = "<default>";
         public static string DefaultPresetFile => System.IO.Path.Combine( Plugin.RootLocation ?? AppContext.BaseDirectory, "Files", "DefaultCharacter.dat" );
@@ -115,8 +117,8 @@ namespace VfxEditor.Standalone.Preview {
             }
         }
 
-        private static bool Exists( string path ) => Overlay.ContainsKey( path ) || Dalamud.GameFileExists( path );
-        private static byte[] ReadGame( string path ) => Overlay.TryGetValue( path, out var data ) ? data : Dalamud.DataManager?.GetFile( path )?.Data;
+        private static bool Exists( string path ) => Overlay.ContainsKey( path ) || GameOverlay.Resolve( path ) != null || Dalamud.GameFileExists( path );
+        private static byte[] ReadGame( string path ) => GameOverlay.Resolve( path ) is { } local ? File.ReadAllBytes( local ) : Overlay.TryGetValue( path, out var data ) ? data : Dalamud.DataManager?.GetFile( path )?.Data;
 
         /// <summary>A character file as the base mods have it, else the game; null when there is none.</summary>
         public static byte[] ReadCharacterFile( string path ) => SkillReplace.Resolve( path ) is { } file ? System.IO.File.ReadAllBytes( file ) : Exists( path ) ? ReadGame( path ) : null;
@@ -197,6 +199,98 @@ namespace VfxEditor.Standalone.Preview {
             return forRace.Count;
         }
 
+        // ===== Mare character files =====
+
+        private static string mcdfLoaded = "";
+        [JsonIgnore] public static McdfFile LoadedMcdf { get; private set; }
+
+        /// <summary>Where a character file is unpacked: once per file and version.</summary>
+        public static string McdfFolder( string path ) {
+            var info = new FileInfo( path );
+            var key = $"{info.FullName.ToLowerInvariant()}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
+            var hash = Convert.ToHexString( System.Security.Cryptography.SHA1.HashData( System.Text.Encoding.UTF8.GetBytes( key ) ) )[..16];
+            return System.IO.Path.Combine( Environment.GetFolderPath( Environment.SpecialFolder.LocalApplicationData ), "VfxEditorStandalone", "Mcdf", hash );
+        }
+
+        /// <summary>Opens the character file named by <see cref="Mcdf"/> and lets its files stand in for the game's.</summary>
+        private void LoadMcdf( List<string> errors ) {
+            if( string.IsNullOrEmpty( Mcdf ) ) {
+                if( mcdfLoaded.Length > 0 ) { GameOverlay.Clear(); LoadedMcdf = null; mcdfLoaded = ""; deformer = null; }
+                return;
+            }
+            if( mcdfLoaded == Mcdf && LoadedMcdf != null ) return;
+            try {
+                LoadedMcdf = McdfFile.Open( Mcdf, McdfFolder( Mcdf ) );
+                var files = new Dictionary<string, string>( LoadedMcdf.Extracted, StringComparer.OrdinalIgnoreCase );
+                // A file swap points a game path at another one; the other may itself be in the file
+                foreach( var (paths, swap) in LoadedMcdf.Swaps ) foreach( var p in paths )
+                        if( files.TryGetValue( swap, out var local ) ) files.TryAdd( p, local );
+                GameOverlay.Set( files, System.IO.Path.GetFileName( Mcdf ) );
+                mcdfLoaded = Mcdf;
+                deformer = null;
+            }
+            catch( Exception e ) {
+                errors.Add( $"{System.IO.Path.GetFileName( Mcdf )}: {e.Message}" );
+                LoadedMcdf = null; mcdfLoaded = "";
+                GameOverlay.Clear();
+            }
+        }
+
+        private static readonly (string Glamourer, EquipSlot Slot, string Suffix, bool Accessory)[] GearSlots = [
+            ("Head", EquipSlot.Head, "met", false), ("Body", EquipSlot.Body, "top", false), ("Hands", EquipSlot.Hands, "glv", false), ("Legs", EquipSlot.Legs, "dwn", false), ("Feet", EquipSlot.Feet, "sho", false),
+            ("Ears", EquipSlot.Ears, "ear", true), ("Neck", EquipSlot.Neck, "nek", true), ("Wrists", EquipSlot.Wrists, "wrs", true), ("RFinger", EquipSlot.RingRight, "rir", true), ("LFinger", EquipSlot.RingLeft, "ril", true)];
+
+        /// <summary>
+        /// Dresses the character as a Mare character file has them: its race, face, hair and tail, the gear it wore (its own
+        /// modded models where it has them, the game's otherwise) and its mods' materials and textures.
+        /// </summary>
+        public List<string> UseMcdf( string path ) {
+            var notes = new List<string>();
+            Mcdf = System.IO.Path.GetFullPath( path );
+            mcdfLoaded = "";
+            LoadMcdf( notes );
+            if( LoadedMcdf is not { } mcdf ) return notes;
+            Parts.Clear();
+            Preset = "";
+            BaseBody = true;
+            var look = mcdf.ReadLook();
+            // The race: from the look, else from the skeleton or models the file carries
+            var race = look != null ? McdfFile.RaceCode( look.Race, look.Clan, look.Gender ) : null;
+            var paths = mcdf.Extracted.Keys.ToList();
+            race ??= paths.Select( p => Regex.Match( p, @"chara/human/(c\d{4})/" ) ).Where( m => m.Success ).GroupBy( m => m.Groups[1].Value ).OrderByDescending( g => g.Count() ).FirstOrDefault()?.Key ?? Race;
+            Race = race;
+            // Its own models go where they belong; a model for another race the game would borrow fits too
+            var races = Ancestry( race ).ToHashSet();
+            foreach( var p in paths.Where( p => p.EndsWith( ".mdl" ) ) ) {
+                if( SlotOf( p ) is not { } slot ) continue;
+                if( slot.Race != null && !races.Contains( slot.Race ) && slot.Slot is not ( EquipSlot.Face or EquipSlot.Hair or EquipSlot.Tail ) ) continue;
+                if( Parts.TryGetValue( slot.Slot, out var had ) && SlotOf( had.Path )?.Race == race ) continue; // the race's own wins
+                Parts[slot.Slot] = new PartSource { Kind = "game", Path = p };
+            }
+            if( look != null ) {
+                // Face, hair and tail of the look when the file has no model for them
+                string First( params string[] candidates ) => candidates.FirstOrDefault( c => c != null && Exists( c ) );
+                foreach( var r in Ancestry( race ) ) {
+                    if( !Parts.ContainsKey( EquipSlot.Face ) && First( $"chara/human/{r}/obj/face/f{look.Face:0000}/model/{r}f{look.Face:0000}_fac.mdl" ) is { } face ) Parts[EquipSlot.Face] = new PartSource { Path = face };
+                    if( !Parts.ContainsKey( EquipSlot.Hair ) && First( $"chara/human/{r}/obj/hair/h{look.Hair:0000}/model/{r}h{look.Hair:0000}_hir.mdl" ) is { } hair ) Parts[EquipSlot.Hair] = new PartSource { Path = hair };
+                    if( !Parts.ContainsKey( EquipSlot.Tail ) && look.Tail > 0 && First( $"chara/human/{r}/obj/tail/t{look.Tail:0000}/model/{r}t{look.Tail:0000}_til.mdl", $"chara/human/{r}/obj/zear/z{look.Tail:0000}/model/{r}z{look.Tail:0000}_zer.mdl" ) is { } tail ) Parts[EquipSlot.Tail] = new PartSource { Path = tail };
+                }
+                // Gear it wore that no mod changed: the item's model from the game
+                var items = Dalamud.DataManager?.GetExcelSheet<Lumina.Excel.Sheets.Item>();
+                foreach( var (name, slot, suffix, accessory) in GearSlots ) {
+                    if( Parts.ContainsKey( slot ) || !look.Gear.TryGetValue( name, out var worn ) ) continue;
+                    var set = worn.Set;
+                    if( worn.Item != 0 && items?.GetRowOrDefault( worn.Item ) is { } item ) set = ( int )( item.ModelMain & 0xFFFF );
+                    if( set == 0 ) continue; // nothing worn there
+                    var folder = accessory ? $"chara/accessory/a{set:0000}/model" : $"chara/equipment/e{set:0000}/model";
+                    var model = Ancestry( race ).Select( r => $"{folder}/{r}{( accessory ? 'a' : 'e' )}{set:0000}_{suffix}.mdl" ).FirstOrDefault( Exists );
+                    if( model != null ) Parts[slot] = new PartSource { Path = model };
+                    else notes.Add( $"{name}: e/a{set:0000} 没有 {race} 的模型 / no model for {race}" );
+                }
+            }
+            return notes;
+        }
+
         // ===== Building =====
 
         private static CharacterModel LoadPart( PartSource part ) {
@@ -231,6 +325,7 @@ namespace VfxEditor.Standalone.Preview {
         public void Apply() {
             LastError = null;
             var modErrors = new List<string>();
+            LoadMcdf( modErrors );
             LoadBaseMods( modErrors );
             var loaded = new Dictionary<EquipSlot, CharacterModel>();
             var sources = new Dictionary<EquipSlot, PartSource>();

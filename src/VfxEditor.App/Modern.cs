@@ -37,6 +37,30 @@ internal static class Modern {
         return hit;
     }
 
+    /// <summary>How wide a <see cref="Primary"/> (or, with <paramref name="small"/>, a <see cref="Secondary"/>) button with these words is.</summary>
+    public static float Width( string text, bool small = false ) =>
+        ImGui.CalcTextSize( $"{FontAwesomeIcon.Check.ToIconString()}  {Gui.T( text )}" ).X + ( small ? 20 : 28 ) * S;
+
+    /// <summary>
+    /// Instead of SameLine in a row of buttons: the next one goes on this line if it fits (its width, else as wide as
+    /// the last), otherwise on the next, so a narrow panel wraps its buttons instead of cutting them off.
+    /// </summary>
+    public static void Flow( float next = 0 ) {
+        var spacing = ImGui.GetStyle().ItemSpacing.X;
+        if( next <= 0 ) next = ImGui.GetItemRectSize().X;
+        var right = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X; // the cursor is at the start of the next line now
+        if( ImGui.GetItemRectMax().X + spacing + next <= right ) ImGui.SameLine();
+    }
+
+    /// <summary>Quiet help text that wraps to the panel instead of running off it.</summary>
+    public static void Hint( string text ) {
+        ImGui.PushStyleColor( ImGuiCol.Text, ImGui.GetStyle().Colors[( int )ImGuiCol.TextDisabled] );
+        Gui.TextWrapped( text );
+        ImGui.PopStyleColor();
+    }
+
+    public static void Flow( string nextText, bool small = false ) => Flow( Width( nextText, small ) );
+
     /// <summary>A quieter button for second actions, in the same shape.</summary>
     public static bool Secondary( FontAwesomeIcon icon, string text, bool enabled = true ) {
         ImGui.PushStyleVar( ImGuiStyleVar.FrameRounding, 6 * S );

@@ -58,6 +58,10 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
           vfx game push <game path=local file>... [--play effect|timeline|emote --target X]   show files in the game, then play
           vfx game play effect|timeline|emote <target>   play on your character (.avfx, .tmb/.pap/timeline key, emote name)
           vfx game timelines <text>           find action timeline keys
+          vfx mcdf <file.mcdf> [--extract dir] [--design]   what a Mare character file holds
+          vfx character --mcdf <file.mcdf>    dress the preview character from a Mare file
+          vfx pose [--race c0101] [--load x.pose|x.json] [--turn bone=x,y,z] [--ik bone=x,y,z --depth 2] [--mirror l|r|flip] [--export out.pose] [--pages] [--check]
+          vfx render <avfx> ... [--ground] [--no-occlude] [--ground-height m]   the ground and what it hides
 
         options: --game <install dir>  --json  --use-mod <pmp> (its files replace the game's)
         Paths that are not local files are read from the game install (Lumina).
@@ -67,7 +71,7 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
 
 Plugin.Initialize( new StandaloneOptions {
     RootLocation = AppContext.BaseDirectory,
-    ConfigDirectory = Path.Combine( Environment.GetFolderPath( Environment.SpecialFolder.ApplicationData ), "VfxEditorStandalone" ),
+    ConfigDirectory = Environment.GetEnvironmentVariable( "VFX_CONFIG_DIR" ) is { Length: > 0 } configDir ? configDir : Path.Combine( Environment.GetFolderPath( Environment.SpecialFolder.ApplicationData ), "VfxEditorStandalone" ),
     GamePath = gamePath,
     Language = GameLocator.GuessLanguage( gamePath ),
     Headless = true,
@@ -223,11 +227,11 @@ switch( command ) {
         EditorSession.RenderResult result;
         if( sheet != null ) {
             var parts = sheet.Split( ':' ).Select( int.Parse ).ToArray();
-            result = session.RenderSequence( id, parts[0], parts[1], parts[2], 320, 240, new EditorSession.RenderRequest { View = view } );
+            result = session.RenderSequence( id, parts[0], parts[1], parts[2], 320, 240, new EditorSession.RenderRequest { View = view, ShowGround = Flag( "--ground" ), GroundOccludes = !Flag( "--no-occlude" ) } );
         }
         else {
             result = session.RenderFrame( id, new EditorSession.RenderRequest {
-                Frame = frameArg, View = view,
+                Frame = frameArg, View = view, ShowGround = Flag( "--ground" ), GroundOccludes = !Flag( "--no-occlude" ), GroundHeight = float.TryParse( Option( "--ground-height" ), out var gh ) ? gh : 0,
                 Width = int.TryParse( Option( "--width" ), out var w ) ? w : 640, Height = int.TryParse( Option( "--height" ), out var h ) ? h : 480,
                 Distance = float.TryParse( Option( "--distance" ), out var dist ) ? dist : null, Yaw = float.TryParse( Option( "--yaw" ), out var yaw ) ? yaw : null,
             } );
@@ -296,6 +300,12 @@ switch( command ) {
         while( ( baseMod = Option( "--base-mod" ) ) != null ) if( !setup.BaseMods.Contains( baseMod ) ) setup.BaseMods.Add( baseMod );
         var modPath = Option( "--mod" );
         if( modPath != null ) Console.WriteLine( $"mod: {setup.ApplyMod( modPath )} models placed" );
+        var mcdfPath = Option( "--mcdf" );
+        if( mcdfPath != null ) {
+            foreach( var note in setup.UseMcdf( mcdfPath ) ) Console.WriteLine( "mcdf: " + note );
+            Console.WriteLine( $"mcdf: {VfxEditor.Standalone.Core.GameOverlay.Count} game paths from {VfxEditor.Standalone.Core.GameOverlay.Source}" );
+        }
+        if( Flag( "--no-mcdf" ) ) setup.Mcdf = "";
         string part;
         while( ( part = Option( "--part" ) ) != null ) {
             var (slotName, path) = (part[..part.IndexOf( '=' )], part[( part.IndexOf( '=' ) + 1 )..]);
@@ -528,6 +538,652 @@ switch( command ) {
         Console.WriteLine( motionResult.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
         return motionResult["ok"]!.GetValue<bool>() ? 0 : 2;
     }
+    case "pose": {
+        // vfx pose [--race c0101] [--load pose.json|x.pose] [--turn bone=x,y,z] [--frame n] [--ik bone=x,y,z --depth 2] [--mirror l|r|flip] [--export out.pose] [--save out.json]
+        var race = Option( "--race" ) ?? "c0101";
+        // --base-mod x.pmp (repeatable): a skeleton mod such as IVCS, as the preview's base mods use it
+        string poseBase;
+        var poseBases = new List<string>();
+        while( ( poseBase = Option( "--base-mod" ) ) != null ) poseBases.Add( poseBase );
+        if( poseBases.Count > 0 ) {
+            var poseSetup = new VfxEditor.Standalone.Preview.CharacterSetup { Race = race, Preset = "", BaseMods = poseBases };
+            VfxEditor.Standalone.Preview.CharacterSetup.Set( poseSetup );
+        }
+        var skeleton = ( poseBases.Count > 0 ? VfxEditor.Standalone.Preview.CharacterSetup.Skeleton : null ) ?? VfxEditor.Standalone.Preview.CharacterSetup.LoadSkeleton( race ) ?? throw new InvalidOperationException( "no skeleton" );
+        var standing = skeleton.ReferencePose;
+        VfxEditor.Standalone.Preview.PoseTools.Skeleton = skeleton;
+        var frame = int.Parse( Option( "--frame" ) ?? "0" );
+        var load = Option( "--load" );
+        if( load != null ) {
+            if( load.EndsWith( ".pose", StringComparison.OrdinalIgnoreCase ) ) Console.WriteLine( $"loaded {VfxEditor.Standalone.Preview.PoseLayer.LoadPoseFile( load, skeleton, standing, frame, false )}" );
+            else VfxEditor.Standalone.Preview.PoseLayer.Load( load );
+        }
+        string turnSpec;
+        while( ( turnSpec = Option( "--turn" ) ) != null ) {
+            var (bone, values) = (turnSpec[..turnSpec.IndexOf( '=' )], turnSpec[( turnSpec.IndexOf( '=' ) + 1 )..].Split( ',' ).Select( v => float.Parse( v, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray());
+            VfxEditor.Standalone.Preview.PoseLayer.Set( bone, frame, new System.Numerics.Vector3( values[0], values[1], values[2] ), default, true );
+        }
+        var ik = Option( "--ik" );
+        if( ik != null ) {
+            var bone = ik[..ik.IndexOf( '=' )];
+            var v = ik[( ik.IndexOf( '=' ) + 1 )..].Split( ',' ).Select( x => float.Parse( x, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray();
+            var end = skeleton.IndexOf( bone );
+            var model = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, standing, frame );
+            var drawn = VfxEditor.Standalone.Preview.PoseTools.Locals( skeleton, model );
+            var local = ( VfxEditor.Standalone.Core.BoneTransform[] )drawn.Clone();
+            var target = new System.Numerics.Vector3( v[0], v[1], v[2] );
+            Console.WriteLine( $"ik {bone} from {model[end].Translation:F3} to {target:F3}" );
+            foreach( var joint in VfxEditor.Standalone.Preview.PoseTools.ReachFor( skeleton, local, end, target, int.Parse( Option( "--depth" ) ?? "2" ) ) ) {
+                var name = skeleton.Names[joint];
+                var change = VfxEditor.Standalone.Preview.PoseLayer.At( name, frame );
+                var @base = VfxEditor.Standalone.Preview.PoseTools.Base( drawn[joint], change );
+                VfxEditor.Standalone.Preview.PoseLayer.Set( name, frame, VfxEditor.Standalone.Preview.PoseTools.ChangeFor( @base, local[joint].Rotation, local[joint].Translation, change.Size ), true );
+                Console.WriteLine( $"  turned {name} -> {VfxEditor.Standalone.Preview.PoseLayer.At( name, frame ).Turn:F1}" );
+            }
+            Console.WriteLine( $"  reached {VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, standing, frame )[end].Translation:F3}" );
+        }
+        if( Flag( "--check" ) ) {
+            // The way keys go from one to the next: channels apart, turns the short way, curves
+            static string Ok( bool good ) => good ? "PASS" : "FAIL";
+            {
+                // ===== Feet and balance =====
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                var square = VfxEditor.Standalone.Preview.PoseBalance.Hull( [new( 0, 0 ), new( 1, 0 ), new( 1, 1 ), new( 0, 1 ), new( 0.5f, 0.5f )] );
+                Console.WriteLine( $"{Ok( square.Count == 4 )}  support outline of a square's corners and its middle has 4 corners ({square.Count})" );
+                Console.WriteLine( $"{Ok( VfxEditor.Standalone.Preview.PoseBalance.Outside( square, new( 0.5f, 0.5f ) ) == 0 && MathF.Abs( VfxEditor.Standalone.Preview.PoseBalance.Outside( square, new( 1.5f, 0.5f ) ) - 0.5f ) < 1e-4f ) }  a point inside is 0 out, one half a metre beside it 0.5 out" );
+                var soles = VfxEditor.Standalone.Preview.PoseBalance.Soles( skeleton );
+                var still = VfxEditor.Standalone.Preview.PoseBalance.At( skeleton, skeleton.WorldMatrices( skeleton.ReferencePose ), System.Numerics.Matrix4x4.Identity, soles );
+                Console.WriteLine( $"{Ok( still.Feet.All( x => x is { Down: true, Under: false } ) && still.Outside == 0 && still.Support.Count >= 3 && still.Centre is { Y: > 0.8f and < 1.3f } )}  standing at rest: both feet on the ground, centre of mass {still.Centre:F2} over them" );
+                // The whole body slides along the ground: both planted feet slide
+                VfxEditor.Standalone.Preview.PoseLayer.Set( "n_hara", 0, default, default, true, null, VfxEditor.Standalone.Preview.PoseLayer.MoveKey );
+                VfxEditor.Standalone.Preview.PoseLayer.Set( "n_hara", 30, default, new System.Numerics.Vector3( 0.3f, 0, 0 ), true, null, VfxEditor.Standalone.Preview.PoseLayer.MoveKey );
+                var found = VfxEditor.Standalone.Preview.PoseBalance.Check( skeleton, f => VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, standing, f ), System.Numerics.Matrix4x4.Identity, 0, 30 );
+                var slides = found.Where( x => x.Kind == VfxEditor.Standalone.Preview.PoseBalance.Problem.Slide ).Select( x => x.Side ).Distinct().Count();
+                Console.WriteLine( $"{Ok( slides == 2 )}  the body pushed 30 cm along the ground in a second: both feet found sliding ({string.Join( ", ", found.Select( x => $"{x.Kind} {x.Side} {x.From}-{x.To} {x.Worst:F2}" ) )})" );
+                // Sunk 10 cm: through the ground
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                VfxEditor.Standalone.Preview.PoseLayer.Set( "n_hara", 0, default, new System.Numerics.Vector3( 0, -0.1f, 0 ), true, null, VfxEditor.Standalone.Preview.PoseLayer.MoveKey );
+                found = VfxEditor.Standalone.Preview.PoseBalance.Check( skeleton, f => VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, standing, f ), System.Numerics.Matrix4x4.Identity, 0, 10 );
+                var through = found.Where( x => x.Kind == VfxEditor.Standalone.Preview.PoseBalance.Problem.Through ).ToList();
+                Console.WriteLine( $"{Ok( through.Count == 2 && through.All( x => MathF.Abs( x.Worst - 0.1f ) < 0.02f ) && found.All( x => x.Kind != VfxEditor.Standalone.Preview.PoseBalance.Problem.Slide ) )}  sunk 10 cm and still: both feet through by about 10 cm, nothing sliding" );
+                // Leaning far over, both feet down: off balance
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                VfxEditor.Standalone.Preview.PoseLayer.Set( "j_sebo_a", 0, default, new System.Numerics.Vector3( 0, 0, 0.8f ), true, null, VfxEditor.Standalone.Preview.PoseLayer.MoveKey );
+                var lean = VfxEditor.Standalone.Preview.PoseBalance.At( skeleton, VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, standing, 0 ), System.Numerics.Matrix4x4.Identity, soles );
+                Console.WriteLine( $"{Ok( lean.Outside > 0.05f )}  the upper body 80 cm ahead of the feet: centre of mass {lean.Outside * 100:F0} cm outside the feet" );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                // ===== The pose sent to Brio in the game =====
+                var (liveJson, count) = VfxEditor.Standalone.Preview.PoseTools.PoseJson( skeleton, skeleton.WorldMatrices( skeleton.ReferencePose ), "live", indented: false );
+                var parsed = System.Text.Json.Nodes.JsonNode.Parse( liveJson )!;
+                Console.WriteLine( $"{Ok( count == skeleton.Count && parsed["Bones"]!.AsObject().Count == count && parsed["FileVersion"]!.GetValue<int>() == 3 && !liveJson.Contains( '\n' ) )}  the live pose is a one-line Brio .pose (version 3) with all {count} bones" );
+                // ===== The camera: flat view, rays, saved views =====
+                var camera = new VfxEditor.Standalone.Preview.OrbitCamera { Orthographic = true, Distance = 4 };
+                var vp = camera.View * camera.Projection( 1.5f );
+                var (fromA, dirA) = camera.Ray( new( -0.8f, 0.5f ), vp );
+                var (fromB, dirB) = camera.Ray( new( 0.7f, -0.6f ), vp );
+                Console.WriteLine( $"{Ok( System.Numerics.Vector3.Dot( dirA, dirB ) > 0.9999f && System.Numerics.Vector3.Distance( fromA, fromB ) > 0.5f )}  flat view: rays under two points are parallel and start apart" );
+                Console.WriteLine( $"{Ok( MathF.Abs( camera.PerPixel( camera.Target, 500 ) - camera.PerPixel( camera.Target + new System.Numerics.Vector3( 0, 0, 30 ), 500 ) ) < 1e-6f )}  flat view: a pixel is as wide near and far" );
+                camera.Orthographic = false;
+                var mark = camera.Mark( "a" ) with { Yaw = camera.Yaw + 2, Distance = 9, Orthographic = true };
+                camera.GoTo( mark );
+                camera.Update( 0.1f );
+                var halfway = camera.Distance;
+                camera.Update( 1 );
+                Console.WriteLine( $"{Ok( halfway > 4 && halfway < 9 && MathF.Abs( camera.Distance - 9 ) < 1e-4f && camera.Orthographic )}  a saved view is reached smoothly ({halfway:F2} m on the way, then {camera.Distance:F2} m)" );
+                camera.FlatByView = true;
+                camera.Orbit( 10, 0 );
+                Console.WriteLine( $"{Ok( !camera.Orthographic )}  a view made flat by the number keys becomes deep again when turned by hand" );
+            }
+            VfxEditor.Standalone.Preview.PoseLayer.Clear();
+            VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", 0, new System.Numerics.Vector3( 0, 0, 0 ), default, true, null, VfxEditor.Standalone.Preview.PoseLayer.TurnKey );
+            VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", 10, new System.Numerics.Vector3( 0, 350, 0 ), default, true, null, VfxEditor.Standalone.Preview.PoseLayer.TurnKey );
+            VfxEditor.Standalone.Preview.PoseLayer.SetEase( [("j_kosi", 0)], VfxEditor.Standalone.Preview.PoseLayer.Linear );
+            var half = VfxEditor.Standalone.Preview.PoseLayer.At( "j_kosi", 5 ).Turn;
+            Console.WriteLine( $"{Ok( MathF.Abs( half.Y + 5 ) < 0.1f )}  0° to 350° goes the short way: halfway is {half.Y:F2}° (by numbers it would be 175°)" );
+            VfxEditor.Standalone.Preview.PoseLayer.EulerTurns = true;
+            half = VfxEditor.Standalone.Preview.PoseLayer.At( "j_kosi", 5 ).Turn;
+            VfxEditor.Standalone.Preview.PoseLayer.EulerTurns = false;
+            Console.WriteLine( $"{Ok( MathF.Abs( half.Y - 175 ) < 0.1f )}  turning by numbers spins the long way: halfway is {half.Y:F2}°" );
+            var q = VfxEditor.Standalone.Preview.PoseLayer.TurnAt( "j_kosi", 3.3f );
+            var viaDegrees = VfxEditor.Standalone.Preview.PoseLayer.Rotation( VfxEditor.Standalone.Preview.PoseLayer.At( "j_kosi", 3.3f ).Turn );
+            Console.WriteLine( $"{Ok( MathF.Abs( System.Numerics.Quaternion.Dot( q, viaDegrees ) ) > 0.99999f )}  the turn put on the bone matches the turn shown" );
+
+            VfxEditor.Standalone.Preview.PoseLayer.Clear();
+            VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", 0, new System.Numerics.Vector3( 30, 0, 0 ), default, true, null, VfxEditor.Standalone.Preview.PoseLayer.TurnKey );
+            VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", 10, default, new System.Numerics.Vector3( 0, 0.2f, 0 ), true, null, VfxEditor.Standalone.Preview.PoseLayer.MoveKey );
+            VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", 20, new System.Numerics.Vector3( 60, 0, 0 ), default, true, null, VfxEditor.Standalone.Preview.PoseLayer.TurnKey );
+            var mid = VfxEditor.Standalone.Preview.PoseLayer.At( "j_kosi", 10 );
+            var keys = VfxEditor.Standalone.Preview.PoseLayer.Bones["j_kosi"];
+            Console.WriteLine( $"{Ok( keys[1].Channels == VfxEditor.Standalone.Preview.PoseLayer.MoveKey && MathF.Abs( mid.Turn.X - 45 ) < 0.5f && MathF.Abs( mid.Move.Y - 0.2f ) < 1e-5f )}  a move-only key leaves the turn going 30°→60° untouched (turn {mid.Turn.X:F2}° at the move key, move {mid.Move.Y:F3})" );
+
+            var key = new VfxEditor.Standalone.Preview.PoseLayer.Key { Ease = VfxEditor.Standalone.Preview.PoseLayer.Custom, Curve = VfxEditor.Standalone.Preview.PoseLayer.Presets.First( p => p.Name.Contains( "Back" ) ).Curve };
+            var peak = Enumerable.Range( 0, 101 ).Max( i => VfxEditor.Standalone.Preview.PoseLayer.Eased( key, i / 100f ) );
+            Console.WriteLine( $"{Ok( peak > 1.05f && VfxEditor.Standalone.Preview.PoseLayer.Eased( key, 1 ) == 1 )}  the overshoot preset goes past the key ({peak:F3}) and lands on it" );
+            key.Curve = [0.42f, 0, 0.58f, 1];
+            var e = Enumerable.Range( 0, 11 ).Select( i => VfxEditor.Standalone.Preview.PoseLayer.Eased( key, i / 10f ) ).ToArray();
+            Console.WriteLine( $"{Ok( MathF.Abs( e[5] - 0.5f ) < 0.01f && e[1] < 0.05f && e.Zip( e.Skip( 1 ) ).All( p => p.Second >= p.First ) )}  ease in-out is slow at the ends and even ({string.Join( " ", e.Select( v => v.ToString( "0.00" ) ) )})" );
+            VfxEditor.Standalone.Preview.PoseLayer.RemoveChannels( [("j_kosi", 20, VfxEditor.Standalone.Preview.PoseLayer.TurnKey)] );
+            Console.WriteLine( $"{Ok( keys.Count == 2 )}  taking the only channel out of a key removes it" );
+            // Breakdowns, key to key, the loop
+            VfxEditor.Standalone.Preview.PoseLayer.Clear();
+            VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", 0, new System.Numerics.Vector3( 0, 0, 0 ), new System.Numerics.Vector3( 0, 0, 0 ), true );
+            VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", 20, new System.Numerics.Vector3( 0, 80, 0 ), new System.Numerics.Vector3( 0, 0.1f, 0 ), true );
+            var made = VfxEditor.Standalone.Preview.PoseLayer.Breakdown( "j_kosi", 5, 0.5f );
+            var bd = VfxEditor.Standalone.Preview.PoseLayer.At( "j_kosi", 5 );
+            Console.WriteLine( $"{Ok( made == VfxEditor.Standalone.Preview.PoseLayer.AllKeys && MathF.Abs( bd.Turn.Y - 40 ) < 0.05f && MathF.Abs( bd.Move.Y - 0.05f ) < 1e-5f )}  a 50% breakdown at frame 5 sits halfway between the keys, not where the ease had it (turn {bd.Turn.Y:F2}°, move {bd.Move.Y:F3})" );
+            VfxEditor.Standalone.Preview.PoseLayer.Breakdown( "j_kosi", 10, 1.25f );
+            var push = VfxEditor.Standalone.Preview.PoseLayer.At( "j_kosi", 10 ).Turn.Y;
+            Console.WriteLine( $"{Ok( MathF.Abs( push - ( 40 + 1.25f * 40 ) ) < 0.05f )}  125% pushes past the next key: the keys around frame 10 are now 5 and 20, so {push:F2}° = 40 + 1.25×40" );
+            Console.WriteLine( $"{Ok( VfxEditor.Standalone.Preview.PoseLayer.Breakdown( "j_kosi", 30, 0.5f ) == 0 )}  no breakdown after the last key" );
+            Console.WriteLine( $"{Ok( VfxEditor.Standalone.Preview.PoseLayer.NextKey( 5, true ) == 10 && VfxEditor.Standalone.Preview.PoseLayer.NextKey( 5, false ) == 0 && VfxEditor.Standalone.Preview.PoseLayer.NextKey( 20, true ) == null )}  next and previous keys" );
+            VfxEditor.Standalone.Playback.Range = (10, 50);
+            Console.WriteLine( $"{Ok( VfxEditor.Standalone.Playback.Wrap( 50 ) == 10 && VfxEditor.Standalone.Playback.Wrap( 3 ) == 10 && VfxEditor.Standalone.Playback.Wrap( 30 ) == null )}  the loop goes back to its start at its end and from before it" );
+            VfxEditor.Standalone.Playback.Range = null;
+            VfxEditor.Standalone.Preview.PoseLayer.Clear();
+            foreach( var f in new[] { 10, 20, 30 } ) VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", f, new System.Numerics.Vector3( f, 0, 0 ), default, true );
+            var stretched = VfxEditor.Standalone.Preview.PoseLayer.ScaleKeys( [("j_kosi", 10), ("j_kosi", 20), ("j_kosi", 30)], 10, 2 );
+            var framesNow = string.Join( ",", VfxEditor.Standalone.Preview.PoseLayer.Bones["j_kosi"].Select( k => k.Frame ) );
+            Console.WriteLine( $"{Ok( framesNow == "10,30,50" && VfxEditor.Standalone.Preview.PoseLayer.At( "j_kosi", 30 ).Turn.X == 20 )}  stretching keys 10/20/30 twice as long about 10 puts them at {framesNow}, values kept" );
+            var copies = VfxEditor.Standalone.Preview.PoseLayer.DuplicateKeys( [("j_kosi", 10), ("j_kosi", 30)], 60 );
+            framesNow = string.Join( ",", VfxEditor.Standalone.Preview.PoseLayer.Bones["j_kosi"].Select( k => k.Frame ) );
+            Console.WriteLine( $"{Ok( framesNow == "10,30,50,70,90" && VfxEditor.Standalone.Preview.PoseLayer.At( "j_kosi", 90 ).Turn.X == 20 )}  copying keys 60 frames on keeps the originals ({framesNow})" );
+            VfxEditor.Standalone.Preview.PoseLayer.Clear();
+            // Simplify: a key on the straight line between its neighbours goes, one off it stays
+            foreach( var (f, x) in new[] { (0, 0f), (10, 10f), (20, 20f), (30, 5f), (40, 0f) } ) VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", f, new System.Numerics.Vector3( x, 0, 0 ), default, true );
+            VfxEditor.Standalone.Preview.PoseLayer.SetEase( VfxEditor.Standalone.Preview.PoseLayer.Bones["j_kosi"].Select( k => ("j_kosi", k.Frame) ), VfxEditor.Standalone.Preview.PoseLayer.Linear );
+            var reducedCount = VfxEditor.Standalone.Preview.PoseLayer.Reduce( ["j_kosi"] );
+            framesNow = string.Join( ",", VfxEditor.Standalone.Preview.PoseLayer.Bones["j_kosi"].Select( k => k.Frame ) );
+            Console.WriteLine( $"{Ok( reducedCount == 1 && framesNow == "0,20,30,40" )}  reducing keys takes out only the one on a straight line (left {framesNow})" );
+            VfxEditor.Standalone.Preview.PoseLayer.Clear();
+
+            // Animation layers (as Maya's): additive, override, weight, mute, solo, undo, saving
+            {
+                var PL = typeof( VfxEditor.Standalone.Preview.PoseLayer );
+                var hipsAt = skeleton.IndexOf( "j_kosi" );
+                float HipTurn() {
+                    var local = ( BoneTransform[] )standing.Clone();
+                    VfxEditor.Standalone.Preview.PoseLayer.Apply( local, skeleton, 0 );
+                    var d = System.Numerics.Quaternion.Normalize( local[hipsAt].Rotation * System.Numerics.Quaternion.Inverse( standing[hipsAt].Rotation ) );
+                    return 2 * MathF.Acos( Math.Min( 1, MathF.Abs( d.W ) ) ) * 180 / MathF.PI;
+                }
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", 0, new System.Numerics.Vector3( 20, 0, 0 ), default, true, null, VfxEditor.Standalone.Preview.PoseLayer.TurnKey );
+                VfxEditor.Standalone.Preview.PoseLayer.Remember();
+                VfxEditor.Standalone.Preview.PoseLayer.AddLayer( "top" );
+                VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", 0, new System.Numerics.Vector3( 10, 0, 0 ), default, true, null, VfxEditor.Standalone.Preview.PoseLayer.TurnKey );
+                var top = VfxEditor.Standalone.Preview.PoseLayer.Layers[1];
+                var added = HipTurn();
+                top.Weight = 0.5f; VfxEditor.Standalone.Preview.PoseLayer.LayersChanged();
+                var halfAdded = HipTurn();
+                top.Weight = 1; top.Override = true;
+                var replaced = HipTurn();
+                top.Weight = 0.5f;
+                var halfReplaced = HipTurn();
+                top.Weight = 1; top.Override = false; top.Mute = true;
+                var muted = HipTurn();
+                top.Mute = false; top.Solo = true;
+                var solo = HipTurn();
+                top.Solo = false;
+                Console.WriteLine( $"{Ok( MathF.Abs( added - 30 ) < 0.1f && MathF.Abs( halfAdded - 25 ) < 0.1f )}  an additive layer of 10° over a base of 20° makes 30° (at half weight {halfAdded:F1}°)" );
+                Console.WriteLine( $"{Ok( MathF.Abs( replaced - 10 ) < 0.1f && MathF.Abs( halfReplaced - 15 ) < 0.1f )}  an override layer of 10° replaces the 20° below ({replaced:F1}°; at half weight {halfReplaced:F1}°)" );
+                Console.WriteLine( $"{Ok( MathF.Abs( muted - 20 ) < 0.1f && MathF.Abs( solo - 10 ) < 0.1f )}  muting the top layer leaves {muted:F1}°; soloing it plays it alone ({solo:F1}°)" );
+                var layersFile = Path.Combine( Path.GetTempPath(), "vfx-layers-check.json" );
+                VfxEditor.Standalone.Preview.PoseLayer.Save( layersFile );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                VfxEditor.Standalone.Preview.PoseLayer.Load( layersFile );
+                var reloaded = HipTurn();
+                Console.WriteLine( $"{Ok( VfxEditor.Standalone.Preview.PoseLayer.Layers.Count == 2 && VfxEditor.Standalone.Preview.PoseLayer.Layers[1].Name == "top" && MathF.Abs( reloaded - 30 ) < 0.1f )}  two layers saved and read back ({reloaded:F1}°)" );
+                VfxEditor.Standalone.Preview.PoseLayer.Undo();
+                Console.WriteLine( $"{Ok( VfxEditor.Standalone.Preview.PoseLayer.Layers.Count == 1 && MathF.Abs( HipTurn() - 20 ) < 0.1f )}  undo takes the added layer away again" );
+                File.WriteAllText( layersFile, "{\"j_kosi\":[{\"Frame\":0,\"Turn\":{\"X\":5,\"Y\":0,\"Z\":0},\"Move\":{\"X\":0,\"Y\":0,\"Z\":0},\"Size\":{\"X\":0,\"Y\":0,\"Z\":0},\"Ease\":0,\"Channels\":1}]}" );
+                VfxEditor.Standalone.Preview.PoseLayer.Load( layersFile );
+                Console.WriteLine( $"{Ok( VfxEditor.Standalone.Preview.PoseLayer.Layers.Count == 1 && MathF.Abs( HipTurn() - 5 ) < 0.1f )}  an older keys file still loads, as one layer" );
+                // Merge down: an additive 10° on a base of 20° at half weight becomes one layer of 25°
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", 0, new System.Numerics.Vector3( 20, 0, 0 ), default, true, null, VfxEditor.Standalone.Preview.PoseLayer.TurnKey );
+                VfxEditor.Standalone.Preview.PoseLayer.AddLayer( "top" );
+                VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", 0, new System.Numerics.Vector3( 10, 0, 0 ), default, true, null, VfxEditor.Standalone.Preview.PoseLayer.TurnKey );
+                VfxEditor.Standalone.Preview.PoseLayer.Layers[1].Weight = 0.5f;
+                var beforeMerge = HipTurn();
+                VfxEditor.Standalone.Preview.PoseLayer.MergeDown( skeleton, 10 );
+                Console.WriteLine( $"{Ok( VfxEditor.Standalone.Preview.PoseLayer.Layers.Count == 1 && MathF.Abs( HipTurn() - beforeMerge ) < 0.1f )}  merging the layer down keeps the pose ({beforeMerge:F1}° before, {HipTurn():F1}° after)" );
+                // Scale: the motion from the rest pose doubled
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", 0, new System.Numerics.Vector3( 20, 0, 0 ), default, true, null, VfxEditor.Standalone.Preview.PoseLayer.TurnKey );
+                VfxEditor.Standalone.Preview.PoseLayer.AddLayer( "scale" );
+                VfxEditor.Standalone.Preview.PoseLayer.Layers[1].Mode = VfxEditor.Standalone.Preview.PoseLayer.Blend.Scale;
+                VfxEditor.Standalone.Preview.PoseLayer.Layers[1].Amount = 2;
+                VfxEditor.Standalone.Preview.PoseLayer.Layers[1].Only = ["j_kosi"];
+                var restLocal = ( BoneTransform[] )skeleton.ReferencePose.Clone();
+                VfxEditor.Standalone.Preview.PoseLayer.Apply( restLocal, skeleton, 0 );
+                var fromRest = System.Numerics.Quaternion.Normalize( restLocal[hipsAt].Rotation * System.Numerics.Quaternion.Inverse( skeleton.ReferencePose[hipsAt].Rotation ) );
+                var scaledTurn = 2 * MathF.Acos( Math.Min( 1, MathF.Abs( fromRest.W ) ) ) * 180 / MathF.PI;
+                Console.WriteLine( $"{Ok( MathF.Abs( scaledTurn - 40 ) < 0.2f )}  a scale layer of 2x on the hips makes their 20° from rest {scaledTurn:F1}°" );
+                File.Delete( layersFile );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                _ = PL;
+            }
+
+            // Pose library: keep a pose as a Brio .pose, put it on whole, half way, mirrored, or on some bones only
+            {
+                var PLy = typeof( VfxEditor.Standalone.Preview.PoseLayer );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                VfxEditor.Standalone.Preview.PoseLayer.Set( "j_ude_a_l", 0, new System.Numerics.Vector3( 0, 0, 40 ), default, false );
+                VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kubi", 0, new System.Numerics.Vector3( 20, 0, 0 ), default, false );
+                var kept = Path.Combine( Path.GetTempPath(), "vfx-library-check.pose" );
+                VfxEditor.Standalone.Preview.PoseTools.ExportPose( kept, skeleton, VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, standing, 0 ), "check" );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                var (libraryPose, _, _) = VfxEditor.Standalone.Preview.PoseLayer.ReadPose( kept, skeleton, standing );
+                float Angle( string bone ) { var q = VfxEditor.Standalone.Preview.PoseLayer.TurnAt( bone, 0 ); return 2 * MathF.Acos( Math.Min( 1, MathF.Abs( q.W ) ) ) * 180 / MathF.PI; }
+                VfxEditor.Standalone.Preview.PoseLayer.PutPose( libraryPose, skeleton, 0, false, _ => true );
+                var whole = (Angle( "j_ude_a_l" ), Angle( "j_kubi" ));
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                VfxEditor.Standalone.Preview.PoseLayer.PutPose( libraryPose, skeleton, 0, false, _ => true, 0.5f );
+                var halfway = Angle( "j_ude_a_l" );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                VfxEditor.Standalone.Preview.PoseLayer.PutPose( libraryPose, skeleton, 0, false, _ => true, 1, mirror: true );
+                var mirrored = (Angle( "j_ude_a_r" ), Angle( "j_ude_a_l" ));
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                VfxEditor.Standalone.Preview.PoseLayer.PutPose( libraryPose, skeleton, 0, false, b => VfxEditor.Standalone.Preview.PoseTools.OnPage( b, VfxEditor.Standalone.Preview.PoseTools.Page.Face ) );
+                var faceOnly = (Angle( "j_ude_a_l" ), VfxEditor.Standalone.Preview.PoseLayer.Bones.Count);
+                Console.WriteLine( $"{Ok( MathF.Abs( whole.Item1 - 40 ) < 0.5f && MathF.Abs( whole.Item2 - 20 ) < 0.5f )}  a kept pose goes back on whole (arm {whole.Item1:F1}°, neck {whole.Item2:F1}°)" );
+                Console.WriteLine( $"{Ok( MathF.Abs( halfway - 20 ) < 0.5f )}  at 50% blend it goes half way ({halfway:F1}°)" );
+                Console.WriteLine( $"{Ok( MathF.Abs( mirrored.Item1 - 40 ) < 0.5f && mirrored.Item2 < 0.5f )}  mirrored, the right arm turns instead ({mirrored.Item1:F1}°, left {mirrored.Item2:F1}°)" );
+                Console.WriteLine( $"{Ok( faceOnly.Item1 < 0.5f )}  on the face page's bones only, the arm stays ({faceOnly.Item2} bones changed)" );
+                File.Delete( kept );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                _ = PLy;
+            }
+
+            // Constraints: look at, follow (an IK target on the hips), copy turn
+            {
+                var PC = typeof( VfxEditor.Standalone.Preview.PoseConstraints );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                System.Numerics.Matrix4x4[] Posed() { var l = ( BoneTransform[] )standing.Clone(); VfxEditor.Standalone.Preview.PoseLayer.Apply( l, skeleton, 0 ); return skeleton.WorldMatrices( l ); }
+                var still = Posed();
+                var head = skeleton.IndexOf( "j_kao" );
+                var look = VfxEditor.Standalone.Preview.PoseConstraints.LookAt( skeleton, still, "j_kao" );
+                look.Point = still[head].Translation + new System.Numerics.Vector3( 1, 0.3f, 0.5f );
+                VfxEditor.Standalone.Preview.PoseConstraints.List.Add( look );
+                var looked = Posed();
+                System.Numerics.Matrix4x4.Decompose( looked[head], out _, out var headTurn, out _ );
+                var aim = System.Numerics.Vector3.Normalize( System.Numerics.Vector3.Transform( look.Axis, headTurn ) );
+                var wantAim = System.Numerics.Vector3.Normalize( look.Point - looked[head].Translation );
+                var aimOff = MathF.Acos( Math.Clamp( System.Numerics.Vector3.Dot( aim, wantAim ), -1, 1 ) ) * 180 / MathF.PI;
+                look.Weight = 0.5f;
+                var halfLooked = Posed();
+                System.Numerics.Matrix4x4.Decompose( halfLooked[head], out _, out var halfTurn, out _ );
+                var halfAim = MathF.Acos( Math.Clamp( System.Numerics.Vector3.Dot( System.Numerics.Vector3.Normalize( System.Numerics.Vector3.Transform( look.Axis, halfTurn ) ), wantAim ), -1, 1 ) ) * 180 / MathF.PI;
+                Console.WriteLine( $"{Ok( aimOff < 0.5f && halfAim > 5 )}  look at: the head points at the point ({aimOff:F2}° off; at half weight {halfAim:F1}° off)" );
+                VfxEditor.Standalone.Preview.PoseConstraints.List.Clear();
+
+                // A left hand's IK target held on the hips: the hips turn, the hand goes round with them
+                var chain = VfxEditor.Standalone.Preview.PoseIk.Chains[0];
+                var track = VfxEditor.Standalone.Preview.PoseIk.Track( chain );
+                var hand = skeleton.IndexOf( chain.End );
+                var hips = skeleton.IndexOf( "j_kosi" );
+                VfxEditor.Standalone.Preview.PoseLayer.Set( track, 0, new System.Numerics.Vector3( 1, 0, 0 ), still[hand].Translation, false, null, VfxEditor.Standalone.Preview.PoseLayer.TurnKey | VfxEditor.Standalone.Preview.PoseLayer.MoveKey );
+                VfxEditor.Standalone.Preview.PoseConstraints.List.Add( VfxEditor.Standalone.Preview.PoseConstraints.Hold( skeleton, Posed(), track, "j_kosi", false, 0 ) );
+                VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", 0, new System.Numerics.Vector3( 0, 30, 0 ), default, false );
+                var turned = Posed();
+                var handFromHips = System.Numerics.Vector3.Distance( turned[hand].Translation, turned[hips].Translation );
+                var before = System.Numerics.Vector3.Distance( still[hand].Translation, still[hips].Translation );
+                var handMoved = System.Numerics.Vector3.Distance( turned[hand].Translation, still[hand].Translation );
+                Console.WriteLine( $"{Ok( MathF.Abs( handFromHips - before ) < 0.01f && handMoved > 0.02f )}  follow: an IK hand held on the hips goes round with them (moved {handMoved * 100:F1} cm, {before * 100:F1} → {handFromHips * 100:F1} cm from the hips)" );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+
+                // Copy turn: the right hand keeps its turn against the left hand
+                var right = skeleton.IndexOf( "j_te_r" );
+                var left = skeleton.IndexOf( "j_te_l" );
+                VfxEditor.Standalone.Preview.PoseConstraints.List.Add( VfxEditor.Standalone.Preview.PoseConstraints.Hold( skeleton, still, "j_te_r", "j_te_l", true, 0 ) );
+                VfxEditor.Standalone.Preview.PoseLayer.Set( "j_te_l", 0, new System.Numerics.Vector3( 0, 0, 45 ), default, false );
+                var copied = Posed();
+                System.Numerics.Matrix4x4.Decompose( still[right], out _, out var r0, out _ );
+                System.Numerics.Matrix4x4.Decompose( still[left], out _, out var l0, out _ );
+                System.Numerics.Matrix4x4.Decompose( copied[right], out _, out var r1, out _ );
+                System.Numerics.Matrix4x4.Decompose( copied[left], out _, out var l1, out _ );
+                float Between( System.Numerics.Quaternion a, System.Numerics.Quaternion b ) { var d = System.Numerics.Quaternion.Normalize( System.Numerics.Quaternion.Inverse( a ) * b ); return 2 * MathF.Acos( Math.Min( 1, MathF.Abs( d.W ) ) ) * 180 / MathF.PI; }
+                var rightTurned = Between( r0, r1 );
+                var keptAgainst = MathF.Abs( Between( l0, r0 ) - Between( l1, r1 ) );
+                Console.WriteLine( $"{Ok( MathF.Abs( rightTurned - 45 ) < 1 && keptAgainst < 0.5f )}  copy turn: the right hand turns {rightTurned:F1}° with the left one's 45°" );
+                // Saved with the pose and read back
+                var constraintsFile = Path.Combine( Path.GetTempPath(), "vfx-constraints-check.json" );
+                VfxEditor.Standalone.Preview.PoseLayer.Save( constraintsFile );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                VfxEditor.Standalone.Preview.PoseLayer.Load( constraintsFile );
+                var reread = VfxEditor.Standalone.Preview.PoseConstraints.List;
+                Console.WriteLine( $"{Ok( reread.Count == 1 && reread[0].Kind == VfxEditor.Standalone.Preview.PoseConstraints.Kind.CopyTurn && MathF.Abs( Between( l0, reread[0].OffsetTurn ) - Between( l0, r0 * System.Numerics.Quaternion.Identity ) ) < 400 && MathF.Abs( Between( r1, ( ( System.Func<System.Numerics.Quaternion> )( () => { System.Numerics.Matrix4x4.Decompose( Posed()[right], out _, out var q, out _ ); return q; } ) )() ) ) < 0.5f )}  constraints are saved with the pose and read back" );
+                File.Delete( constraintsFile );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                _ = PC;
+            }
+
+            // Mocap: a BVH in a T pose (Mixamo names) onto the game's A-posed skeleton
+            {
+                var ch = "CHANNELS 3 Zrotation Xrotation Yrotation";
+                string Arm( string side, float x ) => $"JOINT {side}Shoulder {{ OFFSET {0.05f * x} 0.35 0 {ch} JOINT {side}Arm {{ OFFSET {0.1f * x} 0 0 {ch} JOINT {side}ForeArm {{ OFFSET {0.25f * x} 0 0 {ch} JOINT {side}Hand {{ OFFSET {0.25f * x} 0 0 {ch} End Site {{ OFFSET {0.1f * x} 0 0 }} }} }} }} }}";
+                string Leg( string side, float x ) => $"JOINT {side}UpLeg {{ OFFSET {0.1f * x} 0 0 {ch} JOINT {side}Leg {{ OFFSET 0 -0.45 0 {ch} JOINT {side}Foot {{ OFFSET 0 -0.45 0 {ch} JOINT {side}ToeBase {{ OFFSET 0 -0.05 0.12 {ch} End Site {{ OFFSET 0 0 0.05 }} }} }} }} }}";
+                var bvh = $"HIERARCHY ROOT Hips {{ OFFSET 0 1 0 CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation JOINT Spine {{ OFFSET 0 0.1 0 {ch} JOINT Neck {{ OFFSET 0 0.4 0 {ch} JOINT Head {{ OFFSET 0 0.1 0 {ch} End Site {{ OFFSET 0 0.1 0 }} }} }} {Arm( "Left", 1 )} {Arm( "Right", -1 )} }} {Leg( "Left", 1 )} {Leg( "Right", -1 )} }} MOTION Frames: 2 Frame Time: 0.0333333 ";
+                var still = new float[63];
+                still[1] = 1;
+                var lowered = ( float[] )still.Clone();
+                lowered[1] = 1.1f;
+                lowered[18] = -60;
+                bvh += string.Join( " ", still.Select( v => v.ToString( System.Globalization.CultureInfo.InvariantCulture ) ) ) + " " + string.Join( " ", lowered.Select( v => v.ToString( System.Globalization.CultureInfo.InvariantCulture ) ) );
+                var motion = VfxEditor.Standalone.Preview.BvhImport.Parse( bvh );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                var (bvhFrames, bvhBones) = VfxEditor.Standalone.Preview.BvhImport.Apply( motion, skeleton );
+                int ua = skeleton.IndexOf( "j_ude_a_l" ), ub = skeleton.IndexOf( "j_ude_b_l" ), ra = skeleton.IndexOf( "j_ude_a_r" ), rb = skeleton.IndexOf( "j_ude_b_r" ), hips = skeleton.IndexOf( "j_kosi" );
+                var tpose = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, 0 );
+                var down = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, 1 );
+                var leftT = System.Numerics.Vector3.Normalize( tpose[ub].Translation - tpose[ua].Translation );
+                var rightT = System.Numerics.Vector3.Normalize( tpose[rb].Translation - tpose[ra].Translation );
+                var leftDown = System.Numerics.Vector3.Normalize( down[ub].Translation - down[ua].Translation );
+                var restArm = System.Numerics.Vector3.Normalize( standingWorld( ub ) - standingWorld( ua ) );
+                Console.WriteLine( $"{Ok( bvhBones.Count( b => b.StartsWith( "j_" ) ) == 20 && bvhFrames == 2 )}  a BVH with Mixamo names finds {bvhBones.Count( b => b.StartsWith( "j_" ) )} body bones (the body carried by {bvhBones.FirstOrDefault( b => b.StartsWith( "n_" ) ) ?? "j_kosi"}), {bvhFrames} frames" );
+                Console.WriteLine( $"{Ok( MathF.Abs( leftT.Y ) < 0.05f && MathF.Abs( rightT.Y ) < 0.05f && restArm.Y < -0.2f )}  its T pose lifts the game's lowered arms level (left {leftT.Y:F2}, right {rightT.Y:F2}; the game's rest {restArm.Y:F2})" );
+                Console.WriteLine( $"{Ok( MathF.Abs( leftDown.Y + MathF.Sin( MathF.PI / 3 ) ) < 0.05f )}  the left arm turned 60° down in the file goes 60° down in the game ({leftDown.Y:F2}, wanted {-MathF.Sin( MathF.PI / 3 ):F2})" );
+                var rise = down[hips].Translation.Y - tpose[hips].Translation.Y;
+                Console.WriteLine( $"{Ok( rise > 0.05f && rise < 0.15f )}  the hips rise with the file's, scaled to the character ({rise:F3} m)" );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                // FBX through Blender (only when asked: it runs Blender): the same motion made into an FBX by Blender, then read back
+                if( Option( "--blender" ) is { } blenderAsked ) {
+                    var blenderExe = VfxEditor.Standalone.Preview.FbxImport.FindBlender( blenderAsked == "auto" ? null : blenderAsked );
+                    var work = Path.Combine( Path.GetTempPath(), "vfx-fbx-check" );
+                    Directory.CreateDirectory( work );
+                    var bvhFile = Path.Combine( work, "check.bvh" );
+                    var fbxFile = Path.Combine( work, "check.fbx" );
+                    // Blender reads BVH a line at a time: braces, offsets, channels and each frame on lines of their own
+                    var header = bvh[..bvh.IndexOf( " MOTION", StringComparison.Ordinal )];
+                    foreach( var word in new[] { " ROOT", " JOINT", " End Site", " OFFSET", " CHANNELS", " {", " }" } ) header = header.Replace( word, "\n" + word.Trim() );
+                    string Line( float[] f ) => string.Join( " ", f.Select( v => v.ToString( System.Globalization.CultureInfo.InvariantCulture ) ) );
+                    File.WriteAllText( bvhFile, $"{header}\nMOTION\nFrames: 2\nFrame Time: 0.0333333\n{Line( still )}\n{Line( lowered )}\n" );
+                    var make = new System.Diagnostics.ProcessStartInfo( blenderExe! ) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                    foreach( var arg in new[] { "-b", "--factory-startup", "--python-expr", "import bpy, sys\na = sys.argv[sys.argv.index('--') + 1:]\nbpy.ops.wm.read_factory_settings(use_empty=True)\nbpy.ops.import_anim.bvh(filepath=a[0], update_scene_fps=True, update_scene_duration=True)\nbpy.ops.export_scene.fbx(filepath=a[1], bake_anim=True, bake_anim_simplify_factor=0.0, add_leaf_bones=False)", "--", bvhFile, fbxFile } ) make.ArgumentList.Add( arg );
+                    using( var blenderRun = System.Diagnostics.Process.Start( make )! ) { blenderRun.StandardOutput.ReadToEnd(); blenderRun.WaitForExit( 180_000 ); }
+                    var fromFbx = VfxEditor.Standalone.Preview.FbxImport.Read( fbxFile, blenderExe );
+                    var (fbxFrames, fbxBones) = VfxEditor.Standalone.Preview.BvhImport.Apply( fromFbx, skeleton );
+                    var fbxDown = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, fbxFrames - 1 );
+                    var fbxArm = System.Numerics.Vector3.Normalize( fbxDown[ub].Translation - fbxDown[ua].Translation );
+                    Console.WriteLine( $"{Ok( fbxBones.Count >= 18 && MathF.Abs( fbxArm.Y + MathF.Sin( MathF.PI / 3 ) ) < 0.05f )}  an FBX read through Blender ({Path.GetFileName( blenderExe )}) finds {fbxBones.Count} bones, and its left arm goes 60° down ({fbxArm.Y:F2})" );
+                    VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                    if( MathF.Abs( fbxArm.Y + MathF.Sin( MathF.PI / 3 ) ) < 0.05f ) Directory.Delete( work, true ); else Console.WriteLine( $"      (files kept in {work})" );
+                }
+                System.Numerics.Vector3 standingWorld( int i ) => skeleton.WorldMatrices( standing )[i].Translation;
+            }
+
+            // A real MMD motion: how it reads and goes on, and where the body ends up
+            if( Option( "--vmd" ) is { } vmdPath ) {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var real = VfxEditor.Standalone.Preview.VmdImport.Read( vmdPath );
+                var readTime = clock.ElapsedMilliseconds;
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                clock.Restart();
+                var (realFrames, realBones) = VfxEditor.Standalone.Preview.BvhImport.Apply( real, skeleton );
+                Console.WriteLine( $"VMD: {real.Frames.Count} frames read in {readTime} ms, {realFrames} keyed in {clock.ElapsedMilliseconds} ms; bones: {string.Join( " ", realBones )}" );
+                // Each limb's direction in the file against the game's, frame by frame (the same space: up +Y, left +X, front +Z)
+                {
+                    var limbs = new (string A, string B, string GA, string GB)[] {
+                        ("左腕", "左ひじ", "j_ude_a_l", "j_ude_b_l"), ("左ひじ", "左手首", "j_ude_b_l", "j_te_l"), ("右腕", "右ひじ", "j_ude_a_r", "j_ude_b_r"), ("右ひじ", "右手首", "j_ude_b_r", "j_te_r"),
+                        ("左足", "左ひざ", "j_asi_a_l", "j_asi_c_l"), ("左ひざ", "左足首", "j_asi_c_l", "j_asi_d_l"), ("右足", "右ひざ", "j_asi_a_r", "j_asi_c_r"), ("右ひざ", "右足首", "j_asi_c_r", "j_asi_d_r"),
+                        ("上半身", "首", "j_sebo_a", "j_kubi"), ("首", "頭", "j_kubi", "j_kao"), ("左手首", "左中指１", "j_te_l", "j_naka_a_l"), ("左中指１", "左中指３", "j_naka_a_l", "j_naka_b_l"),
+                    };
+                    var names = real.Joints.Select( j => j.Name ).ToList();
+                    float Angle( System.Numerics.Vector3 x, System.Numerics.Vector3 y ) => MathF.Acos( Math.Clamp( System.Numerics.Vector3.Dot( System.Numerics.Vector3.Normalize( x ), System.Numerics.Vector3.Normalize( y ) ), -1, 1 ) ) * 180 / MathF.PI;
+                    var (_, restFile) = VfxEditor.Standalone.Preview.BvhImport.World( real, null );
+                    var restGame = skeleton.WorldMatrices();
+                    var sums = new float[limbs.Length]; var worst = new float[limbs.Length]; var restOff = new float[limbs.Length]; var samples = 0;
+                    for( var li = 0; li < limbs.Length; li++ ) restOff[li] = Angle( restFile[names.IndexOf( limbs[li].B )] - restFile[names.IndexOf( limbs[li].A )], restGame[skeleton.IndexOf( limbs[li].GB )].Translation - restGame[skeleton.IndexOf( limbs[li].GA )].Translation );
+                    for( var f = 0; f < realFrames; f += 10 ) {
+                        var (_, filePlaces) = VfxEditor.Standalone.Preview.BvhImport.World( real, real.Frames[f] );
+                        var m = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, f );
+                        for( var li = 0; li < limbs.Length; li++ ) {
+                            var angle = Angle( filePlaces[names.IndexOf( limbs[li].B )] - filePlaces[names.IndexOf( limbs[li].A )], m[skeleton.IndexOf( limbs[li].GB )].Translation - m[skeleton.IndexOf( limbs[li].GA )].Translation );
+                            sums[li] += angle; worst[li] = Math.Max( worst[li], angle );
+                        }
+                        samples++;
+                    }
+                    Console.WriteLine( "     limb directions, file against game (mean / worst / at rest): " + string.Join( "  ", limbs.Select( ( lb, i ) => $"{lb.GA}->{lb.GB} {sums[i] / samples:F1}/{worst[i]:F0}/{restOff[i]:F0}°" ) ) );
+                }
+                var keysBefore = VfxEditor.Standalone.Preview.PoseLayer.Bones.Values.Sum( k => k.Count );
+                clock.Restart();
+                var reducedKeys = args.Contains( "--vmd-keep" ) ? 0 : VfxEditor.Standalone.Preview.PoseLayer.Reduce( realBones, 0.5f );
+                var reduceTime = clock.ElapsedMilliseconds;
+                clock.Restart();
+                for( var f = 0; f < 120; f++ ) VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, f * 7 % realFrames );
+                Console.WriteLine( $"     keys {keysBefore} -> {keysBefore - reducedKeys} after reducing ({reduceTime} ms); a frame's pose takes {clock.Elapsed.TotalMilliseconds / 120:F2} ms" );
+                string ParentOf( string n ) => skeleton.IndexOf( n ) is >= 0 and var pi && skeleton.Parents[pi] >= 0 ? skeleton.Names[skeleton.Parents[pi]] : "-";
+                Console.WriteLine( $"     parents: j_kosi<-{ParentOf( "j_kosi" )} j_sebo_a<-{ParentOf( "j_sebo_a" )} j_asi_a_l<-{ParentOf( "j_asi_a_l" )} n_hara<-{ParentOf( "n_hara" )}" );
+                Console.WriteLine( $"     game finger bones: {string.Join( " ", skeleton.Names.Where( n => n.StartsWith( "j_oya" ) || n.StartsWith( "j_hito" ) || n.StartsWith( "j_naka" ) || n.StartsWith( "j_kusu" ) || n.StartsWith( "j_ko_" ) ) )}" );
+                int fl = skeleton.IndexOf( "j_asi_d_l" ), fr = skeleton.IndexOf( "j_asi_d_r" ), hl = skeleton.IndexOf( "j_te_l" ), hp = skeleton.IndexOf( "j_kosi" ), hd = skeleton.IndexOf( "j_kao" );
+                var lowest = float.MaxValue; var highest = float.MinValue; var bad = 0;
+                for( var f = 0; f < realFrames; f += Math.Max( 1, realFrames / 400 ) ) {
+                    var m = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, f );
+                    if( m.Any( x => float.IsNaN( x.Translation.X ) ) ) bad++;
+                    lowest = Math.Min( lowest, Math.Min( m[fl].Translation.Y, m[fr].Translation.Y ) );
+                    highest = Math.Max( highest, m[hd].Translation.Y );
+                }
+                foreach( var f in new[] { 0, realFrames / 4, realFrames / 2, realFrames * 3 / 4 } ) {
+                    var m = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, f );
+                    Console.WriteLine( $"     frame {f}: hips {m[hp].Translation:F2} head {m[hd].Translation:F2} feet {m[fl].Translation:F2} {m[fr].Translation:F2} left hand {m[hl].Translation:F2}" );
+                }
+                Console.WriteLine( $"     feet lowest {lowest:F3}, head highest {highest:F3}, frames with NaN {bad}" );
+                {
+                    // Feet and balance over the whole motion
+                    clock.Restart();
+                    var findings = VfxEditor.Standalone.Preview.PoseBalance.Check( skeleton, f => VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, f ), System.Numerics.Matrix4x4.Identity, 0, realFrames - 1 );
+                    var soles = VfxEditor.Standalone.Preview.PoseBalance.Soles( skeleton );
+                    var standingCheck = VfxEditor.Standalone.Preview.PoseBalance.At( skeleton, skeleton.WorldMatrices( skeleton.ReferencePose ), System.Numerics.Matrix4x4.Identity, soles );
+                    Console.WriteLine( $"     balance: rest feet {string.Join( " ", standingCheck.Feet.Select( x => x?.Height.ToString( "F3" ) ?? "-" ) )}, rest centre {standingCheck.Centre:F2} outside {standingCheck.Outside:F3}; soles {string.Join( " ", soles.Select( x => $"{x.Ankle:F3}/{x.Toe:F3}" ) )}" );
+                    Console.WriteLine( $"     feet check ({clock.ElapsedMilliseconds} ms): {findings.Count( x => x.Kind == VfxEditor.Standalone.Preview.PoseBalance.Problem.Slide )} slides, {findings.Count( x => x.Kind == VfxEditor.Standalone.Preview.PoseBalance.Problem.Through )} through the ground, {findings.Count( x => x.Kind == VfxEditor.Standalone.Preview.PoseBalance.Problem.Balance )} off balance" );
+                    foreach( var x in findings.Take( 6 ) ) Console.WriteLine( $"       {x.Kind} side {x.Side} frames {x.From}-{x.To} worst {x.Worst:F3} m" );
+                }
+                if( Option( "--vmd-save" ) is { } keep ) { VfxEditor.Standalone.Preview.PoseLayer.Save( keep ); Console.WriteLine( $"     saved the layer to {keep}" ); }
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+            }
+
+            // MMD: a VMD with the left arm turned down, the hips moved forward and the left foot lifted by its leg IK
+            {
+                System.Text.Encoding.RegisterProvider( System.Text.CodePagesEncodingProvider.Instance );
+                var sjis = System.Text.Encoding.GetEncoding( 932 );
+                using var vmdBytes = new MemoryStream();
+                var w = new BinaryWriter( vmdBytes );
+                byte[] Fixed( string text, int length, System.Text.Encoding e ) { var b = new byte[length]; var t = e.GetBytes( text ); Array.Copy( t, b, Math.Min( t.Length, length ) ); return b; }
+                w.Write( Fixed( "Vocaloid Motion Data 0002", 30, System.Text.Encoding.ASCII ) );
+                w.Write( Fixed( "check", 20, sjis ) );
+                var vmdKeys = new List<(string Bone, int Frame, System.Numerics.Vector3 Move, System.Numerics.Quaternion Turn)> {
+                    ("左腕", 0, default, System.Numerics.Quaternion.Identity),
+                    // Down by 30° (in MMD's left-handed space: about Z the other way round from ours, then flipped back)
+                    ("左腕", 10, default, new( 0, 0, MathF.Sin( -15 * MathF.PI / 180 ), MathF.Cos( 15 * MathF.PI / 180 ) )),
+                    ("センター", 0, default, System.Numerics.Quaternion.Identity),
+                    ("センター", 10, new( 0, 0, -3 ), System.Numerics.Quaternion.Identity),
+                    ("左足ＩＫ", 0, default, System.Numerics.Quaternion.Identity),
+                    ("左足ＩＫ", 10, new( 0, 2, 0 ), System.Numerics.Quaternion.Identity),
+                };
+                w.Write( ( uint )vmdKeys.Count );
+                foreach( var (bone, keyFrame, move, turn) in vmdKeys ) {
+                    w.Write( Fixed( bone, 15, sjis ) );
+                    w.Write( ( uint )keyFrame );
+                    w.Write( move.X ); w.Write( move.Y ); w.Write( move.Z );
+                    w.Write( turn.X ); w.Write( turn.Y ); w.Write( turn.Z ); w.Write( turn.W );
+                    var curve = new byte[64];
+                    for( var c = 0; c < 4; c++ ) (curve[c], curve[c + 4], curve[c + 8], curve[c + 12]) = (20, 20, 107, 107);
+                    w.Write( curve );
+                }
+                w.Write( 0u ); w.Write( 0u ); w.Write( 0u ); w.Write( 0u ); w.Write( 0u ); // faces, cameras, lights, shadows, IK switches
+                var mmd = VfxEditor.Standalone.Preview.VmdImport.Parse( vmdBytes.ToArray(), out _ );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                var (vmdFrames, vmdBones) = VfxEditor.Standalone.Preview.BvhImport.Apply( mmd, skeleton );
+                int ua = skeleton.IndexOf( "j_ude_a_l" ), ub = skeleton.IndexOf( "j_ude_b_l" ), hipsAt = skeleton.IndexOf( "j_kosi" ), footAt = skeleton.IndexOf( "j_asi_d_l" ), otherFoot = skeleton.IndexOf( "j_asi_d_r" );
+                var first = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, 0 );
+                var later = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, 10 );
+                float Below( System.Numerics.Matrix4x4[] m ) { var d = System.Numerics.Vector3.Normalize( m[ub].Translation - m[ua].Translation ); return MathF.Asin( -d.Y ) * 180 / MathF.PI; }
+                var scale = first[hipsAt].Translation.Y / 11.5f;
+                var lift = later[footAt].Translation.Y - first[footAt].Translation.Y;
+                var otherLift = later[otherFoot].Translation.Y - first[otherFoot].Translation.Y;
+                var forward = later[hipsAt].Translation.Z - first[hipsAt].Translation.Z;
+                Console.WriteLine( $"{Ok( vmdBones.Count >= 18 && vmdFrames == 11 )}  a VMD with MMD's names finds {vmdBones.Count} body bones, {vmdFrames} frames" );
+                Console.WriteLine( $"{Ok( MathF.Abs( Below( first ) - 37 ) < 3 && MathF.Abs( Below( later ) - Below( first ) - 30 ) < 3 )}  its left arm turned 30° down goes from {Below( first ):F1}° to {Below( later ):F1}° below level" );
+                Console.WriteLine( $"{Ok( MathF.Abs( forward - 3 * scale ) < 0.03f )}  the centre bone moved forward moves the hips {forward * 100:F1} cm forward (wanted {3 * scale * 100:F1})" );
+                Console.WriteLine( $"{Ok( MathF.Abs( lift - 2 * scale ) < 0.04f && MathF.Abs( otherLift ) < 0.01f )}  the left leg IK lifts the left foot {lift * 100:F1} cm (wanted {2 * scale * 100:F1}), the right stays ({otherLift * 100:F1})" );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+            }
+
+            // A skeleton mod (IVCS): its own page, the game's bones kept in order, its bones written into an animation
+            if( poseBases.Count > 0 && skeleton.Names.Any( n => n.StartsWith( "iv_" ) ) ) {
+                var game = VfxEditor.Standalone.Preview.CharacterSetup.LoadSkeleton( race, vanilla: true );
+                var modded = VfxEditor.Standalone.Preview.CharacterSetup.LoadSkeleton( race );
+                var ivcs = skeleton.Names.Count( n => VfxEditor.Standalone.Preview.PoseTools.PageOf( n ) == VfxEditor.Standalone.Preview.PoseTools.Page.Ivcs );
+                var shared = VfxEditor.Standalone.Preview.PoseLayer.Shared( game, modded );
+                Console.WriteLine( $"{Ok( ivcs > 30 && shared >= game.Count - 1 )}  the IVCS skeleton has {modded.Count} bones and keeps {shared} of the game's {game.Count} as they are; {ivcs} on the IVCS page" );
+                if( Option( "--pap" ) is { } ivcsPap ) {
+                    var pap = new PapEdit( FormatRegistry.ReadBytes( ivcsPap, out _ ), ivcsPap );
+                    VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                    VfxEditor.Standalone.Preview.PoseLayer.Set( "iv_c_mune_l", 0, new System.Numerics.Vector3( 10, 0, 0 ), default, false );
+                    VfxEditor.Standalone.Preview.PoseLayer.Bake( pap, 0, race, addTracks: true );
+                    var back = new PapEdit( pap.ToBytes(), ivcsPap ).Animation( 0 );
+                    var at = modded.IndexOf( "iv_c_mune_l" );
+                    Console.WriteLine( $"{Ok( back.Bones.Contains( at ) && VfxEditor.Standalone.Preview.PoseLayer.BakedWithMod )}  an IVCS bone (iv_c_mune_l, bone {at}) gets a track in the animation, marked as needing IVCS in the game" );
+                    VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                }
+            }
+
+            // A clip gets tracks for bones it did not move; the rest of its movement stays
+            if( Option( "--pap" ) is { } papFile ) {
+                var papData = FormatRegistry.ReadBytes( papFile, out _ );
+                var trackPap = new PapEdit( papData, papFile );
+                var before = trackPap.Animation( 0 );
+                var newBone = Enumerable.Range( 0, skeleton.Count ).First( b => !before.Bones.Contains( b ) && skeleton.Names[b].StartsWith( "j_" ) );
+                var keptBone = before.Bones[Math.Min( 5, before.Bones.Length - 1 )];
+                VfxEditor.Standalone.Preview.PoseLayer.Set( skeleton.Names[newBone], 0, new System.Numerics.Vector3( 0, 0, 30 ), default, false );
+                var (_, skippedNow) = VfxEditor.Standalone.Preview.PoseLayer.Bake( trackPap, 0, race, addTracks: true );
+                var trackBack = new PapEdit( trackPap.ToBytes(), papFile ).Animation( 0 );
+                var track = Array.IndexOf( trackBack.Bones, newBone );
+                var turnNow = VfxEditor.Standalone.Preview.PoseLayer.TurnAt( skeleton.Names[newBone], 0 );
+                var expected = before.Additive ? turnNow : System.Numerics.Quaternion.Normalize( turnNow * skeleton.ReferencePose[newBone].Rotation ); // an additive clip keeps the change itself
+                var got = track >= 0 ? trackBack.Sample( 0.1f )[track].Rotation : default;
+                var keptBefore = before.Sample( 0.3f )[Array.IndexOf( before.Bones, keptBone )];
+                var keptAfter = trackBack.Sample( 0.3f )[Array.IndexOf( trackBack.Bones, keptBone )];
+                Console.WriteLine( $"{Ok( track >= 0 && skippedNow.Count == 0 && MathF.Abs( System.Numerics.Quaternion.Dot( got, expected ) ) > 0.9999f )}  a clip without {skeleton.Names[newBone]} gets a track for it ({before.Bones.Length} -> {trackBack.Bones.Length} tracks) holding the pose, after saving and reading again{( before.Additive ? " (additive: the change itself)" : "" )}" );
+                Console.WriteLine( $"{Ok( MathF.Abs( System.Numerics.Quaternion.Dot( keptBefore.Rotation, keptAfter.Rotation ) ) > 0.9999f && System.Numerics.Vector3.Distance( keptBefore.Translation, keptAfter.Translation ) < 0.001f )}  the clip's other tracks keep their movement" );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                var fresh = new PapEdit( papData, papFile );
+                var madeIndex = fresh.NewClip( 0, "vfxs_new", 61, b => b < skeleton.Count ? skeleton.ReferencePose[b] : new BoneTransform { Rotation = System.Numerics.Quaternion.Identity, Scale = System.Numerics.Vector3.One } );
+                var madeBack = new PapEdit( fresh.ToBytes(), papFile );
+                var madeAnim = madeBack.Animation( madeBack.IndexOf( "vfxs_new" ) );
+                Console.WriteLine( $"{Ok( MathF.Abs( madeAnim.Duration - 2 ) < 0.01f && madeBack.Clips.Count == fresh.Clips.Count )}  a new clip 'vfxs_new' of 61 frames ({madeAnim.Duration:F2} s), standing still, as clip {madeIndex}" );
+
+                // Another race: the clip fitted to a Lalafell's skeleton
+                var fromSkeleton = VfxEditor.Standalone.Preview.CharacterSetup.LoadSkeleton( race, vanilla: true );
+                var lala = VfxEditor.Standalone.Preview.CharacterSetup.LoadSkeleton( "c1101", vanilla: true );
+                var moved = new PapEdit( papData, papFile );
+                var original = moved.Animation( 0 );
+                var (keptTracks, droppedTracks, heightRatio) = moved.Retarget( 0, fromSkeleton, lala );
+                moved.ModelId = 1101;
+                var movedBack = new PapEdit( moved.ToBytes(), papFile );
+                var fitted = movedBack.Animation( 0 );
+                BoneTransform[] Posed( VfxEditor.Standalone.Core.HavokAnimation a, VfxEditor.Standalone.Core.HavokSkeleton s, float t ) {
+                    var local = ( BoneTransform[] )s.ReferencePose.Clone();
+                    var sample = a.Sample( t );
+                    for( var k = 0; k < a.Bones.Length; k++ ) if( a.Bones[k] < local.Length ) local[a.Bones[k]] = a.Additive ? local[a.Bones[k]] : sample[k];
+                    return local;
+                }
+                int fromHips = fromSkeleton.IndexOf( "j_kosi" ), lalaHips = lala.IndexOf( "j_kosi" ), fromArm = fromSkeleton.IndexOf( "j_ude_b_l" ), lalaArm = lala.IndexOf( "j_ude_b_l" );
+                var bigHips = fromSkeleton.WorldMatrices( Posed( original, fromSkeleton, 0.5f ) )[fromHips].Translation.Y;
+                var smallHips = lala.WorldMatrices( Posed( fitted, lala, 0.5f ) )[lalaHips].Translation.Y;
+                var armBefore = Posed( original, fromSkeleton, 0.5f )[fromArm].Rotation;
+                var armAfter = Posed( fitted, lala, 0.5f )[lalaArm].Rotation;
+                Console.WriteLine( $"{Ok( keptTracks > 0 && movedBack.ModelId == 1101 && MathF.Abs( smallHips - bigHips * heightRatio ) < 0.01f && MathF.Abs( System.Numerics.Quaternion.Dot( armBefore, armAfter ) ) > 0.9999f )}  fitted to a Lalafell (c1101): {keptTracks} tracks kept, {droppedTracks.Count} dropped, hips at {smallHips:F3} m (were {bigHips:F3}, ×{heightRatio:F2}), the turns kept" );
+            }
+
+            // The other side following: mirror, same way, opposite (with the real skeleton's arms)
+            {
+                var restPose = skeleton.WorldMatrices();
+                int arm = skeleton.IndexOf( "j_ude_a_l" ), handL = skeleton.IndexOf( "j_te_l" ), handR = skeleton.IndexOf( "j_te_r" );
+                System.Numerics.Matrix4x4.Decompose( restPose[skeleton.Parents[arm]], out _, out var parentTurn, out _ );
+                System.Numerics.Vector3 Hands( VfxEditor.Standalone.Preview.PoseTools.Side side, System.Numerics.Vector3 axis, out System.Numerics.Vector3 left ) {
+                    VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                    var model = System.Numerics.Quaternion.CreateFromAxisAngle( axis, MathF.PI / 6 );
+                    var local = System.Numerics.Quaternion.Inverse( parentTurn ) * model * parentTurn;
+                    var change = new VfxEditor.Standalone.Preview.PoseLayer.Change( VfxEditor.Standalone.Preview.PoseLayer.Degrees( local ), default, default );
+                    VfxEditor.Standalone.Preview.PoseLayer.Set( "j_ude_a_l", 0, change, true );
+                    VfxEditor.Standalone.Preview.PoseLayer.Set( "j_ude_a_r", 0, VfxEditor.Standalone.Preview.PoseTools.OtherSide( side, "j_ude_a_l", change ), true );
+                    var posed = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, 0 );
+                    left = posed[handL].Translation - restPose[handL].Translation;
+                    return posed[handR].Translation - restPose[handR].Translation;
+                }
+                var r = Hands( VfxEditor.Standalone.Preview.PoseTools.Side.Mirror, System.Numerics.Vector3.UnitZ, out var lh );
+                Console.WriteLine( $"{Ok( System.Numerics.Vector3.Distance( r, lh with { X = -lh.X } ) < 1e-4f )}  mirror: raising the left arm sideways raises the right one the same way, mirrored (left hand {lh:F3}, right {r:F3})" );
+                r = Hands( VfxEditor.Standalone.Preview.PoseTools.Side.Same, System.Numerics.Vector3.UnitX, out lh );
+                Console.WriteLine( $"{Ok( System.Numerics.Vector3.Distance( r, lh ) < 1e-4f && MathF.Abs( lh.Z ) > 0.05f )}  same way: swinging the left arm forward swings the right one forward just as far (both hands move {lh:F3} / {r:F3})" );
+                r = Hands( VfxEditor.Standalone.Preview.PoseTools.Side.Same, System.Numerics.Vector3.UnitZ, out lh );
+                Console.WriteLine( $"{Ok( lh.Y * r.Y < 0 )}  same way: turning the left arm toward the character's side turns the right one the same way, so one hand rises as the other drops ({lh.Y:F3} / {r.Y:F3})" );
+                r = Hands( VfxEditor.Standalone.Preview.PoseTools.Side.Opposite, System.Numerics.Vector3.UnitX, out lh );
+                Console.WriteLine( $"{Ok( lh.Z * r.Z < 0 && MathF.Abs( MathF.Abs( lh.Z ) - MathF.Abs( r.Z ) ) < 0.02f )}  opposite: the left arm swinging forward swings the right one back, as in walking ({lh.Z:F3} / {r.Z:F3})" );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+            }
+
+            // IK chains that stay on: reach, bend towards the pole, blend, a planted foot
+            {
+                var restPose = skeleton.WorldMatrices();
+                var leg = VfxEditor.Standalone.Preview.PoseIk.Chains[2];
+                var track = VfxEditor.Standalone.Preview.PoseIk.Track( leg );
+                int foot = skeleton.IndexOf( leg.End ), knee = skeleton.IndexOf( leg.Middle ), hip = skeleton.IndexOf( leg.Upper );
+                var goal = restPose[foot].Translation + new System.Numerics.Vector3( 0, 0.25f, 0.15f ); // foot lifted and forward
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                VfxEditor.Standalone.Preview.PoseLayer.Set( track, 0, default, goal, true, null, VfxEditor.Standalone.Preview.PoseLayer.MoveKey );
+                var posed = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, 0 );
+                var miss = System.Numerics.Vector3.Distance( posed[foot].Translation, goal );
+                Console.WriteLine( $"{Ok( miss < 0.001f )}  the left foot reaches its target ({miss * 1000:F2} mm off)" );
+                System.Numerics.Matrix4x4.Decompose( restPose[foot], out _, out var restFoot, out _ );
+                System.Numerics.Matrix4x4.Decompose( posed[foot], out _, out var posedFoot, out _ );
+                Console.WriteLine( $"{Ok( MathF.Abs( System.Numerics.Quaternion.Dot( restFoot, posedFoot ) ) > 0.9999f )}  the foot keeps facing as it did (stays flat)" );
+                var lengths = System.Numerics.Vector3.Distance( posed[hip].Translation, posed[knee].Translation ) - System.Numerics.Vector3.Distance( restPose[hip].Translation, restPose[knee].Translation );
+                Console.WriteLine( $"{Ok( MathF.Abs( lengths ) < 1e-4f )}  bones keep their length" );
+                var kneeForward = posed[knee].Translation.Z - ( posed[hip].Translation.Z + posed[foot].Translation.Z ) / 2;
+                var pole = posed[knee].Translation + new System.Numerics.Vector3( 0.5f, 0, 0 ); // to the character's left
+                VfxEditor.Standalone.Preview.PoseLayer.Set( track, 0, default, goal, true, pole, VfxEditor.Standalone.Preview.PoseLayer.SizeKey );
+                var turned = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, 0 );
+                var kneeOut = turned[knee].Translation.X - ( turned[hip].Translation.X + turned[foot].Translation.X ) / 2;
+                Console.WriteLine( $"{Ok( kneeOut > 0.03f && System.Numerics.Vector3.Distance( turned[foot].Translation, goal ) < 0.001f )}  a pole to the left turns the knee out to the left (by {kneeOut:F3} m; before it bent {kneeForward:F3} m forward) and the foot still reaches" );
+                VfxEditor.Standalone.Preview.PoseLayer.Set( track, 0, new System.Numerics.Vector3( 0.5f, 0, 0 ), goal, true, null, VfxEditor.Standalone.Preview.PoseLayer.TurnKey );
+                var halfFoot = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, 0 )[foot].Translation;
+                var full = System.Numerics.Vector3.Distance( restPose[foot].Translation, goal );
+                Console.WriteLine( $"{Ok( System.Numerics.Vector3.Distance( halfFoot, goal ) > 0.02f && System.Numerics.Vector3.Distance( halfFoot, restPose[foot].Translation ) > 0.02f )}  IK at 50% leaves the foot between the pose and the target" );
+                // A planted foot: the hips go down and forward, the foot stays
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                var planted = restPose[foot].Translation;
+                VfxEditor.Standalone.Preview.PoseLayer.Set( track, 0, default, planted, true, null, VfxEditor.Standalone.Preview.PoseLayer.MoveKey );
+                VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", 0, default, new System.Numerics.Vector3( 0, -0.12f, 0.05f ), true, null, VfxEditor.Standalone.Preview.PoseLayer.MoveKey );
+                var crouch = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, 0 );
+                var other = skeleton.IndexOf( "j_asi_d_r" );
+                Console.WriteLine( $"{Ok( System.Numerics.Vector3.Distance( crouch[foot].Translation, planted ) < 0.001f && System.Numerics.Vector3.Distance( crouch[other].Translation, restPose[other].Translation ) > 0.05f )}  the planted left foot stays put as the hips drop, the free right foot goes with them" );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                _ = full;
+            }
+            VfxEditor.Standalone.Preview.PoseLayer.Clear();
+        }
+        if( Flag( "--pages" ) ) foreach( var g in Enumerable.Range( 0, skeleton.Count ).Select( i => skeleton.Names[i] ).GroupBy( VfxEditor.Standalone.Preview.PoseTools.PageOf ) ) Console.WriteLine( $"{g.Key}: {string.Join( " ", g.Where( n => VfxEditor.Standalone.Preview.PoseTools.OnPage( n, g.Key ) ) )}" );
+        var mirror = Option( "--mirror" );
+        if( mirror != null ) VfxEditor.Standalone.Preview.PoseTools.MirrorPose( mirror == "flip" ? null : "_" + mirror );
+        foreach( var (bone, keys) in VfxEditor.Standalone.Preview.PoseLayer.Bones.OrderBy( b => b.Key ) ) Console.WriteLine( $"  {bone,-14} {string.Join( "  ", keys.Select( k => $"f{k.Frame} turn {k.Turn:F1} move {k.Move:F3}" ) )}" );
+        var export = Option( "--export" );
+        if( export != null ) Console.WriteLine( $"exported {VfxEditor.Standalone.Preview.PoseTools.ExportPose( export, skeleton, VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, standing, frame ) )} bones to {export}" );
+        var save = Option( "--save" );
+        if( save != null ) VfxEditor.Standalone.Preview.PoseLayer.Save( save );
+        return 0;
+    }
+    case "mcdf": {
+        // vfx mcdf <file> [--extract dir] [--design]: what a Mare character file holds
+        var mcdf = McdfFile.Open( argList[1], Option( "--extract" ) );
+        Console.WriteLine( $"{Path.GetFileName( argList[1] )}: {mcdf.Files.Count} files, {mcdf.Swaps.Count} swaps; {mcdf.Description}" );
+        foreach( var group in mcdf.Files.SelectMany( f => f.GamePaths ).GroupBy( p => Path.GetExtension( p ) ).OrderByDescending( g => g.Count() ) ) Console.WriteLine( $"  {group.Key,-6} {group.Count()}" );
+        if( mcdf.ReadLook() is { } look ) Console.WriteLine( $"look: race {look.Race} clan {look.Clan} gender {look.Gender} -> {McdfFile.RaceCode( look.Race, look.Clan, look.Gender )}, face {look.Face}, hair {look.Hair}, tail {look.Tail}; gear {string.Join( ", ", look.Gear.Select( g => $"{g.Key}={g.Value.Item}" ) )}" );
+        if( Flag( "--design" ) ) Console.WriteLine( mcdf.Design()?.ToString() );
+        if( Flag( "--all" ) ) foreach( var f in mcdf.Files ) foreach( var p in f.GamePaths ) Console.WriteLine( $"  {p}  ->  {f.Hash}" );
+        else foreach( var p in mcdf.Files.SelectMany( f => f.GamePaths ).Where( p => p.EndsWith( ".mdl" ) || p.EndsWith( ".sklb" ) ) ) Console.WriteLine( "  " + p );
+        return 0;
+    }
     case "layers": {
         // vfx layers <pap> --clip name [--bone j_x] [--amp 1.5 | --turn x,y,z] [--range a-b] [--fade n] [--rest] --out new.pap
         var layerPap = new PapEdit( FormatRegistry.ReadBytes( argList[1], out _ ), argList[1] );
@@ -626,7 +1282,7 @@ switch( command ) {
         return packed["ok"]!.GetValue<bool>() ? 0 : 2;
     }
     case "game": {
-        // vfx game status | recent | character | stop | clear | timelines <text> | play <kind> <target> | push <game path=file>… [--play kind --target X]
+        // vfx game status | recent | character | stop | pose <file.pose>|release | clear | timelines <text> | play <kind> <target> | push <game path=file>… [--play kind --target X]
         var (playKind, playTarget) = (Option( "--play" ), Option( "--target" ));
         var words = argList.Skip( 1 ).ToList();
         JsonObject reply;
@@ -636,13 +1292,15 @@ switch( command ) {
                 "recent" => GameBridge.Send( new JsonObject { ["command"] = "recent" } ),
                 "character" => GameBridge.Character(),
                 "stop" => GameBridge.Stop(),
+                "pose" when words.Count > 1 && words[1] == "release" => GameBridge.Pose( "", release: true ),
+                "pose" when words.Count > 1 && File.Exists( words[1] ) => GameBridge.Pose( File.ReadAllText( words[1] ) ),
                 "clear" => GameBridge.Send( new JsonObject { ["command"] = "clear" } ),
                 "timelines" when words.Count > 1 => GameBridge.Timelines( string.Join( " ", words.Skip( 1 ) ) ),
                 "play" when words.Count > 2 => GameBridge.Play( words[1], string.Join( " ", words.Skip( 2 ) ) ),
                 "push" when words.Count > 1 => GameBridge.Push( words.Skip( 1 ).Select( pair => pair.Split( '=', 2 ) is [var game, var local] && File.Exists( local )
                     ? new ModExport.Item( game.Trim().Replace( '\\', '/' ).ToLowerInvariant(), File.ReadAllBytes( local ) )
                     : throw new ArgumentException( $"expected <game path>=<local file>: {pair}" ) ).ToList(), playKind == null ? null : GameBridge.PlayRequest( playKind, playTarget ?? "" ) ),
-                _ => throw new ArgumentException( "vfx game status | recent | character | stop | clear | timelines <text> | play <effect|timeline|emote> <target> | push <game path=file>…" ),
+                _ => throw new ArgumentException( "vfx game status | recent | character | stop | pose <file.pose>|release | clear | timelines <text> | play <effect|timeline|emote> <target> | push <game path=file>…" ),
             };
         }
         catch( Exception e ) when( e is ArgumentException or IOException or InvalidOperationException ) {

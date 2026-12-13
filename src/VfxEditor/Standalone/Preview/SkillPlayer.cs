@@ -113,6 +113,77 @@ namespace VfxEditor.Standalone.Preview {
             if( Skill.Actor != null ) Dress();
             var skeleton = Scene.Caster.Skeleton;
             if( skeleton == null ) return;
+            var pose = Animated( skeleton, time );
+            if( Shake > 0 && pose.Length > 0 ) {
+                if( advance && !still ) Swung += MathF.Tau / 45; // once in a second and a half
+                pose[0].Translation += new Vector3( MathF.Sin( Swung ) * 0.3f * Shake, 0, 0 );
+                pose[0].Rotation = Quaternion.Normalize( Quaternion.CreateFromAxisAngle( Vector3.UnitY, MathF.Sin( Swung + 1 ) * Shake ) * pose[0].Rotation );
+            }
+            PoseLayer.Apply( pose, skeleton, time ); // posed by hand
+            Finish( skeleton, pose, time, advance );
+        }
+
+        /// <summary>
+        /// Bakes the hair, skirt and tail sway between two frames into a new animation layer on top: the physics run from a
+        /// settled start, each frame's sway keyed as a turn of its bone, then the keys the curves do not need taken out. The
+        /// live sway is switched off after, as the layer now holds it (mute the layer and switch it on again to go back).
+        /// </summary>
+        /// <returns>Frames run, bones keyed and keys kept; null when the character has no physics.</returns>
+        public (int Frames, int Bones, int Keys)? BakeSway( int from, int to, string layerName, float tolerance = 0.3f ) {
+            var skeleton = Scene.Caster.Skeleton;
+            if( skeleton == null || Sway == null || Sway.Chains == 0 || to <= from ) return null;
+            var turns = new Dictionary<int, List<(int Frame, Quaternion Turn)>>();
+            Sway.Reset();
+            BoneTransform[] Before( int frame ) {
+                var pose = Animated( skeleton, frame );
+                PoseLayer.Apply( pose, skeleton, frame );
+                return pose;
+            }
+            // Settled first, as when a skill starts
+            var first = Before( from );
+            for( var i = 0; i < 60; i++ ) Sway.Advance( ( BoneTransform[] )first.Clone() );
+            for( var frame = from; frame <= to; frame++ ) {
+                var pose = Before( frame );
+                Sway.Advance( pose );
+                foreach( var (bone, sway) in Sway.Turns ) {
+                    // The layer's turn goes before the bone's (turn * rotation); the sway after it (rotation * sway)
+                    var rotation = pose[bone].Rotation;
+                    var turn = Quaternion.Normalize( rotation * sway * Quaternion.Inverse( rotation ) );
+                    if( !turns.TryGetValue( bone, out var list ) ) turns[bone] = list = [];
+                    list.Add( (frame, turn) );
+                }
+            }
+            if( turns.Count == 0 ) return null;
+            PoseLayer.Choose( PoseLayer.Layers.Count - 1 );
+            PoseLayer.AddLayer( layerName );
+            var names = new List<string>();
+            foreach( var (bone, list) in turns ) {
+                var name = skeleton.Names[bone];
+                names.Add( name );
+                // Frames before the bone first swayed hold still
+                if( list[0].Frame > from ) PoseLayer.Set( name, from, Vector3.Zero, Vector3.Zero, true, channels: PoseLayer.TurnKey );
+                foreach( var (frame, turn) in list ) PoseLayer.Set( name, frame, PoseLayer.Degrees( turn ), Vector3.Zero, true, channels: PoseLayer.TurnKey );
+            }
+            PoseLayer.Reduce( names, tolerance );
+            PhysicsSway.Enabled = false;
+            Sway.Reset();
+            return (to - from + 1, names.Count, names.Sum( n => PoseLayer.Bones.TryGetValue( n, out var k ) ? k.Count : 0 ));
+        }
+
+        /// <summary>
+        /// The caster's pose at a moment, worked out without moving anything (no physics, no shake): for onion skins and
+        /// motion paths. Null without a skeleton.
+        /// </summary>
+        public System.Numerics.Matrix4x4[] PoseAt( float time ) {
+            var skeleton = Scene.Caster.Skeleton;
+            if( skeleton == null ) return null;
+            var pose = Animated( skeleton, time );
+            PoseLayer.Apply( pose, skeleton, time );
+            return skeleton.WorldMatrices( pose );
+        }
+
+        /// <summary>The stance and the animations of the skill at a moment, eased into each other.</summary>
+        private BoneTransform[] Animated( HavokSkeleton skeleton, float time ) {
             var pose = Local( skeleton, Skill.Stance, Skill.Stance == null ? 0 : time % Skill.Stance.Length );
             foreach( var motion in Skill.Motions.OrderBy( m => m.Start ) ) {
                 var age = time - motion.Start;
@@ -129,12 +200,10 @@ namespace VfxEditor.Standalone.Preview {
                 var weight = Math.Clamp( Math.Min( ( age + 1 ) / BlendFrames, 1 - ( age - face.Length ) / BlendFrames ), 0, 1 );
                 for( var i = 0; i < pose.Length; i++ ) pose[i] = BoneTransform.Blend( pose[i], next[i], weight );
             }
-            if( Shake > 0 && pose.Length > 0 ) {
-                if( advance && !still ) Swung += MathF.Tau / 45; // once in a second and a half
-                pose[0].Translation += new Vector3( MathF.Sin( Swung ) * 0.3f * Shake, 0, 0 );
-                pose[0].Rotation = Quaternion.Normalize( Quaternion.CreateFromAxisAngle( Vector3.UnitY, MathF.Sin( Swung + 1 ) * Shake ) * pose[0].Rotation );
-            }
-            PoseLayer.Apply( pose, skeleton, time ); // posed by hand
+            return pose;
+        }
+
+        private void Finish( HavokSkeleton skeleton, BoneTransform[] pose, float time, bool advance ) {
             if( PhysicsSway.Enabled && Sway != null ) {
                 if( advance ) Sway.Advance( pose );
                 Sway.Apply( pose );

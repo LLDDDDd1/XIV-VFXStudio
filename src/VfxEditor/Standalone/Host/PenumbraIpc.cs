@@ -46,7 +46,7 @@ namespace VfxEditor.Interop.Penumbra {
         public MetaManipulation[] GetPlayerMetaManipulations() => [];
 
         public bool PenumbraFileExists( string path, out string localPath ) {
-            localPath = Standalone.Core.EffectMod.Resolve( path );
+            localPath = Standalone.Core.EffectMod.Resolve( path ) ?? Standalone.Core.GameOverlay.Resolve( path );
             return localPath != null;
         }
 

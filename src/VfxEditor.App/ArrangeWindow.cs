@@ -36,7 +36,7 @@ internal sealed class ArrangeWindow( PreviewWindow preview ) {
     }
 
     private void Body() {
-        if( !Playback.TimelineBelow ) Playback.DrawBar(); // the timeline panel has the one bar; the ruler here still moves the time
+        // The time has its bar on the preview (or the timeline panel); the ruler here moves it too
 
         if( preview.PlayingSkill is not { } player ) {
             Gui.TextWrapped( "在预览里播放一个技能（“技能…”或“在技能里播放”），它的动作、表情、声音、特效和道具会按时间排在这里¦Play a skill in the preview (Skill… or Play in skill); its animations, expressions, sounds, effects and props are laid out here by time" );
@@ -52,7 +52,7 @@ internal sealed class ArrangeWindow( PreviewWindow preview ) {
         var bars = new List<Bar>();
         foreach( var m in skill.Motions ) bars.Add( new( "动作¦Motion", m.Start, m.Length, m.Clip.Name, 0xFF3A8CC8, m ) );
         foreach( var f in skill.Faces ) bars.Add( new( "表情¦Expression", f.Start, f.Length, f.Clip.Name, 0xFFB050C0, f ) );
-        foreach( var s in skill.Sounds ) bars.Add( new( "声音¦Sound", s.Start, 8, $"{Path.GetFileNameWithoutExtension( s.Path )} #{s.Index}", 0xFF40B0B0, s ) );
+        foreach( var s in skill.Sounds ) bars.Add( new( "声音¦Sound", s.Start, Math.Max( 4, preview.SoundShape( s.Path, s.Index )?.Length ?? 8 ), $"{Path.GetFileNameWithoutExtension( s.Path )} #{s.Index}", 0xFF40B0B0, s ) );
         foreach( var e in skill.Effects ) bars.Add( new( "特效¦Effect", e.Start, e.Length, Path.GetFileNameWithoutExtension( e.Path ), 0xFFC07060, e ) );
         foreach( var p in skill.Summons ) bars.Add( new( "道具¦Prop", p.Start, p.Length, Path.GetFileNameWithoutExtension( p.Model ), 0xFF50A070, p ) );
         foreach( var (bone, keys) in PoseLayer.Bones ) foreach( var k in keys ) bars.Add( new( "姿势¦Pose", k.Frame, 0, bone, 0xFF40D0FF, (bone, k.Frame) ) );
@@ -94,8 +94,8 @@ internal sealed class ArrangeWindow( PreviewWindow preview ) {
 
         Bar? under = null;
         // A bar of the skill's own timeline follows the mouse while it is dragged, in whole frames
-        var moved = Dragged != null && ImGui.IsMouseDown( ImGuiMouseButton.Left ) ? MathF.Round( ( io.MousePos.X - DragFrom ) / PixelsPerFrame ) : 0;
-        if( moved != 0 ) bars = [.. bars.Select( b => Equals( b.Item, Dragged ) ? b with { Start = Math.Max( 0, b.Start + moved ) } : b )];
+        var (moved, snapped) = Dragged != null ? Moved( bars, io.MousePos.X ) : (0, null);
+        if( moved != 0 && ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) bars = [.. bars.Select( b => Equals( b.Item, Dragged ) ? b with { Start = Math.Max( 0, b.Start + moved ) } : b )];
         for( var i = 0; i < lanes.Length; i++ ) {
             var top = corner.Y + ruler + i * row;
             if( i % 2 == 1 ) draw.AddRectFilled( new Vector2( corner.X, top ), new Vector2( corner.X + size.X, top + row ), 0x10FFFFFF );
@@ -126,21 +126,46 @@ internal sealed class ArrangeWindow( PreviewWindow preview ) {
                 else {
                     draw.AddRectFilled( a, b, Equals( bar.Item, Chosen ) ? 0xFFFFFFFF & bar.Colour | 0xFF000000 : bar.Colour & 0xD0FFFFFF, 3 );
                     if( Equals( bar.Item, Chosen ) ) draw.AddRect( a, b, 0xFFFFFFFF, 3, 0, 2 );
+                    if( bar.Item is ValueTuple<float, string, int> sound && preview.SoundShape( sound.Item2, sound.Item3 ) is { Length: > 0 } shape ) {
+                        // The sound's loudness over time, mirrored about the middle of its bar
+                        var middle = ( a.Y + b.Y ) / 2;
+                        var half = ( b.Y - a.Y ) / 2 - 1;
+                        var peak = Math.Max( 0.05f, shape.Max() );
+                        for( var f = 0; f < shape.Length; f++ ) {
+                            float x0 = X( bar.Start + f ), x1 = X( bar.Start + f + 1 );
+                            var h = shape[f] / peak * half;
+                            draw.AddRectFilled( new Vector2( x0, middle - h ), new Vector2( MathF.Max( x0 + 1, x1 - 0.5f ), middle + h ), 0x90FFFFFF );
+                        }
+                    }
                     if( b.X - a.X > 20 ) draw.AddText( a + new Vector2( 4, MathF.Max( 0, ( strip - ImGui.GetTextLineHeight() ) / 2 ) ), 0xFFFFFFFF, bar.Text );
                 }
                 if( hovered && io.MousePos.X >= a.X && io.MousePos.X <= b.X && io.MousePos.Y >= a.Y && io.MousePos.Y <= b.Y ) under = bar;
             }
             draw.PopClipRect();
         }
+        if( snapped is { } line && ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) {
+            // What the dragged bar lines up with
+            var x = X( line );
+            draw.AddLine( new Vector2( x, corner.Y + ruler ), new Vector2( x, corner.Y + size.Y ), 0xFF60E0FF, 1.5f );
+            draw.AddText( new Vector2( x + 4, corner.Y + ruler + 2 ), 0xFF60E0FF, $"{line:0}" );
+        }
+        foreach( var (frame, name) in Playback.Markers ) {
+            var x = X( frame );
+            if( x < corner.X + head ) continue;
+            draw.AddLine( new Vector2( x, corner.Y + ruler ), new Vector2( x, corner.Y + size.Y ), 0x6040A0FF );
+            draw.AddText( new Vector2( x + 3, corner.Y + size.Y - ImGui.GetTextLineHeight() - 2 ), 0xA040A0FF, name );
+        }
         if( Playback.Host is { } host ) {
             var x = X( host.Frame );
             if( x >= corner.X + head ) draw.AddLine( new Vector2( x, corner.Y ), new Vector2( x, corner.Y + size.Y ), 0xFFE0C040, 2 );
         }
+        // While dragging, the tip is about the bar being dragged, where it would go
+        if( Dragged != null && ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) under = bars.FirstOrDefault( b => Equals( b.Item, Dragged ) ) ?? under;
         var movable = under != null && skill.PlaceOf( under.Item ) != null;
         if( movable || Dragged != null ) ImGui.SetMouseCursor( ImGuiMouseCursor.ResizeEw );
-        if( under != null ) Gui.SetTooltip( $"{under.Text}  ·  {under.Start:0}–{under.Start + under.Length:0}" + ( movable && Dragged == null ? Gui.T( "\n左右拖动改开始时间¦\nDrag sideways to move it" ) : "" ) );
+        if( under != null ) Gui.SetTooltip( $"{under.Text}  ·  {under.Start:0}–{under.Start + under.Length:0}" + ( movable && Dragged == null ? Gui.T( "\n左右拖动改开始时间（会吸附到其他条的头尾、当前帧、标记，按住 Shift 不吸附）¦\nDrag sideways to move it (snaps to other bars' ends, the current frame and markers; hold Shift not to)" ) : "" ) );
         if( Dragged != null && !ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) {
-            var frames = MathF.Round( ( io.MousePos.X - DragFrom ) / PixelsPerFrame );
+            var frames = moved;
             var start = bars.FirstOrDefault( b => Equals( b.Item, Dragged ) )?.Start;
             if( frames != 0 && start != null && skill.PlaceOf( Dragged ) is { } place ) { Move?.Invoke( place, ( int )Math.Max( 0, start.Value + frames ) ); Chosen = null; }
             Dragged = null;
@@ -162,6 +187,28 @@ internal sealed class ArrangeWindow( PreviewWindow preview ) {
             if( under != null && skill.PlaceOf( under.Item ) != null ) (Dragged, DragFrom) = (under.Item, io.MousePos.X);
         }
         if( hovered && ImGui.IsMouseDoubleClicked( ImGuiMouseButton.Left ) && under != null ) Open( under.Item );
+    }
+
+    /// <summary>
+    /// How far the dragged bar has come, in whole frames, and the frame it lines up with when its start or end comes within a
+    /// few pixels of another bar's start or end, the current frame or a marker (not with Shift held).
+    /// </summary>
+    private (float Frames, float? Line) Moved( List<Bar> bars, float mouseX ) {
+        var frames = MathF.Round( ( mouseX - DragFrom ) / PixelsPerFrame );
+        var bar = bars.FirstOrDefault( b => Equals( b.Item, Dragged ) );
+        if( bar == null || ImGui.GetIO().KeyShift ) return (frames, null);
+        var targets = bars.Where( b => !Equals( b.Item, Dragged ) && b.Length > 0 ).SelectMany( b => new[] { b.Start, b.Start + b.Length } )
+            .Concat( Playback.Markers.Select( m => ( float )m.Frame ) ).Append( 0 );
+        if( Playback.Host is { } host ) targets = targets.Append( host.Frame );
+        var reach = 8 / PixelsPerFrame;
+        float? best = null, line = null;
+        foreach( var target in targets ) {
+            foreach( var edge in bar.Length > 0 ? new[] { 0f, bar.Length } : [0f] ) {
+                var shift = target - ( bar.Start + edge ) - frames;
+                if( MathF.Abs( shift ) <= reach && ( best == null || MathF.Abs( shift ) < MathF.Abs( best.Value ) ) ) (best, line) = (shift, target);
+            }
+        }
+        return best is { } by ? (MathF.Round( frames + by ), line) : (frames, null);
     }
 
     private void Open( object item ) {
@@ -200,7 +247,7 @@ internal sealed class ArrangeWindow( PreviewWindow preview ) {
             case ValueTuple<float, string, int> sound:
                 Gui.SeparatorText( "声音¦Sound" );
                 Gui.TextWrapped( sound.Item2 );
-                Gui.TextUnformatted( $"#{sound.Item3} · {Gui.T( "开始¦Start" )} {sound.Item1:0}" );
+                Gui.TextUnformatted( $"#{sound.Item3} · {Gui.T( "开始¦Start" )} {sound.Item1:0}" + ( preview.SoundShape( sound.Item2, sound.Item3 ) is { } heard ? $" · {Gui.T( "时长¦Length" )} {heard.Length} ({heard.Length / 30f:0.00} s)" : "" ) );
                 if( Gui.Button( "在声音编辑器里打开¦Open in the sound editor" ) ) OpenFile?.Invoke( sound.Item2 );
                 break;
             case SkillTimeline.Summon s:

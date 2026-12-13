@@ -57,6 +57,110 @@ namespace VfxEditor.Standalone.Core {
             Clips[clip].TimelineData = timeline.ToBytes();
         }
 
+        /// <summary>
+        /// Gives a clip tracks for more bones (skeleton indices), so they can move too: each new track holds the value
+        /// given (the bone's rest, or nothing for an additive clip) all through. The clip's other tracks keep their movement.
+        /// </summary>
+        public void AddTracks( int clip, int[] bones, BoneTransform[] values ) {
+            var old = Animation( clip );
+            var adding = bones.Where( b => !old.Bones.Contains( b ) ).Distinct().ToArray();
+            if( adding.Length == 0 ) return;
+            var binding = Bindings[Clips[clip].Binding];
+            var animation = binding.Get<HkObject>( "animation" );
+            if( Bindings.Count( b => b.Get<HkObject>( "animation" ) == animation ) > 1 ) {
+                // Shared with another clip: this one gets its own copy first
+                animation = Havok.Duplicate( animation );
+                binding.Set( "animation", animation );
+                Relist();
+            }
+            var count = Math.Max( 2, ( int )MathF.Round( old.Duration * 30 ) + 1 );
+            var frames = new BoneTransform[count][];
+            for( var f = 0; f < count; f++ ) frames[f] = [.. old.Sample( f / 30f ), .. adding.Select( b => values[Array.IndexOf( bones, b )] )];
+            var indices = binding.List( "transformTrackToBoneIndices" );
+            var all = ( indices.Count > 0 ? indices.Select( Convert.ToInt32 ) : Enumerable.Range( 0, old.Bones.Length ) ).Concat( adding );
+            binding.Set( "transformTrackToBoneIndices", new HavokTagFile.HkList( all.Select( b => ( object )( long )b ), ( indices as HavokTagFile.HkList )?.Encoding ?? 4 ) );
+            animation.Set( "numberOfTransformTracks", ( long )( old.Bones.Length + adding.Length ) );
+            // One annotation track per transform track, named after its bone, where the file keeps them
+            var notes = animation.List( "annotationTracks" );
+            if( notes.Count == old.Bones.Length && notes.Count > 0 && notes[^1] is HkObject last ) {
+                var more = adding.Select( b => {
+                    var copy = last.Copy();
+                    if( copy.ContainsKey( "trackName" ) ) copy["trackName"] = Skeleton?.Names.ElementAtOrDefault( b ) ?? "";
+                    if( copy.ContainsKey( "annotations" ) ) copy["annotations"] = new HavokTagFile.HkList( [] );
+                    return ( object )copy;
+                } );
+                animation.Set( "annotationTracks", new HavokTagFile.HkList( notes.Concat( more ), ( notes as HavokTagFile.HkList )?.Encoding ?? 4 ) );
+            }
+            SetAnimation( clip, frames );
+        }
+
+        /// <summary>
+        /// Fits a clip made for one race's skeleton to another's, as Unreal's retargeting does: turns stay, each bone
+        /// stands where the new skeleton has it, and any movement away from that (the hips walking, a jump) is scaled
+        /// by how much taller or shorter the new race is. Tracks go to the new skeleton's bones by name; tracks for
+        /// bones it has not are dropped.
+        /// </summary>
+        /// <returns>Tracks kept and dropped, and the height ratio.</returns>
+        public (int Kept, List<string> Dropped, float Ratio) Retarget( int clip, HavokSkeleton from, HavokSkeleton to ) {
+            var old = Animation( clip );
+            float Hips( HavokSkeleton s ) => s.IndexOf( "j_kosi" ) is >= 0 and var h ? s.WorldMatrices()[h].Translation.Y : 1;
+            var ratio = Hips( from ) > 1e-4f ? Hips( to ) / Hips( from ) : 1;
+            var kept = new List<int>();     // tracks that stay
+            var bones = new List<int>();    // their bones in the new skeleton
+            var dropped = new List<string>();
+            for( var t = 0; t < old.Bones.Length; t++ ) {
+                var name = old.Bones[t] < from.Count ? from.Names[old.Bones[t]] : null;
+                var at = name == null ? -1 : to.IndexOf( name );
+                if( at < 0 ) { dropped.Add( name ?? $"#{old.Bones[t]}" ); continue; }
+                kept.Add( t );
+                bones.Add( at );
+            }
+            if( kept.Count == 0 ) throw new InvalidOperationException( "目标种族的骨架里没有这个动作用到的骨骼 / the other skeleton has none of the clip's bones" );
+
+            var binding = Bindings[Clips[clip].Binding];
+            var animation = binding.Get<HkObject>( "animation" );
+            if( Bindings.Count( b => b.Get<HkObject>( "animation" ) == animation ) > 1 ) {
+                animation = Havok.Duplicate( animation );
+                binding.Set( "animation", animation );
+                Relist();
+            }
+            var count = Math.Max( 2, ( int )MathF.Round( old.Duration * 30 ) + 1 );
+            var frames = new BoneTransform[count][];
+            for( var f = 0; f < count; f++ ) {
+                var sample = old.Sample( f / 30f );
+                frames[f] = new BoneTransform[kept.Count];
+                for( var k = 0; k < kept.Count; k++ ) {
+                    var value = sample[kept[k]];
+                    if( old.Additive ) value.Translation *= ratio;
+                    else {
+                        var fromRest = from.ReferencePose[old.Bones[kept[k]]].Translation;
+                        value.Translation = to.ReferencePose[bones[k]].Translation + ( value.Translation - fromRest ) * ratio;
+                    }
+                    frames[f][k] = value;
+                }
+            }
+            var indices = binding.List( "transformTrackToBoneIndices" );
+            binding.Set( "transformTrackToBoneIndices", new HavokTagFile.HkList( bones.Select( b => ( object )( long )b ), ( indices as HavokTagFile.HkList )?.Encoding ?? 4 ) );
+            animation.Set( "numberOfTransformTracks", ( long )kept.Count );
+            var notes = animation.List( "annotationTracks" );
+            if( notes.Count == old.Bones.Length && kept.Count < notes.Count )
+                animation.Set( "annotationTracks", new HavokTagFile.HkList( kept.Select( t => notes[t] ), ( notes as HavokTagFile.HkList )?.Encoding ?? 4 ) );
+            SetAnimation( clip, frames );
+            return (kept.Count, dropped, ratio);
+        }
+
+        /// <summary>Bone names for new tracks' annotations (set by whoever knows the skeleton).</summary>
+        public HavokSkeleton Skeleton { get; set; }
+
+        /// <summary>A new clip copied from another, every track standing still in the pose given (by skeleton bone) for a number of frames.</summary>
+        public int NewClip( int from, string name, int frames, Func<int, BoneTransform> pose ) {
+            var clip = Duplicate( from, name );
+            var bones = Animation( clip ).Bones;
+            var still = bones.Select( pose ).ToArray();
+            SetAnimation( clip, [.. Enumerable.Range( 0, Math.Max( 2, frames ) ).Select( _ => ( BoneTransform[] )still.Clone() )] );
+            return clip;
+        }
+
         public void Rename( int clip, string name ) {
             if( name.Length is 0 or > 31 || name.Any( c => c is < '!' or > '~' ) ) throw new ArgumentException( "动作名要在 31 个英文字符以内 / up to 31 ASCII characters" );
             var at = Infos[clip].AsSpan( 0, 32 );

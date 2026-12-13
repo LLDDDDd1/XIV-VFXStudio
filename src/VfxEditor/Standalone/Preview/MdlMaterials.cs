@@ -29,7 +29,9 @@ namespace VfxEditor.Standalone.Preview {
                 if( Regex.Match( material, @"_[b-z]\.mtrl$", RegexOptions.IgnoreCase ).Success ) places.AddRange( Places( material[..^6] + "a.mtrl", model ) );
                 foreach( var path in places ) {
                     if( Read( path ) is not { } data ) continue;
-                    found = Colour( Textures( data ) ) ?? Flat( data );
+                    var textures = Textures( data );
+                    // Dawntrail materials colour their texture (or nothing) by the table rows the id texture picks
+                    found = BakeFromTable( data, textures, Colour( textures ) ) ?? Colour( textures ) ?? Flat( data );
                     break;
                 }
             }
@@ -83,8 +85,11 @@ namespace VfxEditor.Standalone.Preview {
             }
         }
 
+        public static void Forget() => Known.Clear();
+
         private static byte[] Read( string path ) {
             if( File.Exists( path ) ) return File.ReadAllBytes( path );
+            if( Core.GameOverlay.Resolve( path ) is { } local ) return File.ReadAllBytes( local );
             if( path.Contains( ':' ) || !Dalamud.GameFileExists( path ) ) return null;
             return Dalamud.DataManager.GetFile( path )?.Data;
         }
@@ -136,6 +141,105 @@ namespace VfxEditor.Standalone.Preview {
                 return $"#{Byte( r ):x2}{Byte( g ):x2}{Byte( b ):x2}";
             }
             catch { return null; }
+        }
+
+        /// <summary>
+        /// A colour texture for a material that keeps its colours in its colour table (Dawntrail gear, the scrolling
+        /// "characterscroll" shader): the id texture's red picks a pair of rows, its green blends between the two, as the
+        /// game does. Written once as a plain .tex in the cache and served under a made-up game path; null when the
+        /// material has no id texture or table.
+        /// </summary>
+        public static string BakeFromTable( byte[] data, List<string> textures, string basePath = null ) {
+            try {
+                if( textures.FirstOrDefault( t => t.EndsWith( "_id.tex", StringComparison.OrdinalIgnoreCase ) ) is not { } idPath ) return null;
+                if( TableOf( data ) is not { } table ) return null;
+                var hash = Convert.ToHexString( System.Security.Cryptography.SHA1.HashData( [.. data, .. Encoding.UTF8.GetBytes( idPath + "|" + basePath ), .. Encoding.UTF8.GetBytes( "v2" )] ) )[..20];
+                var gamePath = $"vfxstudio/baked/{hash}.tex";
+                var folder = Path.Combine( Environment.GetFolderPath( Environment.SpecialFolder.LocalApplicationData ), "VfxEditorStandalone", "Baked" );
+                var local = Path.Combine( folder, hash + ".tex" );
+                if( !File.Exists( local ) ) {
+                    if( Load( idPath ) is not { } id ) return null;
+                    var under = basePath != null ? Load( basePath ) : null;
+                    // The picture's size: the colour texture's when there is one (the id is read at the same place)
+                    var (width, height) = under != null ? (under.Header.Width, under.Header.Height) : (id.Header.Width, id.Header.Height);
+                    var step = 1;
+                    while( width / step > 1024 || height / step > 1024 ) step *= 2;
+                    var pixels = id.ImageData; // R G B A
+                    var basePixels = under?.ImageData;
+                    int w = width / step, h = height / step, idW = id.Header.Width, idH = id.Header.Height;
+                    var bgra = new byte[w * h * 4];
+                    for( var y = 0; y < h; y++ )
+                        for( var x = 0; x < w; x++ ) {
+                            var at = ( Math.Min( idH - 1, y * idH / h ) * idW + Math.Min( idW - 1, x * idW / w ) ) * 4;
+                            var pair = Math.Clamp( ( int )MathF.Round( pixels[at] / 17f ), 0, table.Length / 2 - 1 );
+                            var blend = pixels[at + 1] / 255f;
+                            var colour = System.Numerics.Vector3.Lerp( table[pair * 2], table[pair * 2 + 1], blend );
+                            byte alpha = 255;
+                            if( basePixels != null ) {
+                                // The texture (kept as sRGB) times the row's colour (linear)
+                                var b = ( y * step * width + x * step ) * 4;
+                                colour *= new System.Numerics.Vector3( Linear( basePixels[b] ), Linear( basePixels[b + 1] ), Linear( basePixels[b + 2] ) );
+                                alpha = basePixels[b + 3];
+                            }
+                            var o = ( y * w + x ) * 4;
+                            (bgra[o], bgra[o + 1], bgra[o + 2], bgra[o + 3]) = (Gamma( colour.Z ), Gamma( colour.Y ), Gamma( colour.X ), alpha);
+                        }
+                    Directory.CreateDirectory( folder );
+                    File.WriteAllBytes( local, PlainTex( w, h, bgra ) );
+                }
+                Core.GameOverlay.AddMade( gamePath, local );
+                return gamePath;
+            }
+            catch( Exception e ) {
+                Dalamud.Error( e, "Could not bake a material's colour table" );
+                return null;
+            }
+        }
+
+        private static float Linear( byte value ) => value / 255f * ( value / 255f );
+
+        private static Formats.TextureFormat.TextureDataFile Load( string gamePath ) {
+            var local = Core.GameOverlay.Resolve( gamePath );
+            var file = local != null ? Formats.TextureFormat.TextureDataFile.LoadFromLocal( local )
+                : Dalamud.GameFileExists( gamePath ) ? Dalamud.DataManager.GetFile<Formats.TextureFormat.TextureDataFile>( gamePath ) : null;
+            return file is { ValidFormat: true } ? file : null;
+        }
+
+        private static byte Gamma( float linear ) => ( byte )Math.Round( Math.Clamp( MathF.Sqrt( Math.Max( linear, 0 ) ), 0, 1 ) * 255 );
+
+        /// <summary>The diffuse colour of each colour table row (linear), or null without one.</summary>
+        public static System.Numerics.Vector3[] TableOf( byte[] data ) {
+            using var reader = new BinaryReader( new MemoryStream( data ) );
+            reader.ReadUInt32();
+            reader.ReadUInt16();
+            int dataSetSize = reader.ReadUInt16(), stringsSize = reader.ReadUInt16();
+            reader.ReadUInt16();
+            int textures = reader.ReadByte(), uvSets = reader.ReadByte(), colorSets = reader.ReadByte(), additional = reader.ReadByte();
+            if( colorSets == 0 || dataSetSize < 512 ) return null;
+            reader.BaseStream.Position += ( textures + uvSets + colorSets ) * 4 + stringsSize + additional;
+            // Dawntrail tables: 32 rows of 32 halves; older ones: 16 rows of 16
+            var (rows, rowBytes) = dataSetSize >= 2048 ? (32, 64) : (16, 32);
+            var start = reader.BaseStream.Position;
+            var result = new System.Numerics.Vector3[rows];
+            for( var r = 0; r < rows; r++ ) {
+                reader.BaseStream.Position = start + r * rowBytes;
+                result[r] = new( ( float )BitConverter.ToHalf( reader.ReadBytes( 2 ) ), ( float )BitConverter.ToHalf( reader.ReadBytes( 2 ) ), ( float )BitConverter.ToHalf( reader.ReadBytes( 2 ) ) );
+            }
+            return result;
+        }
+
+        /// <summary>An uncompressed 2D .tex (A8R8G8B8, one mip) from B G R A pixels.</summary>
+        private static byte[] PlainTex( int width, int height, byte[] bgra ) {
+            using var stream = new MemoryStream();
+            using var w = new BinaryWriter( stream );
+            w.Write( 0x00800000u ); // a 2D texture
+            w.Write( 0x1450u );     // A8R8G8B8
+            w.Write( ( ushort )width ); w.Write( ( ushort )height ); w.Write( ( ushort )1 );
+            w.Write( ( byte )1 ); w.Write( ( byte )0 );
+            w.Write( 0u ); w.Write( 0u ); w.Write( 0u ); // lods
+            w.Write( 80u ); for( var i = 1; i < 13; i++ ) w.Write( 0u );
+            w.Write( bgra );
+            return stream.ToArray();
         }
 
         /// <summary>A flat colour Flat gave, or null for a texture path.</summary>

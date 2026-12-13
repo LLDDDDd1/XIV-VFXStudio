@@ -4,6 +4,7 @@ using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using VfxEditor.FileBrowser;
 using VfxEditor.FileManager.Interfaces;
@@ -182,6 +183,11 @@ namespace VfxEditor.Formats.TextureFormat {
         }
 
         // ================
+
+        /// <summary>Drops cached previews of these game paths, so they are read again.</summary>
+        public void Forget( Func<string, bool> which ) {
+            foreach( var path in Previews.Keys.Where( which ).ToList() ) Previews.Remove( path );
+        }
 
         public void Reset( bool pluginClosing ) {
             Textures.Clear();

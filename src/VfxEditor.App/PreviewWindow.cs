@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using global::Dalamud.Interface;
 using System.Numerics;
 using System.Reflection;
@@ -39,6 +40,22 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     private double Accumulator;
     private int SeekTarget = -1;
     private readonly PreviewSound Sound = new();
+    private readonly Dictionary<(string, int), float[]?> SoundShapes = [];
+
+    /// <summary>How loud a sound of a skill is at each frame (its peak, 0..1), for drawing it on a timeline; null when it cannot be read.</summary>
+    public float[]? SoundShape( string path, int index ) {
+        if( SoundShapes.TryGetValue( (path, index), out var known ) ) return known;
+        float[]? shape = null;
+        try {
+            if( Sound.Find( path, index ) is { Samples: { Length: > 0 } samples } ) {
+                const int perFrame = 48000 / 30 * 2; // stereo samples in a frame
+                shape = new float[( samples.Length + perFrame - 1 ) / perFrame];
+                for( var i = 0; i < samples.Length; i++ ) shape[i / perFrame] = Math.Max( shape[i / perFrame], Math.Abs( samples[i] ) );
+            }
+        }
+        catch( Exception e ) { Dalamud.Error( e, $"Sound shape {path}" ); }
+        return SoundShapes[(path, index)] = shape;
+    }
     private bool SoundOn = !Environment.GetCommandLineArgs().Contains( "--capture" ); // self-tests stay quiet
 
     /// <summary>The sounds heard in this playback, for replacing one.</summary>
@@ -56,16 +73,23 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     private int SeenVersion;
     public Action ToggleOutliner, OpenGraph;
 
+    private readonly nint Hwnd;
+    private string PropError = "";
+
     public PreviewWindow( Device device, nint hwnd ) {
         Renderer = new PreviewRenderer( device );
         Playback.Host = new Controls( this );
         Characters = new CharacterPanel( hwnd );
+        Hwnd = hwnd;
         Tools = new ViewportTools( Selection, Camera ) { Seen = place => Renderer.Pick( Runtime, Camera, place ) };
         Transform = new TransformPanel( Selection, Tools );
     }
 
     public nint Output => Renderer.Output;
     public PreviewRenderer RendererForCapture => Renderer;
+
+    /// <summary>Puts the camera at a target, turn, tilt and distance (self-test).</summary>
+    public void SetCamera( Vector3 target, float yaw, float pitch, float distance ) => (Camera.Target, Camera.Yaw, Camera.Pitch, Camera.Distance) = (target, yaw, pitch, distance);
 
     /// <summary>What is being looked at, for projects.</summary>
     public JsonObject View {
@@ -88,7 +112,16 @@ internal sealed unsafe class PreviewWindow : IDisposable {
 
     /// <summary>Drawn over the preview in either mode, with whether the mouse is over it.</summary>
     public Action<ImDrawListPtr, bool>? Above;
+    /// <summary>Posing bones (the pose studio's pose mode): clicks go to bones, not to the effect's parts.</summary>
+    public bool PoseMode;
+    /// <summary>Something over the image holds the mouse (a gizmo being dragged): the camera stays still.</summary>
+    public Func<bool>? Grabbing;
+    /// <summary>The camera's view matrix, and where it is.</summary>
+    public Matrix4x4 CameraView => Camera.View;
+    public Vector3 CameraPosition => Matrix4x4.Invert( Camera.View, out var inverse ) ? inverse.Translation : Vector3.Zero;
     private Vector2 LastCorner, LastSize = Vector2.One;
+    /// <summary>The top left of the picture on the screen (pixels of the render start there).</summary>
+    public Vector2 ViewCorner => LastCorner;
 
     /// <summary>Where a point in the scene is on the screen.</summary>
     public Vector2? ScreenOf( Vector3 world ) {
@@ -101,6 +134,29 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     /// <summary>The character the pose window moves, and the frame it is at.</summary>
     public ActorRig? Caster => Skill?.Scene.Caster ?? Runtime?.Scene.Caster;
     private (int Version, float Time, bool Any) Posed;
+
+    private (int Version, object? Source) Sampled;
+    private readonly Dictionary<int, Matrix4x4[]> Samples = [];
+
+    /// <summary>
+    /// The caster's bones (model space) at any frame, without moving the preview there: for onion skins and motion
+    /// paths. Kept until a key changes or another skill or effect plays.
+    /// </summary>
+    public Matrix4x4[]? PoseAt( int frame ) {
+        object? source = Skill != null ? Skill : Runtime;
+        if( Sampled != (PoseLayer.Version, source) ) { Samples.Clear(); Sampled = (PoseLayer.Version, source); }
+        if( Samples.TryGetValue( frame, out var pose ) ) return pose;
+        if( Samples.Count > 400 ) Samples.Clear();
+        if( Skill != null ) pose = Skill.PoseAt( frame );
+        else if( Runtime?.Scene.Caster is { Skeleton: { } skeleton } ) {
+            var idle = PreviewScene.ActorIdle is { } i && i.Length == skeleton.Count ? i : skeleton.ReferencePose;
+            var local = ( VfxEditor.Standalone.Core.BoneTransform[] )idle.Clone();
+            PoseLayer.Apply( local, skeleton, frame );
+            pose = skeleton.WorldMatrices( local );
+        }
+        if( pose != null ) Samples[frame] = pose;
+        return pose;
+    }
 
     /// <summary>With an effect alone the character stands still; hand-made pose changes still show on it.</summary>
     private void PoseCaster() {
@@ -151,6 +207,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     private string SeenSkeletons = "";
 
     public void Update( float deltaSeconds ) {
+        Camera.Update( deltaSeconds );
         Selection.Follow( ActiveFile() );
         // A skeleton opened or closed in its editor: the character takes its bones, or drops them
         var skeletons = string.Join( "|", Plugin.SklbManager?.Managers.SelectMany( m => m.Documents ).Where( d => d.File != null ).Select( d => d.AutomationSummary()["source"]?.ToString() ) ?? [] );
@@ -198,6 +255,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             var steps = Math.Min( ( int )Accumulator, 8 );
             var length = Length;
             Accumulator -= ( int )Accumulator;
+            if( Playback.Wrap( Runtime.Time ) is { } back ) { SeekTarget = back; return; }
             for( var i = 0; i < steps; i++ ) {
                 Runtime.Step();
                 foreach( var other in Others ) other.Step();
@@ -248,7 +306,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         var focused = ImGui.IsWindowFocused( ImGuiFocusedFlags.RootAndChildWindows );
         if( focused && !Tools.Busy && !ImGui.GetIO().WantTextInput ) HandleKeys();
         if( Skill != null && Physics.Path.Length > 0 ) Physics.Draw( Camera, imagePos, size, hovered, focused );
-        if( Skill == null && Runtime != null ) Tools.Update( Runtime, imagePos, size, hovered, focused );
+        if( Skill == null && Runtime != null && !PoseMode ) Tools.Update( Runtime, imagePos, size, hovered, focused );
         (LastCorner, LastSize) = (imagePos, size);
         DrawOutlines( imagePos, size, outlined );
         {
@@ -259,7 +317,11 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             list.PopClipRect();
         }
 
-        if( CurrentFile == null && Skill == null ) {
+        if( ModelShown != null || ModelNote.Length > 0 ) {
+            var note = Gui.T( ModelNote ) + "\n" + Gui.T( "拖动旋转视角，滚轮缩放；切回其他编辑器时角色回来¦Drag to turn the view, wheel to zoom; the character comes back with another editor" );
+            ImGui.GetWindowDrawList().AddText( imagePos + new Vector2( 10, 10 ), 0xFFDDDDDD, note );
+        }
+        else if( CurrentFile == null && Skill == null ) {
             var front = Gui.Modern ? Gui.ShownEditor : null;
             var text = front == null || front.Group == ( object? )Plugin.AvfxManager ? "在特效编辑器中打开一个 .avfx 文件¦Open an .avfx file in the VFX editor"
                 : front.Group == ( object? )Plugin.PhybManager || front.Group == ( object? )Plugin.SklbManager || front.Group == ( object? )Plugin.PapManager || front.Group == ( object? )Plugin.TmbManager ? $"在右边打开一个 .{front.Extension} 文件，就会在这里显示¦Open a .{front.Extension} file on the right to see it here"
@@ -279,6 +341,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         public int Length => preview.Length;
         public bool Playing { get => preview.Playing; set => preview.Playing = value; }
         public bool Loop { get => preview.Loop; set => preview.Loop = value; }
+        public float Speed { get => preview.Speed; set => preview.Speed = value; }
         public void Seek( int frame ) { preview.SeekTarget = Math.Clamp( frame, 0, Length ); preview.Playing = false; }
         public float? AgeOf( AvfxNode node ) => preview.Skill != null || node?.File != preview.CurrentFile ? null : preview.Runtime?.AgeOf( node );
     }
@@ -376,15 +439,23 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             }
             ImGui.EndPopup();
         }
+        if( Gui.Tool( FontAwesomeIcon.Mountain, "环境：地面、遮挡、背景¦Surroundings: ground, occlusion, background" ) ) Gui.OpenPopup( "##environment" );
+        if( ImGui.BeginPopup( "##environment" ) ) {
+            DrawEnvironment();
+            ImGui.EndPopup();
+        }
+        ImGui.SameLine();
+        if( Gui.Tool( FontAwesomeIcon.Video, "视图：透视/正交、前后左右顶底、镜头书签¦View: perspective or flat, the six sides, saved views" ) ) Gui.OpenPopup( "##views" );
+        if( ImGui.BeginPopup( "##views" ) ) {
+            DrawViews();
+            ImGui.EndPopup();
+        }
+        ImGui.SameLine();
         if( Gui.Tool( FontAwesomeIcon.Eye, "显示…¦Show…" ) ) Gui.OpenPopup( "##show" );
         if( ImGui.BeginPopup( "##show" ) ) {
             Gui.Checkbox( "网格¦Grid", ref Renderer.ShowGrid );
             Gui.Checkbox( "模型显示材质贴图¦Models with their textures", ref Renderer.ShowTextures );
-            Gui.Checkbox( "地面¦Ground", ref Renderer.ShowGround );
-            ImGui.SameLine();
-            Gui.ColorEdit4( "##ground", ref Renderer.GroundColor, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.AlphaBar );
-            ImGui.SameLine();
-            Gui.ColorEdit4( "背景¦Background", ref Renderer.Background, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.NoAlpha );
+
             Gui.Checkbox( "同时播放所有打开的特效¦Play every open effect together", ref PlayAll );
             if( ImGui.IsItemHovered() ) Gui.SetTooltip( "特效面板里打开的每个 .avfx 都一起播放，从同一帧开始¦Each .avfx open in the effect editor plays too, from the same frame" );
             Gui.Checkbox( "角色¦Actors", ref Renderer.ShowCharacters );
@@ -468,6 +539,13 @@ internal sealed unsafe class PreviewWindow : IDisposable {
                 Selection.Touch();
             }
         }
+        if( Renderer.BelowGround.Count > 0 ) {
+            ImGui.SameLine();
+            var hidden = Renderer.BelowGround.Values.Sum();
+            Gui.TextColored( Modern.Amber, $"{FontAwesomeIcon.Mountain.ToIconString()} {hidden} 个粒子在地面下¦{FontAwesomeIcon.Mountain.ToIconString()} {hidden} particles under the ground" );
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( Gui.T( "这些粒子开了深度测试，又在地面以下，游戏里会被地形挡住看不见（比如星落的地面特效）。把它们的位置抬高到地面以上，或关掉深度测试。在“环境”里可以临时关掉地面遮挡来查看：¦These particles test depth and are under the ground, so the game's terrain hides them. Lift them above the ground or turn off their depth test. Switch off ground occlusion under Surroundings to look at them:" )
+                + ( char )10 + string.Join( ( char )10, Renderer.BelowGround.OrderByDescending( b => b.Value ).Take( 12 ).Select( b => $"{b.Key.GetText()}  ×{b.Value}" ) ) );
+        }
         if( Renderer.Missing.Count > 0 ) {
             ImGui.SameLine();
             Gui.TextColored( new Vector4( 1, 0.6f, 0.4f, 1 ), $"缺少 {Renderer.Missing.Count} 张贴图¦{Renderer.Missing.Count} textures missing" );
@@ -484,7 +562,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     private void HandleCameraInput( Vector2 pos, Vector2 size ) {
         var io = ImGui.GetIO();
         if( ImGui.IsItemHovered() && io.MouseWheel != 0 ) Camera.Zoom( io.MouseWheel );
-        if( !ImGui.IsItemActive() || Tools.Busy || Physics.Busy ) return;
+        if( !ImGui.IsItemActive() || Tools.Busy || Physics.Busy || Grabbing?.Invoke() == true ) return;
         var middle = ImGui.IsMouseDragging( ImGuiMouseButton.Middle );
         if( middle && io.KeyCtrl ) Camera.Zoom( -io.MouseDelta.Y * 0.05f );
         else if( middle && io.KeyShift || ImGui.IsMouseDragging( ImGuiMouseButton.Right ) ) Camera.Pan( io.MouseDelta.X, io.MouseDelta.Y );
@@ -506,8 +584,97 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         else if( Key( ImGuiKey.K, shift: true ) ) Playback.AutoKey = !Playback.AutoKey;
         else if( Key( ImGuiKey.Tab ) ) OpenGraph?.Invoke();
         // The numeric keypad's views, also on the number row: from the front, the side and above; Ctrl from the other way.
+        // As in Blender (auto perspective): these views are flat until the view is turned by hand; 5 switches flat and deep.
         foreach( var back in new[] { false, true } ) foreach( var (a, b, yaw, pitch) in new[] { (ImGuiKey.Keypad1, ImGuiKey.Key1, 0f, 0f), (ImGuiKey.Keypad3, ImGuiKey.Key3, MathF.PI / 2, 0f), (ImGuiKey.Keypad7, ImGuiKey.Key7, 0f, 1.5f) } )
-            if( Key( a, ctrl: back ) || Key( b, ctrl: back ) ) (Camera.Yaw, Camera.Pitch) = back ? pitch > 0 ? (yaw, -pitch) : (yaw + MathF.PI, pitch) : (yaw, pitch);
+            if( Key( a, ctrl: back ) || Key( b, ctrl: back ) ) SetView( back ? pitch > 0 ? yaw : yaw + MathF.PI : yaw, back && pitch > 0 ? -pitch : pitch );
+        if( Key( ImGuiKey.Keypad5 ) || Key( ImGuiKey.Key5 ) ) (Camera.Orthographic, Camera.FlatByView) = (!Camera.Orthographic, false);
+        // Alt + 1…9: the saved views
+        for( var n = 0; n < 9; n++ )
+            if( ImGui.GetIO().KeyAlt && ( ImGui.IsKeyPressed( ImGuiKey.Key1 + n, false ) || ImGui.IsKeyPressed( ImGuiKey.Keypad1 + n, false ) ) && n < Bookmarks.Count ) Camera.GoTo( Bookmarks[n] );
+    }
+
+    /// <summary>Front, side or top: turned there smoothly, flat until turned by hand.</summary>
+    private void SetView( float yaw, float pitch ) {
+        Camera.GoTo( Camera.Mark( "" ) with { Yaw = yaw, Pitch = pitch, Orthographic = true } );
+        Camera.FlatByView = true;
+    }
+
+    // ===== Saved views =====
+
+    private static string BookmarksFile => System.IO.Path.Combine( global::VfxEditor.Dalamud.PluginInterface?.ConfigDirectory?.ToString() ?? ".", "cameras.json" );
+    private List<OrbitCamera.Bookmark>? SavedViews;
+    private string NewViewName = "";
+    private int Renaming = -1;
+
+    private List<OrbitCamera.Bookmark> Bookmarks {
+        get {
+            if( SavedViews != null ) return SavedViews;
+            try { SavedViews = File.Exists( BookmarksFile ) ? System.Text.Json.JsonSerializer.Deserialize<List<OrbitCamera.Bookmark>>( File.ReadAllText( BookmarksFile ), ViewJson ) ?? [] : []; }
+            catch { SavedViews = []; }
+            return SavedViews;
+        }
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions ViewJson = new() { WriteIndented = true, IncludeFields = true };
+
+    private void SaveViews() {
+        try { File.WriteAllText( BookmarksFile, System.Text.Json.JsonSerializer.Serialize( Bookmarks, ViewJson ) ); }
+        catch( Exception e ) { Dalamud.Error( e, "Saving views" ); }
+    }
+
+    /// <summary>The view menu: deep or flat, the six sides, and the saved views.</summary>
+    private void DrawViews() {
+        var s = ImGuiHelpers.GlobalScale;
+        ImGui.SeparatorText( Gui.T( "投影¦Projection" ) );
+        if( Modern.Primary( FontAwesomeIcon.Cube, "透视¦Perspective", !Camera.Orthographic ? Modern.Blue : Modern.Grey ) ) (Camera.Orthographic, Camera.FlatByView) = (false, false);
+        ImGui.SameLine();
+        if( Modern.Primary( FontAwesomeIcon.BorderAll, "正交¦Orthographic", Camera.Orthographic ? Modern.Blue : Modern.Grey ) ) (Camera.Orthographic, Camera.FlatByView) = (true, false);
+        ImGui.PushTextWrapPos( ImGui.GetCursorPosX() + 330 * s );
+        ImGui.TextDisabled( Gui.T( "数字键 5 切换；1/3/7 前/右/顶视图（Ctrl 反方向）自动变正交，拖动旋转后恢复透视¦Key 5 switches; 1/3/7 front/right/top (Ctrl: the other way) go flat until you turn the view" ) );
+        ImGui.PopTextWrapPos();
+        ImGui.SeparatorText( Gui.T( "视图¦Views" ) );
+        var sides = new (string Name, float Yaw, float Pitch)[] { ("前¦Front", 0, 0), ("后¦Back", MathF.PI, 0), ("左¦Left", -MathF.PI / 2, 0), ("右¦Right", MathF.PI / 2, 0), ("顶¦Top", 0, 1.5f), ("底¦Bottom", 0, -1.5f) };
+        for( var i = 0; i < sides.Length; i++ ) {
+            if( i % 3 != 0 ) ImGui.SameLine();
+            if( ImGui.Button( Gui.T( sides[i].Name ), new Vector2( 70 * s, 0 ) ) ) SetView( sides[i].Yaw, sides[i].Pitch );
+        }
+        ImGui.SeparatorText( Gui.T( "镜头书签¦Saved views" ) );
+        var views = Bookmarks;
+        if( views.Count == 0 ) ImGui.TextDisabled( Gui.T( "还没有保存的镜头。调好视角后在下面起名保存¦No saved views yet: set the view, then name and save it below" ) );
+        for( var i = 0; i < views.Count; i++ ) {
+            ImGui.PushID( i );
+            var view = views[i];
+            if( Renaming == i ) {
+                var name = view.Name;
+                ImGui.SetNextItemWidth( 200 * s );
+                if( ImGui.IsWindowAppearing() || !ImGui.IsAnyItemActive() ) ImGui.SetKeyboardFocusHere();
+                if( ImGui.InputText( "##rename", ref name, 64, ImGuiInputTextFlags.EnterReturnsTrue | ImGuiInputTextFlags.AutoSelectAll ) || ImGui.IsItemDeactivated() ) {
+                    views[i] = view with { Name = name.Trim().Length > 0 ? name.Trim() : view.Name };
+                    Renaming = -1;
+                    SaveViews();
+                }
+            }
+            else if( ImGui.Selectable( $"{( i < 9 ? $"Alt+{i + 1}  " : "" )}{view.Name}{( view.Orthographic ? Gui.T( "（正交）¦ (flat)" ) : "" )}", false, ImGuiSelectableFlags.NoAutoClosePopups, new Vector2( 230 * s, 0 ) ) ) Camera.GoTo( view );
+            if( Renaming != i ) {
+                ImGui.SameLine();
+                if( Modern.Icon( FontAwesomeIcon.Pen, "改名¦Rename", "rename" ) ) Renaming = i;
+                ImGui.SameLine();
+                if( Modern.Icon( FontAwesomeIcon.Sync, "用当前视角覆盖¦Replace with the view now", "update" ) ) { views[i] = Camera.Mark( view.Name ); SaveViews(); }
+                ImGui.SameLine();
+                if( i > 0 && Modern.Icon( FontAwesomeIcon.ArrowUp, "上移¦Move up", "up" ) ) { (views[i - 1], views[i]) = (views[i], views[i - 1]); SaveViews(); }
+                ImGui.SameLine();
+                if( Modern.Icon( FontAwesomeIcon.Trash, "删除¦Delete", "delete" ) ) { views.RemoveAt( i ); SaveViews(); ImGui.PopID(); break; }
+            }
+            ImGui.PopID();
+        }
+        ImGui.SetNextItemWidth( 200 * s );
+        var add = Gui.InputTextWithHint( "##newview", $"{Gui.T( "镜头¦View" )} {views.Count + 1}", ref NewViewName, 64, ImGuiInputTextFlags.EnterReturnsTrue );
+        ImGui.SameLine();
+        if( Modern.Primary( FontAwesomeIcon.Bookmark, "保存当前视角¦Save this view", Modern.Blue ) || add ) {
+            views.Add( Camera.Mark( NewViewName.Trim().Length > 0 ? NewViewName.Trim() : $"{Gui.T( "镜头¦View" )} {views.Count + 1}" ) );
+            NewViewName = "";
+            SaveViews();
+        }
     }
 
     // ===== Whole skills =====
@@ -600,10 +767,67 @@ internal sealed unsafe class PreviewWindow : IDisposable {
                 catch( Exception e ) { Dalamud.Error( e, "Timeline preview" ); }
             }
         }
-        else if( front == ( object? )Plugin.AvfxManager && came && ( Physics.Path.Length > 0 || SkeletonShown.Length > 0 ) ) {
+        else if( front == ( object? )Plugin.MdlManager ) ShowModelFile();
+        if( front != ( object? )Plugin.MdlManager && ModelShown != null ) PutModelAway();
+        if( front == ( object? )Plugin.AvfxManager && came && ( Physics.Path.Length > 0 || SkeletonShown.Length > 0 ) ) {
             CloseSkill();
             SkeletonShown = "";
         }
+    }
+
+    // ===== A model file on its own =====
+
+    private SceneProp? ModelShown;
+    private (int File, string Source) ModelKey;
+    private bool ActorsWereHidden;
+    public string ModelNote = "";
+
+    /// <summary>
+    /// The .mdl open in the model editor, shown by itself where the character stands (the character steps aside while
+    /// it is), with its materials' colours; the camera turns to it when another is opened.
+    /// </summary>
+    private void ShowModelFile() {
+        var doc = Plugin.MdlManager.Managers.Select( m => m.ActiveDocument ).FirstOrDefault( d => d?.File != null );
+        if( doc?.File is not { } file ) { if( ModelShown != null ) PutModelAway(); return; }
+        var source = doc.AutomationSummary()["source"]?.ToString() ?? "model.mdl";
+        var key = (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( file ), source);
+        if( key == ModelKey && ModelShown != null ) return;
+        var first = ModelShown == null;
+        RemoveModelProp();
+        ModelKey = key;
+        try {
+            ModelShown = SceneProps.Add( source, file.ToBytes() );
+            ModelShown.Position = Vector3.Zero;
+            if( first ) ActorsWereHidden = Stage.HideActors;
+            Stage.HideActors = true;
+            // Frame it: its middle, far enough to see all of it
+            var model = ModelShown.Model;
+            var low = new Vector3( float.MaxValue );
+            var high = new Vector3( float.MinValue );
+            foreach( var (p, _) in model.Triangles ) { low = Vector3.Min( low, p ); high = Vector3.Max( high, p ); }
+            var extent = Math.Max( 0.05f, ( high - low ).Length() );
+            Camera.Target = ( low + high ) / 2;
+            Camera.Distance = extent * 1.4f + 0.2f;
+            ModelNote = $"{System.IO.Path.GetFileName( source )}：{model.TriangleCount} 个三角形，{model.Parts.Count} 个材质，{( high - low ).X:0.00}×{( high - low ).Y:0.00}×{( high - low ).Z:0.00} m"
+                + $"¦{System.IO.Path.GetFileName( source )}: {model.TriangleCount} triangles, {model.Parts.Count} materials, {( high - low ).X:0.00}×{( high - low ).Y:0.00}×{( high - low ).Z:0.00} m";
+        }
+        catch( Exception e ) {
+            ModelShown = null;
+            ModelNote = $"模型显示不出来：{e.Message}¦The model could not be shown: {e.Message}";
+        }
+    }
+
+    private void RemoveModelProp() {
+        if( ModelShown != null ) SceneProps.All.Remove( ModelShown );
+        ModelShown = null;
+    }
+
+    /// <summary>Back from the model editor: the model goes, the character comes back.</summary>
+    private void PutModelAway() {
+        RemoveModelProp();
+        Stage.HideActors = ActorsWereHidden;
+        ModelKey = default;
+        ModelNote = "";
     }
 
     /// <summary>The animation (file and name) and the skill timeline last shown by themselves, so they start once.</summary>
@@ -705,6 +929,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             Accumulator += deltaSeconds * FramesPerSecond * Speed;
             var steps = Math.Min( ( int )Accumulator, 8 );
             Accumulator -= ( int )Accumulator;
+            if( Playback.Wrap( Skill.Time ) is { } back ) { SeekTarget = back; return; }
             for( var i = 0; i < steps; i++ ) {
                 if( Loop && Skill.Finished ) Skill.Reset();
                 Skill.Step();
@@ -849,4 +1074,63 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     }
 
     public void Dispose() { Sound.Dispose(); Renderer.Dispose(); }
+
+    /// <summary>The ground and what is behind: how it looks, how high it is, and whether it hides effects as the game's terrain does.</summary>
+    private void DrawEnvironment() {
+        var s = ImGuiHelpers.GlobalScale;
+        Modern.Title( "环境¦Surroundings", 1.15f );
+        ImGui.Spacing();
+        Gui.Checkbox( "地面遮挡特效（和游戏一致）¦The ground hides effects (as in the game)", ref Renderer.GroundOccludes );
+        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "游戏里地形会挡住地面以下的特效，软粒子在和地面相交处会淡出。打开后预览也这样，地面看不见时同样生效。¦In the game the terrain hides what is under it, and soft particles fade where they meet it. On, the preview does the same, with the ground shown or not." );
+        Gui.Checkbox( "显示地面¦Show the ground", ref Renderer.ShowGround );
+        ImGui.SameLine();
+        Gui.ColorEdit3( "##groundcolour", ref Unsafe.As<Vector4, Vector3>( ref Renderer.GroundColor ), ImGuiColorEditFlags.NoInputs );
+        ImGui.SetNextItemWidth( 220 * s );
+        var opacity = Renderer.GroundColor.W;
+        if( Gui.SliderFloat( "地面不透明度¦Ground opacity", ref opacity, 0, 1, "%.2f" ) ) Renderer.GroundColor.W = opacity;
+        ImGui.SetNextItemWidth( 220 * s );
+        Gui.SliderFloat( "地面高度（米）¦Ground height (m)", ref Renderer.GroundHeight, -2, 2, "%.2f" );
+        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "角色站在 0。调高可以模拟站在低处、台阶，看特效会不会穿进地里¦The character stands at 0. Raise it to see what sinks into higher ground or steps" );
+        if( Gui.SmallButton( "高度归零¦Height to 0" ) ) Renderer.GroundHeight = 0;
+        ImGui.Separator();
+        Gui.Checkbox( "网格¦Grid", ref Renderer.ShowGrid );
+        Gui.ColorEdit4( "背景¦Background", ref Renderer.Background, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.NoAlpha );
+        ImGui.SameLine();
+        foreach( var (name, colour) in new[] { ("深灰¦Dark", new Vector4( 0.11f, 0.115f, 0.13f, 1 )), ("中灰¦Grey", new Vector4( 0.35f, 0.35f, 0.37f, 1 )), ("黑¦Black", new Vector4( 0, 0, 0, 1 )), ("天空¦Sky", new Vector4( 0.45f, 0.6f, 0.78f, 1 )) } ) {
+            if( Gui.SmallButton( name ) ) Renderer.Background = colour;
+            ImGui.SameLine();
+        }
+        ImGui.NewLine();
+
+        ImGui.Separator();
+        Modern.Title( "场景模型¦Scene models", 1.1f );
+        if( Modern.Primary( FontAwesomeIcon.Cube, "导入模型…¦Import a model…", Modern.Green ) && NativeDialogs.OpenFile( Hwnd, "模型¦Models", "*.mdl;*.glb;*.gltf;*.fbx;*.obj" ) is { } path ) {
+            try { SceneProps.Add( path ); PropError = ""; }
+            catch( Exception e ) { PropError = e.Message; }
+        }
+        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "把 .mdl（模组或游戏的）、glTF、FBX、OBJ 放进预览，看特效和它的关系。模组浏览器和“游戏里的角色”里的 .mdl 也可以直接放进来¦Put a .mdl (from a mod or the game), glTF, FBX or OBJ in the preview to see the effect against it. The mod browser and Character in the game can put .mdl files here too" );
+        if( PropError.Length > 0 ) Gui.TextColored( Modern.Red, PropError );
+        if( SceneProps.All.Count == 0 ) Gui.TextDisabled( "还没有场景模型¦No scene models yet" );
+        for( var i = 0; i < SceneProps.All.Count; i++ ) {
+            var prop = SceneProps.All[i];
+            ImGui.PushID( $"prop{i}" );
+            Gui.Checkbox( "##visible", ref prop.Visible );
+            ImGui.SameLine();
+            ImGui.TextUnformatted( $"{prop.Name}  ·  {prop.Model.TriangleCount:N0} △" );
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( prop.Source );
+            ImGui.SameLine();
+            var remove = Modern.Icon( FontAwesomeIcon.Trash, "移除¦Remove", "remove", Modern.Red );
+            ImGui.SetNextItemWidth( 260 * s );
+            Gui.DragFloat3( "位置¦Position", ref prop.Position, 0.01f );
+            ImGui.SetNextItemWidth( 260 * s );
+            Gui.DragFloat3( "旋转¦Rotation", ref prop.Rotation, 0.5f );
+            ImGui.SetNextItemWidth( 120 * s );
+            Gui.DragFloat( "缩放¦Scale", ref prop.Scale, 0.01f, 0.01f, 100 );
+            ImGui.SameLine();
+            Gui.Checkbox( "跟着角色¦Follow the character", ref prop.OnCharacter );
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "打开后位置相对于施法者，角色移动时一起移动¦On: placed relative to the caster and moves with them" );
+            ImGui.PopID();
+            if( remove ) { SceneProps.All.RemoveAt( i ); break; }
+        }
+    }
 }

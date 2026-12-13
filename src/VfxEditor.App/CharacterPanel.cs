@@ -77,6 +77,40 @@ internal sealed class CharacterPanel( nint owner ) {
         Status = CharacterSetup.LastError ?? $"已更新，{PreviewScene.ActorModel?.TriangleCount ?? 0} 个三角面¦Updated: {PreviewScene.ActorModel?.TriangleCount ?? 0} triangles";
     }
 
+    private Task<List<string>>? McdfLoading;
+    private string McdfName = "";
+
+    /// <summary>A Mare character file dresses the character: its race, look and every mod it wore, in the preview only.</summary>
+    private void DrawMcdf( CharacterSetup setup ) {
+        if( McdfLoading is { IsCompleted: true } done ) {
+            McdfLoading = null;
+            if( done.IsFaulted ) Status = done.Exception!.GetBaseException().Message;
+            else {
+                Apply( setup );
+                var notes = done.Result;
+                Status = Gui.T( $"{McdfName}：{GameOverlay.Count} 个模组文件只在预览里使用¦{McdfName}: {GameOverlay.Count} mod files, used in the preview only" ) + ( notes.Count > 0 ? "  " + string.Join( "; ", notes ) : "" ) + "  " + Gui.T( Status );
+            }
+        }
+        Modern.Card( "##mcdf", () => {
+            var loading = McdfLoading != null;
+            if( Modern.Primary( global::Dalamud.Interface.FontAwesomeIcon.UserAstronaut, loading ? "正在解包…¦Unpacking…" : "导入 MCDF 角色…¦Import MCDF character…", Modern.Purple, !loading ) ) {
+                var path = NativeDialogs.OpenFile( owner, "Mare 角色数据¦Mare character data", "*.mcdf" );
+                if( path != null ) {
+                    McdfName = Path.GetFileName( path );
+                    McdfLoading = Task.Run( () => setup.UseMcdf( path ) );
+                }
+            }
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "Mare 导出的 .mcdf：种族、脸、发型、装备和它穿戴的模组（模型、材质、贴图）一起放进预览。只解包到缓存，不写入游戏或 Penumbra¦A .mcdf exported by Mare: race, face, hair, gear and the mods it wore (models, materials, textures) all go into the preview. Unpacked to a cache only; nothing is written to the game or Penumbra" );
+            ImGui.SameLine();
+            if( !string.IsNullOrEmpty( setup.Mcdf ) ) {
+                Modern.Chip( Path.GetFileNameWithoutExtension( setup.Mcdf ), Modern.Purple, global::Dalamud.Interface.FontAwesomeIcon.UserCheck );
+                ImGui.SameLine();
+                if( Modern.Secondary( global::Dalamud.Interface.FontAwesomeIcon.Times, "不用它¦Remove", !loading ) ) { setup.Mcdf = ""; setup.Parts.Clear(); setup.Preset = CharacterSetup.DefaultPreset; Apply( setup ); }
+            }
+            else Gui.TextDisabled( "用 Mare 的角色文件当预览人物¦Use a Mare character file as the preview character" );
+        } );
+    }
+
     private void Draw() {
         var setup = CharacterSetup.Current;
         Gui.TextDisabled( "预览用的参考角色，按装备槽组装¦Reference character, assembled per equipment slot" );
@@ -99,6 +133,8 @@ internal sealed class CharacterPanel( nint owner ) {
         ImGui.SameLine();
         var standing = setup.StandingPose;
         if( Gui.Checkbox( "站立姿势¦Idle pose", ref standing ) ) { setup.StandingPose = standing; Apply( setup ); }
+
+        DrawMcdf( setup );
 
         if( Gui.Button( "加载模组…¦Mod (.pmp)…" ) ) {
             var path = NativeDialogs.OpenFile( owner, "Penumbra 模组¦Penumbra mod", "*.pmp;meta.json;default_mod.json" );

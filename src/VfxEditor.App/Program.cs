@@ -123,8 +123,11 @@ internal static unsafe class Program {
         if( GetArg( args, "--replace" ) is { } pair ) Ui.OpenReplace( pair );
         if( GetArg( args, "--spec" ) is { } specs ) foreach( var spec in specs.Split( ';' ) ) Ui.OpenSpec( spec );
         if( GetArg( args, "--lights" ) is { } stage ) Ui.OpenLights( stage );
+        if( GetArg( args, "--camera" ) is { } cameraArg && cameraArg.Split( ',' ).Select( v => float.Parse( v, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray() is { Length: 6 } cam )
+            preview.SetCamera( new System.Numerics.Vector3( cam[0], cam[1], cam[2] ), cam[3], cam[4], cam[5] );
         if( args.Contains( "--pose" ) ) {
-            Ui.OpenPose( GetArg( args, "--pose" ) is { } pose && ( pose.EndsWith( ".json" ) || pose.EndsWith( ".pose" ) ) ? pose : null );
+            Ui.OpenPose( GetArg( args, "--pose" ) is { } pose && ( pose.EndsWith( ".json" ) || pose.EndsWith( ".pose" ) ) ? pose : null, GetArg( args, "--pose-bone" ), args.Contains( "--pose-timeline" ) || args.Contains( "--pose-curves" ), args.Contains( "--pose-curves" ), GetArg( args, "--pose-card" ) );
+            if( int.TryParse( GetArg( args, "--pose-frame" ), out var poseFrame ) ) Ui.PoseFrame( poseFrame );
         }
         if( args.Contains( "--arrange" ) ) Ui.OpenArrange();
         if( args.Contains( "--library" ) ) {
@@ -230,6 +233,7 @@ internal static unsafe class Program {
         else if( path.EndsWith( ".json", StringComparison.OrdinalIgnoreCase ) ) Ui.OpenSpec( path );
         else if( new[] { ".wav", ".ogg", ".mp3", ".flac" }.Any( e => path.EndsWith( e, StringComparison.OrdinalIgnoreCase ) ) ) VfxEditor.Standalone.ScdQuick.Drop( path ); // a sound: into the .scd in front
         else if( path.EndsWith( ".gif", StringComparison.OrdinalIgnoreCase ) ) Ui.DropGif( path ); // frames to a sprite sheet on the selected particles
+        else if( HostUi.IsTexture( path ) && Gui.ShownEditor?.Group != ( object? )Plugin.TextureManager ) Ui.OpenTexture( path ); // a texture to look at
         else Ui.OpenLocalFile( path );
     }
 

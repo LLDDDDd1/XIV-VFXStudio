@@ -160,7 +160,17 @@ internal sealed class GameCharacterWindow( Action<string> openGame, Action<strin
         var width = ImGui.GetContentRegionAvail().X;
         if( ImGui.InvisibleButton( "##row", new Vector2( width, height ) ) ) Open( file );
         var hovered = ImGui.IsItemHovered();
-        if( hovered ) Gui.SetTooltip( $"{file.GamePath}\n{file.Actual}\n\n{Gui.T( file.Modded ? "由模组提供：打开模组文件的副本，改好后在模组库里写回¦From a mod: opens a copy; write it back from the mod browser" : "游戏原文件¦The game's own file" )}" );
+        var tip = $"{file.GamePath}\n{file.Actual}\n\n{Gui.T( file.Modded ? "由模组提供：打开模组文件的副本，改好后在模组库里写回¦From a mod: opens a copy; write it back from the mod browser" : "游戏原文件¦The game's own file" )}";
+        if( hovered && TexThumbs.IsTexture( file.Shown ) ) TexThumbs.Tooltip( file.Modded ? file.Actual : file.GamePath, tip );
+        else if( hovered ) Gui.SetTooltip( tip );
+        if( ImGui.BeginPopupContextItem( "##rowmenu" ) ) {
+            if( file.Shown.EndsWith( ".mdl", StringComparison.OrdinalIgnoreCase ) && Gui.Selectable( "放进预览画面¦Put it in the preview" ) ) {
+                try { VfxEditor.Standalone.Preview.SceneProps.Add( file.Modded ? file.Actual : file.GamePath ).Name = Path.GetFileName( file.Shown ); Error = ""; }
+                catch( Exception e ) { Error = e.Message; }
+            }
+            if( Gui.Selectable( "打开¦Open" ) ) Open( file );
+            ImGui.EndPopup();
+        }
         var draw = ImGui.GetWindowDrawList();
         if( hovered ) draw.AddRectFilled( at, at + new Vector2( width, height ), ImGui.GetColorU32( new Vector4( 1, 1, 1, 0.06f ) ), 4 * S );
         var y = at.Y + ( height - ImGui.GetTextLineHeight() ) / 2;

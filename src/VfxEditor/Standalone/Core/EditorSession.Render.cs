@@ -21,6 +21,10 @@ namespace VfxEditor.Standalone.Core {
             public float TargetDistance = 6;
             public bool ShowGrid = true;
             public bool ShowActors = true;
+            /// <summary>The ground, as in the preview's Surroundings: shown, hiding what is under it, and its height.</summary>
+            public bool ShowGround;
+            public bool GroundOccludes = true;
+            public float GroundHeight;
         }
 
         public sealed record RenderResult( JsonObject Info, byte[] Png );
@@ -65,6 +69,7 @@ namespace VfxEditor.Standalone.Core {
             ["emitters"] = runtime.Emitters.Count,
             ["particles"] = runtime.Particles.Count,
             ["drawn"] = renderer.DrawnParticles,
+            ["underGround"] = renderer.BelowGround.Values.Sum(),
             ["notDrawn"] = new JsonObject( renderer.Skipped.Select( x => new KeyValuePair<string, JsonNode>( x.Key.ToString(), x.Value ) ) ),
             ["particleKinds"] = new JsonObject( runtime.Particles.GroupBy( p => p.Kind ).Select( g => new KeyValuePair<string, JsonNode>( g.Key.ToString(), g.Count() ) ) ),
             ["finished"] = runtime.Finished,
@@ -88,6 +93,7 @@ namespace VfxEditor.Standalone.Core {
                 var renderer = GetRenderer();
                 var runtime = RunTo( doc, request.Frame, request.TargetDistance );
                 renderer.ShowGrid = request.ShowGrid;
+                (renderer.ShowGround, renderer.GroundOccludes, renderer.GroundHeight) = (request.ShowGround, request.GroundOccludes, request.GroundHeight);
                 renderer.ShowCharacters = request.ShowActors;
                 renderer.Resize( request.Width, request.Height );
                 renderer.Render( runtime, MakeCamera( request ) );
@@ -123,6 +129,7 @@ namespace VfxEditor.Standalone.Core {
 
                 var renderer = GetRenderer();
                 renderer.ShowGrid = view.ShowGrid;
+                (renderer.ShowGround, renderer.GroundOccludes, renderer.GroundHeight) = (view.ShowGround, view.GroundOccludes, view.GroundHeight);
                 renderer.ShowCharacters = view.ShowActors;
                 renderer.Resize( cellWidth, cellHeight );
                 var camera = MakeCamera( view );
@@ -176,6 +183,7 @@ namespace VfxEditor.Standalone.Core {
                 if( ( long )columns * view.Width * rows * view.Height > 4096L * 4096 ) throw new ArgumentException( "image too large" );
                 var renderer = GetRenderer();
                 renderer.ShowGrid = view.ShowGrid;
+                (renderer.ShowGround, renderer.GroundOccludes, renderer.GroundHeight) = (view.ShowGround, view.GroundOccludes, view.GroundHeight);
                 renderer.ShowCharacters = view.ShowActors;
                 renderer.Resize( view.Width, view.Height );
                 var camera = MakeCamera( view );

@@ -76,10 +76,10 @@ internal sealed class CurveGraph( EffectSelection selection ) {
     // ===== The channels =====
 
     /// <summary>
-    /// One place a node keeps curves, as its tabs have them: Animation, Data, each UV set, each texture, a binder's
-    /// properties. Every one of these can be keyed over time, not only the Animation tab's.
+    /// One place a node keeps curves, ordered Data -> Animation -> UV Sets -> Textures (#21).
+    /// Category groups related sections (e.g. UV0..UV3 under "UV 集", textures under "贴图").
     /// </summary>
-    internal sealed record Section( string Title, string Short, List<AvfxCurveBase> Items, bool Animation = false );
+    internal sealed record Section( string Title, string Short, List<AvfxCurveBase> Items, bool Animation = false, string? Category = null );
 
     private static readonly Dictionary<Type, System.Reflection.FieldInfo[]> CurveFields = [];
 
@@ -95,22 +95,22 @@ internal sealed class CurveGraph( EffectSelection selection ) {
 
     internal static List<Section> Sections( AvfxNode node ) {
         var list = new List<Section>();
-        void Add( string title, string brief, IEnumerable<AvfxCurveBase> items, bool animation = false ) {
+        void Add( string title, string brief, IEnumerable<AvfxCurveBase> items, bool animation = false, string? category = null ) {
             var curves = items.ToList();
-            if( curves.Count > 0 ) list.Add( new( Gui.T( title ), Gui.T( brief ), curves, animation ) );
+            if( curves.Count > 0 ) list.Add( new( Gui.T( title ), Gui.T( brief ), curves, animation, category == null ? null : Gui.T( category ) ) );
         }
         AvfxData? Data( AvfxData? d0 ) => d0 is { } d && ( !d.Optional || d.IsAssigned() ) ? d : null;
         switch( node ) {
             case AvfxParticle p:
-                Add( "动画¦Animation", "动画¦Anim", p.AnimationSplitDisplay.Items.OfType<AvfxCurveBase>(), true );
                 Add( "数据¦Data", "数据¦Data", CurvesIn( Data( p.GetData() ) ) );
-                for( var i = 0; i < p.UvSets.Count; i++ ) Add( $"UV 集 {i}¦UV set {i}", $"UV{i}¦UV{i}", CurvesIn( p.UvSets[i] ) );
+                Add( "动画¦Animation", "动画¦Anim", p.AnimationSplitDisplay.Items.OfType<AvfxCurveBase>(), true );
+                for( var i = 0; i < p.UvSets.Count; i++ ) Add( $"UV{i}¦UV{i}", $"UV{i}¦UV{i}", CurvesIn( p.UvSets[i] ), category: "UV 集¦UV Sets" );
                 foreach( var texture in new AvfxParticleAttribute[] { p.TC1, p.TC2, p.TC3, p.TC4, p.TN, p.TR, p.TD, p.TP } )
-                    if( texture.IsAssigned() ) Add( $"贴图：{UiText.Text( texture.GetDefaultText() )}¦Texture: {texture.GetDefaultText()}", UiText.Text( texture.GetDefaultText() ), CurvesIn( texture ) );
+                    if( texture.IsAssigned() ) Add( $"{UiText.Text( texture.GetDefaultText() )}¦{texture.GetDefaultText()}", UiText.Text( texture.GetDefaultText() ), CurvesIn( texture ), category: "贴图¦Textures" );
                 break;
             case AvfxEmitter e:
-                Add( "动画¦Animation", "动画¦Anim", e.AnimationSplitDisplay.Items.OfType<AvfxCurveBase>(), true );
                 Add( "数据¦Data", "数据¦Data", CurvesIn( Data( e.GetData() ) ) );
+                Add( "动画¦Animation", "动画¦Anim", e.AnimationSplitDisplay.Items.OfType<AvfxCurveBase>(), true );
                 break;
             case AvfxEffector f:
                 Add( "数据¦Data", "数据¦Data", CurvesIn( Data( f.GetData() ) ) );
@@ -118,7 +118,7 @@ internal sealed class CurveGraph( EffectSelection selection ) {
             case AvfxBinder b:
                 Add( "数据¦Data", "数据¦Data", CurvesIn( Data( b.GetData() ) ) );
                 foreach( var prop in new[] { b.PropStart, b.Prop1, b.Prop2, b.PropGoal } )
-                    if( prop.IsAssigned() ) Add( $"属性：{UiText.Text( prop.Name )}¦Properties: {prop.Name}", UiText.Text( prop.Name ), CurvesIn( prop ) );
+                    if( prop.IsAssigned() ) Add( $"{UiText.Text( prop.Name )}¦{prop.Name}", UiText.Text( prop.Name ), CurvesIn( prop ), category: "属性¦Properties" );
                 break;
         }
         return list;

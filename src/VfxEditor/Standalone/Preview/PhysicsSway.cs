@@ -42,7 +42,7 @@ namespace VfxEditor.Standalone.Preview {
         private readonly List<(string Path, PhybFile File)> Files = [];
         private readonly Dictionary<PhybChain, Chain> States = [];
         private readonly Dictionary<int, Quaternion> Turn = []; // skeleton bone -> rotation on top of the animation, in the bone's frame
-        private readonly HavokSkeleton Skeleton;
+        public readonly HavokSkeleton Skeleton;
         private Matrix4x4[] Last;
 
         public PhysicsSway( HavokSkeleton skeleton ) {
@@ -113,11 +113,13 @@ namespace VfxEditor.Standalone.Preview {
 
         /// <summary>Adds the sway found so far to an animated pose.</summary>
         public void Apply( BoneTransform[] local ) {
-            foreach( var (bone, turn) in Turn ) local[bone].Rotation = Quaternion.Normalize( local[bone].Rotation * turn );
+            if( local == null ) return;
+            foreach( var (bone, turn) in Turn ) if( bone >= 0 && bone < local.Length ) local[bone].Rotation = Quaternion.Normalize( local[bone].Rotation * turn );
         }
 
         /// <summary>Advances one frame (1/30 second) towards an animated pose.</summary>
         public void Advance( BoneTransform[] local ) {
+            if( local == null || local.Length < Skeleton.Count ) return;
             var now = Skeleton.WorldMatrices( local );
             var before = Last ?? now;
             Turn.Clear();

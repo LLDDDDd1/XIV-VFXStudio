@@ -3,6 +3,7 @@ using Dalamud.Interface.Utility.Raii;
 using Dalamud.Bindings.ImGui;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using VfxEditor.Formats.AvfxFormat.Nodes;
 using VfxEditor.Ui.Interfaces;
 using VfxEditor.Utils;
@@ -252,7 +253,7 @@ namespace VfxEditor.AvfxFormat {
             DrawParameters();
             DrawData();
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Animation" ), Standalone.Playback.JumpTab( this, c => !CreatesParticles( c ) ) ) ) { // standalone: a property picked in the timeline brings it forward
+            using( var tab = ImRaii.TabItem( UiText.Label( "Animation" ), Standalone.Playback.JumpTab( this, c => !CreatesParticles( c ) && !InData( c ) ) ) ) { // standalone: a property picked in the timeline brings it forward
                 if( tab && !Standalone.Playback.DrewAnimation( this ) && !Standalone.Playback.Elsewhere( Standalone.Playback.CurvesBelow, "曲线正在“曲线”面板里显示¦The curves are shown in their own panel", Standalone.Playback.ShowCurves ) ) AnimationSplitDisplay.Draw(); // standalone: or in their panel
             }
 
@@ -269,6 +270,7 @@ namespace VfxEditor.AvfxFormat {
 
         /// <summary>standalone: the curves of how many particles are made and how often, whose values are set per item under Create Particles.</summary>
         private bool CreatesParticles( AvfxBase curve ) => curve == CreateCount || curve == CreateCountRandom || curve == CreateInterval || curve == CreateIntervalRandom;
+        private bool InData( AvfxBase curve ) => Data != null && ( ReferenceEquals( Data, curve ) || Standalone.Core.EffectBatch.Children( Data ).Contains( curve ) );
 
         private void DrawParameters() {
             using var tabItem = ImRaii.TabItem( UiText.Label( "Parameters" ) );
@@ -291,7 +293,7 @@ namespace VfxEditor.AvfxFormat {
         private void DrawData() {
             if( Data == null ) return;
 
-            using var tabItem = ImRaii.TabItem( UiText.Label( "Data" ) );
+            using var tabItem = ImRaii.TabItem( UiText.Label( "Data" ), Standalone.Playback.JumpTab( this, InData ) );
             if( !tabItem ) return;
 
             Data.Draw();

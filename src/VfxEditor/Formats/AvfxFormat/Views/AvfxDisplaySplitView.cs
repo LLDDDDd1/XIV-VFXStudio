@@ -9,12 +9,20 @@ namespace VfxEditor.AvfxFormat {
         public AvfxDisplaySplitView( string id, List<T> items ) : base( id, items ) { }
 
         protected override void DrawLeftColumn() {
+            if( Standalone.Playback.Jump is { } jump && jump.Node == Standalone.Playback.Drawing ) {
+                var hit = Items.FirstOrDefault( x => x.IsAssigned() && ( ReferenceEquals( x, jump.Curve ) || Standalone.Core.EffectBatch.Children( x ).Contains( jump.Curve ) ) );
+                if( hit != null ) {
+                    Selected = hit;
+                    Standalone.Playback.JumpDone();
+                }
+            }
             var idx = 0;
             foreach( var item in Items.Where( x => x.IsAssigned() ) ) {
                 using( var _ = ImRaii.PushId( idx ) ) {
                     if( item is AvfxOptional assignable ) assignable.AssignedCopyPaste( assignable.GetDefaultText() );
                     if( ImGui.Selectable( UiText.Label( item.GetText() ), Selected == item ) ) {
                         Selected = item;
+                        Standalone.Playback.FollowInTimeline( Standalone.Playback.Drawing, item );
                     }
                 }
                 idx++;

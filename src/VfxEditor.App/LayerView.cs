@@ -42,7 +42,7 @@ internal sealed class LayerView( EffectSelection selection ) {
     /// One line: a timeline's heading, a layer (a row of a timeline), a particle or emitter it makes, or one of their curves.
     /// Base is the frame their own time counts from.
     /// </summary>
-    private sealed record Row( int Depth, string Label, AvfxNode? Node, AvfxTimelineItem Owner, float Base, AvfxTimelineItem? Layer = null, AvfxCurveData? Curve = null, object? Opens = null, bool Heading = false, AvfxCurveBase? Unset = null, string Unit = "", uint Kind = 0, List<AvfxCurveData>? Summary = null );
+    private sealed record Row( int Depth, string Label, AvfxNode? Node, AvfxTimelineItem Owner, float Base, AvfxTimelineItem? Layer = null, AvfxCurveData? Curve = null, object? Opens = null, bool Heading = false, AvfxCurveBase? Unset = null, string Unit = "", uint Kind = 0, List<AvfxCurveData>? Summary = null, bool Bold = false, AvfxBase? TargetItem = null );
 
     // ===== Rows =====
 
@@ -92,26 +92,166 @@ internal sealed class LayerView( EffectSelection selection ) {
 
 
     /// <summary>
-    /// A node's properties, one part for each place it keeps curves (Animation, Data, each UV set, each texture), each
-    /// part a row that opens; under each, its keyed properties, then the rest folded under one row.
+    /// Nested property hierarchy matching Data -> Animation -> UV Sets (UV0..3) -> Textures (Color/Normal/Reflection/Distortion/Palette)
+    /// with sub-groups for colour (RGB / Brightness / Scale / Random) and multi-axis curves (Value / Random) (#21, #22).
     /// </summary>
     private void Properties( List<Row> rows, AvfxNode node, AvfxTimelineItem owner, float start, int depth ) {
-        foreach( var section in CurveGraph.Sections( node ) ) {
-            var curves = CurvesOf( node, section );
-            var unset = OnlyAnimated ? [] : section.Items.Where( c => !Stopwatches.Lit( c ) ).ToList();
-            if( curves.Count == 0 && unset.Count == 0 ) continue;
-            var key = KeyOf( node, section.Title );
-            if( FirstSeen.Add( key ) && ( section.Animation || curves.Count > 0 ) ) Open.Add( key ); // what is keyed is in sight at first
-            if( OnlyAnimated ) Open.Add( key );
-            rows.Add( new( depth, $"{section.Title}  {( curves.Count > 0 ? $"{curves.Count} / " : "" )}{section.Items.Count}", node, owner, start, Opens: key, Heading: true, Summary: [.. curves.Select( c => c.Curve )] ) );
-            if( !Open.Contains( key ) ) continue;
-            foreach( var (label, curve, unit) in curves ) rows.Add( new( depth + 1, label, node, owner, start, Curve: curve, Unit: unit ) );
-            if( unset.Count == 0 ) continue;
-            // The properties not animated yet, folded under one row: a click on one starts keying it
-            var more = KeyOf( node, section.Title + "/unset" );
-            rows.Add( new( depth + 1, $"{Gui.T( "其他属性¦Other properties" )}  {unset.Count}", node, owner, start, Opens: more, Heading: true ) );
-            if( Open.Contains( more ) ) foreach( var item in unset ) rows.Add( new( depth + 2, UiText.Text( item.Name ), node, owner, start, Unset: item ) );
+        var sections = CurveGraph.Sections( node );
+        var i = 0;
+        while( i < sections.Count ) {
+            var sec = sections[i];
+            if( sec.Category == null ) {
+                AddSectionRows( rows, node, sec, owner, start, depth, bold: true );
+                i++;
+                continue;
+            }
+            // Group consecutive sections sharing a Category (e.g. "UV 集" or "贴图") under one bold parent row
+            var cat = sec.Category;
+            var group = new List<CurveGraph.Section>();
+            while( i < sections.Count && sections[i].Category == cat ) group.Add( sections[i++] );
+            var allLit = group.SelectMany( s => SectionLitCurves( node, s ) ).ToList();
+            if( OnlyAnimated && allLit.Count == 0 ) continue;
+            var catKey = KeyOf( node, "cat:" + cat );
+            if( FirstSeen.Add( catKey ) && allLit.Count > 0 ) Open.Add( catKey );
+            if( OnlyAnimated ) Open.Add( catKey );
+            rows.Add( new( depth, $"{cat}{( allLit.Count > 0 ? $"  {allLit.Count}" : "" )}", node, owner, start, Opens: catKey, Heading: true, Summary: allLit, Bold: true ) );
+            if( !Open.Contains( catKey ) ) continue;
+            foreach( var sub in group ) AddSectionRows( rows, node, sub, owner, start, depth + 1, bold: false );
         }
+    }
+
+    private List<AvfxCurveData> SectionLitCurves( AvfxNode node, CurveGraph.Section section ) {
+        var list = new List<AvfxCurveData>();
+        foreach( var item in section.Items ) CollectLit( node, item, list );
+        return list;
+    }
+
+    private void CollectLit( AvfxNode node, AvfxCurveBase item, List<AvfxCurveData> list ) {
+        if( item is AvfxCurveData d ) {
+            if( CurveEval.Has( d ) && ( !OnlyAnimated || d.Keys.Count > 1 ) ) {
+                Kinds[d] = CurveGraph.ColourOf( node, d );
+                list.Add( d );
+            }
+            return;
+        }
+        foreach( var child in EffectBatch.Children( item ).OfType<AvfxCurveData>() ) {
+            if( CurveEval.Has( child ) && ( !OnlyAnimated || child.Keys.Count > 1 ) ) {
+                Kinds[child] = CurveGraph.ColourOf( node, child );
+                list.Add( child );
+            }
+        }
+    }
+
+    private void AddSectionRows( List<Row> rows, AvfxNode node, CurveGraph.Section section, AvfxTimelineItem owner, float start, int depth, bool bold ) {
+        var lit = SectionLitCurves( node, section );
+        if( OnlyAnimated && lit.Count == 0 ) return;
+        var secKey = KeyOf( node, "sec:" + ( section.Category ?? "" ) + "/" + section.Title );
+        if( FirstSeen.Add( secKey ) && lit.Count > 0 ) Open.Add( secKey );
+        if( OnlyAnimated ) Open.Add( secKey );
+        var countLabel = lit.Count > 0 ? $"  {lit.Count} / {section.Items.Count}" : $"  {section.Items.Count}";
+        rows.Add( new( depth, section.Title + countLabel, node, owner, start, Opens: secKey, Heading: true, Summary: lit, Bold: bold ) );
+        if( !Open.Contains( secKey ) ) return;
+
+        foreach( var item in section.Items ) {
+            AddCurveItem( rows, node, section, item, owner, start, depth + 1 );
+        }
+    }
+
+    private void AddCurveItem( List<Row> rows, AvfxNode node, CurveGraph.Section section, AvfxCurveBase item, AvfxTimelineItem owner, float start, int depth ) {
+        var itemLit = new List<AvfxCurveData>();
+        CollectLit( node, item, itemLit );
+        if( OnlyAnimated && itemLit.Count == 0 ) return;
+
+        // Single-axis curve (AvfxCurve1Axis / AvfxCurveData)
+        if( item is AvfxCurveData single ) {
+            AddLeafCurve( rows, node, single, UiText.Text( single.Name ), owner, start, depth, item );
+            return;
+        }
+
+        // Composite curves: AvfxCurveColor, AvfxCurve3Axis, AvfxCurve2Axis (#22)
+        var itemKey = KeyOf( node, $"item:{section.Title}/{item.Name}" );
+        if( OnlyAnimated ) Open.Add( itemKey );
+        rows.Add( new( depth, UiText.Text( item.Name ), node, owner, start, Opens: itemKey, Heading: true, Summary: itemLit, TargetItem: item ) );
+        if( !Open.Contains( itemKey ) ) return;
+
+        if( item is AvfxCurveColor col ) {
+            AddLeafCurve( rows, node, col.RGB, "RGB", owner, start, depth + 1, col );
+            AddSubGroup( rows, node, itemKey, "亮度¦Brightness", [(col.A, "A"), (col.Bri, Gui.T( "亮度¦Brightness" ))], owner, start, depth + 1, col );
+            AddSubGroup( rows, node, itemKey, "缩放¦Scale", [(col.SclR, "R"), (col.SclG, "G"), (col.SclB, "B"), (col.SclA, "A")], owner, start, depth + 1, col );
+            AddSubGroup( rows, node, itemKey, "随机¦Random", [
+                (col.RanR, Gui.T( "随机 R¦Random R" )), (col.RanG, Gui.T( "随机 G¦Random G" )), (col.RanB, Gui.T( "随机 B¦Random B" )),
+                (col.RanA, Gui.T( "随机 A¦Random A" )), (col.RBri, Gui.T( "随机亮度¦Random Bright" )),
+            ], owner, start, depth + 1, col );
+        }
+        else if( item is AvfxCurve3Axis c3 ) {
+            AddSubGroup( rows, node, itemKey, "值¦Value", [(c3.X, "X"), (c3.Y, "Y"), (c3.Z, "Z")], owner, start, depth + 1, c3 );
+            AddSubGroup( rows, node, itemKey, "随机¦Random", [(c3.RX, Gui.T( "随机 X¦Random X" )), (c3.RY, Gui.T( "随机 Y¦Random Y" )), (c3.RZ, Gui.T( "随机 Z¦Random Z" ))], owner, start, depth + 1, c3 );
+        }
+        else if( item is AvfxCurve2Axis c2 ) {
+            AddSubGroup( rows, node, itemKey, "值¦Value", [(c2.X, "X"), (c2.Y, "Y")], owner, start, depth + 1, c2 );
+            AddSubGroup( rows, node, itemKey, "随机¦Random", [(c2.RX, Gui.T( "随机 X¦Random X" )), (c2.RY, Gui.T( "随机 Y¦Random Y" ))], owner, start, depth + 1, c2 );
+        }
+        else {
+            foreach( var child in EffectBatch.Children( item ).OfType<AvfxCurveData>() ) {
+                AddLeafCurve( rows, node, child, UiText.Text( child.Name ), owner, start, depth + 1, item );
+            }
+        }
+    }
+
+    private void AddSubGroup( List<Row> rows, AvfxNode node, object parentKey, string title, (AvfxCurveData Curve, string Label)[] children, AvfxTimelineItem owner, float start, int depth, AvfxBase parentItem ) {
+        var lit = children.Select( c => c.Curve ).Where( c => CurveEval.Has( c ) && ( !OnlyAnimated || c.Keys.Count > 1 ) ).ToList();
+        if( OnlyAnimated && lit.Count == 0 ) return;
+        foreach( var c in lit ) Kinds[c] = CurveGraph.ColourOf( node, c );
+        var subKey = KeyOf( node, $"{parentKey.GetHashCode()}/{title}" );
+        if( OnlyAnimated ) Open.Add( subKey );
+        rows.Add( new( depth, Gui.T( title ), node, owner, start, Opens: subKey, Heading: true, Summary: lit ) );
+        if( !Open.Contains( subKey ) ) return;
+        foreach( var (curve, label) in children ) AddLeafCurve( rows, node, curve, label, owner, start, depth + 1, parentItem );
+    }
+
+    private void AddLeafCurve( List<Row> rows, AvfxNode node, AvfxCurveData curve, string label, AvfxTimelineItem owner, float start, int depth, AvfxBase parentItem ) {
+        var lit = CurveEval.Has( curve );
+        if( OnlyAnimated && ( !lit || curve.Keys.Count <= 1 ) ) return;
+        if( lit ) {
+            Kinds[curve] = CurveGraph.ColourOf( node, curve );
+            rows.Add( new( depth, label, node, owner, start, Curve: curve, Unit: CurveGraph.UnitOf( curve, parentItem as AvfxCurveBase ).Trim(), TargetItem: parentItem ) );
+        }
+        else {
+            rows.Add( new( depth, label, node, owner, start, Unset: curve, TargetItem: parentItem ) );
+        }
+    }
+
+    private int SeenJumpSeq;
+    private AvfxBase? JumpHighlight;
+    private bool ScrollToJump;
+
+    /// <summary>Opens every layer, category, section and composite parent leading to a curve picked in the right editor (#12).</summary>
+    private void JumpToItem( AvfxFile file, AvfxNode node, AvfxBase item ) {
+        OnlyAnimated = false;
+        Reveal( file, node );
+        foreach( var section in CurveGraph.Sections( node ) ) {
+            var match = section.Items.FirstOrDefault( c => ReferenceEquals( c, item ) || EffectBatch.Children( c ).Contains( item ) );
+            if( match == null ) continue;
+            if( section.Category != null ) Open.Add( KeyOf( node, "cat:" + section.Category ) );
+            Open.Add( KeyOf( node, "sec:" + ( section.Category ?? "" ) + "/" + section.Title ) );
+            if( match is not AvfxCurveData ) {
+                var itemKey = KeyOf( node, $"item:{section.Title}/{match.Name}" );
+                Open.Add( itemKey );
+                if( match is AvfxCurveColor ) {
+                    Open.Add( KeyOf( node, $"{itemKey.GetHashCode()}/亮度¦Brightness" ) );
+                    Open.Add( KeyOf( node, $"{itemKey.GetHashCode()}/缩放¦Scale" ) );
+                    Open.Add( KeyOf( node, $"{itemKey.GetHashCode()}/随机¦Random" ) );
+                }
+                else if( match is AvfxCurve3Axis or AvfxCurve2Axis ) {
+                    Open.Add( KeyOf( node, $"{itemKey.GetHashCode()}/值¦Value" ) );
+                    Open.Add( KeyOf( node, $"{itemKey.GetHashCode()}/随机¦Random" ) );
+                }
+            }
+            break;
+        }
+        JumpHighlight = item;
+        PickedRow = item as AvfxCurveData;
+        ScrollToJump = true;
     }
 
     private object KeyOf( AvfxNode node, string name ) {
@@ -174,6 +314,11 @@ internal sealed class LayerView( EffectSelection selection ) {
         if( selection.Active is { } active && !ReferenceEquals( active, Revealed ) ) {
             Revealed = active;
             Reveal( file, active );
+        }
+        // A property picked in the right-side Data/Animation/UV/Texture editor jumps straight to its row (#12)
+        if( Playback.JumpToTimelineSeq != SeenJumpSeq ) {
+            SeenJumpSeq = Playback.JumpToTimelineSeq;
+            if( Playback.JumpToTimeline is { } jump ) JumpToItem( file, jump.Node, jump.Item );
         }
         KeepInWorkArea();
         var io = ImGui.GetIO();
@@ -245,11 +390,16 @@ internal sealed class LayerView( EffectSelection selection ) {
             hoverAny |= hovered;
             if( hovered && row.Curve != null && ImGui.IsMouseClicked( ImGuiMouseButton.Right ) ) { OptionsFor = row.Curve; ImGui.OpenPopup( "##curveoptions" ); }
             if( row.Curve != null ) allKeys.AddRange( row.Curve.Keys.Select( k => row.Base + k.Time.Value ) );
+            var isJump = JumpHighlight != null && ( ReferenceEquals( row.TargetItem, JumpHighlight ) || ReferenceEquals( row.Curve, JumpHighlight ) || ReferenceEquals( row.Unset, JumpHighlight ) );
+            if( ScrollToJump && isJump ) {
+                ImGui.SetScrollHereY( 0.35f );
+                ScrollToJump = false;
+            }
             if( y > top.Y + areaHeight + ImGui.GetScrollY() + line && !ImGui.IsRectVisible( new Vector2( size.X, line ) ) ) continue;
 
             var a = new Vector2( corner.X, y );
             var chosen = row.Node != null && selection.Has( row.Node ) && row.Curve == null && row.Unset == null && !row.Heading;
-            uint background = row.Heading ? 0xFF2A2A2A : chosen || row.Curve != null && row.Curve == PickedRow ? 0xFF4A3A28 : r % 2 == 0 ? 0xFF222222 : 0xFF262626;
+            uint background = isJump ? 0xFF564024 : row.Heading ? ( row.Bold ? 0xFF30323A : 0xFF2A2A2A ) : chosen || row.Curve != null && row.Curve == PickedRow ? 0xFF4A3A28 : r % 2 == 0 ? 0xFF222222 : 0xFF262626;
             rowsDraw.AddRectFilled( a, a + new Vector2( size.X, line ), background );
             var shown = row.Owner.Enabled.Value != false || !row.Owner.Enabled.IsAssigned();
             var locked = IsLocked( row );
@@ -315,6 +465,10 @@ internal sealed class LayerView( EffectSelection selection ) {
                 rowsDraw.AddText( labelAt, 0xFF808080, row.Label );
                 rowsDraw.AddText( new Vector2( a.X + head - 20 * scale, labelAt.Y ), hovered ? 0xFF40C8FF : 0xFF606060, FontAwesomeIcon.Stopwatch.ToIconString() );
                 if( hovered && Doing == Drag.None ) Gui.SetTooltip( "单击开始给这个属性 K 帧（在开头加一个不改变效果的关键帧）¦Click to start keying this property (a key at the start that changes nothing)" );
+            }
+            else if( row.Bold ) {
+                rowsDraw.AddText( labelAt, 0xFFD0E4FF, row.Label );
+                rowsDraw.AddText( labelAt + new Vector2( 0.7f, 0 ), 0xFFD0E4FF, row.Label );
             }
             else rowsDraw.AddText( labelAt, row.Heading ? 0xFFA0C8FF : textColour, row.Label );
             rowsDraw.PopClipRect();
@@ -977,8 +1131,9 @@ internal sealed class LayerView( EffectSelection selection ) {
     /// <summary>After Effects' keys: Space, U, J / K, Alt+[ / Alt+], B / N, F9, Ctrl+Alt+H, F, Delete, Home / End; and Ctrl+Z / Ctrl+Y.</summary>
     private void Keys( AvfxFile file, List<Row> rows, List<float> keys, float length ) {
         if( ImGui.GetIO().WantTextInput || Playback.Host is not { } host ) return;
-        if( EffectSelection.Key( ImGuiKey.Z, ctrl: true ) ) selection.Say( file.Command.TryUndo() ? "撤销¦Undo" : "没有可撤销的¦Nothing to undo" );
-        else if( EffectSelection.Key( ImGuiKey.Y, ctrl: true ) || EffectSelection.Key( ImGuiKey.Z, ctrl: true, shift: true ) ) selection.Say( file.Command.TryRedo() ? "重做¦Redo" : "没有可重做的¦Nothing to redo" );
+        var frame = ImGui.GetFrameCount();
+        if( EffectSelection.Key( ImGuiKey.Z, ctrl: true ) && Playback.LastUndoFrame != frame ) { Playback.LastUndoFrame = frame; selection.Say( file.Command.TryUndo() ? "撤销¦Undo" : "没有可撤销的¦Nothing to undo" ); }
+        else if( ( EffectSelection.Key( ImGuiKey.Y, ctrl: true ) || EffectSelection.Key( ImGuiKey.Z, ctrl: true, shift: true ) ) && Playback.LastUndoFrame != frame ) { Playback.LastUndoFrame = frame; selection.Say( file.Command.TryRedo() ? "重做¦Redo" : "没有可重做的¦Nothing to redo" ); }
         if( EffectSelection.Key( ImGuiKey.Space ) ) host.Playing = !host.Playing;
         if( EffectSelection.Key( ImGuiKey.K, shift: true ) ) Playback.AutoKey = !Playback.AutoKey;
         if( EffectSelection.Key( ImGuiKey.U ) ) ToggleAnimated( rows );

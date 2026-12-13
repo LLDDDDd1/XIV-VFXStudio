@@ -150,6 +150,40 @@ namespace VfxEditor.Formats.TextureFormat {
             return true;
         }
 
+        /// <summary>
+        /// standalone (#7): when an existing texture's path is renamed, preserve its texture data under the new path so it
+        /// does not become missing (keeps the old path intact too so Undo still works).
+        /// </summary>
+        public bool MigratePath( string oldPath, string newPath ) {
+            oldPath = ( oldPath ?? "" ).Trim().Trim( '\0' );
+            newPath = ( newPath ?? "" ).Trim().Trim( '\0' );
+            if( string.IsNullOrEmpty( oldPath ) || string.IsNullOrEmpty( newPath ) || !newPath.Contains( '/' ) ) return false;
+            if( oldPath.Equals( newPath, StringComparison.OrdinalIgnoreCase ) ) return true;
+            if( FileExists( newPath ) ) return true;
+
+            try {
+                foreach( var tex in Textures ) {
+                    if( tex.GetReplacePath( oldPath, out var localFile ) && File.Exists( localFile ) ) {
+                        ReplaceTexture( localFile, newPath );
+                        return true;
+                    }
+                }
+                if( Plugin.PenumbraIpc.PenumbraFileExists( oldPath, out var penumbraPath ) && Path.IsPathRooted( penumbraPath ) && File.Exists( penumbraPath ) ) {
+                    ReplaceTexture( penumbraPath, newPath );
+                    return true;
+                }
+                if( Dalamud.GameFileExists( oldPath ) && Dalamud.DataManager?.GetFile( oldPath ) is { } gameFile ) {
+                    gameFile.SaveFile( TempAtex );
+                    ReplaceTexture( TempAtex, newPath );
+                    return true;
+                }
+            }
+            catch( Exception e ) {
+                Dalamud.Error( e, $"Could not migrate texture {oldPath} -> {newPath}" );
+            }
+            return false;
+        }
+
         // ===================
 
         public void WorkspaceImport( JObject meta, string loadLocation ) {

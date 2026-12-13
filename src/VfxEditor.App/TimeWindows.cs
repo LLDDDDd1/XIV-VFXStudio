@@ -54,13 +54,29 @@ internal sealed class TimelineWindow( EffectSelection selection ) {
     public void ShowGraphView() { IsOpen = true; Mode = View.Graph; }
 
     private void ModeButtons() {
-        void One( View view, FontAwesomeIcon icon, string text, string help ) {
-            if( Gui.Tool( icon, text, Mode == view, help ) ) Mode = view;
+        var style = ImGui.GetStyle();
+        ImGui.PushStyleVar( ImGuiStyleVar.ItemSpacing, new Vector2( 4, style.ItemSpacing.Y ) );
+        void One( View view, string text, string help ) {
+            var active = Mode == view;
+            if( active ) {
+                ImGui.PushStyleColor( ImGuiCol.Button, style.Colors[( int )ImGuiCol.TabSelected] );
+                ImGui.PushStyleColor( ImGuiCol.ButtonHovered, style.Colors[( int )ImGuiCol.TabHovered] );
+            }
+            else {
+                ImGui.PushStyleColor( ImGuiCol.Button, style.Colors[( int )ImGuiCol.Tab] );
+                ImGui.PushStyleColor( ImGuiCol.ButtonHovered, style.Colors[( int )ImGuiCol.TabHovered] );
+            }
+            if( ImGui.Button( Gui.T( text ) + $"##mode{( int )view}" ) ) Mode = view;
+            ImGui.PopStyleColor( 2 );
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( help );
             ImGui.SameLine();
         }
-        One( View.Layers, FontAwesomeIcon.Bars, "图层¦Layers", "每个发射器一行，展开看属性和关键帧（像 After Effects）¦A row per emitter, opened to its properties and keyframes (as After Effects)" );
-        One( View.Graph, FontAwesomeIcon.ChartLine, "图表¦Graph", "选中的发射器和粒子的曲线画在一张图里¦The curves of what is selected in one graph" );
-        One( View.Settings, FontAwesomeIcon.SlidersH, "设置¦Settings", "调度器、时间轴和每一行的设置¦The scheduler, the timeline and each row's settings" );
+        One( View.Layers, "图层¦Layers", "每个发射器一行，展开看数据、动画、UV 集、贴图和关键帧¦A row per emitter, opened to Data, Animation, UV sets, Textures and keyframes" );
+        One( View.Graph, "图表¦Graph", "选中的发射器和粒子的曲线画在一张图里¦The curves of what is selected in one graph" );
+        One( View.Settings, "时间轴¦Timeline", "时间轴条与参数、项目参数、片段设置¦Timeline bars, timeline parameters, item parameters and clips" );
+        ImGui.PopStyleVar();
+        ImGui.TextDisabled( "|" );
+        ImGui.SameLine();
     }
 
     private static bool Plays( AvfxTimelineItem item, AvfxNode node ) => item.EmitterSelect.Selected is { } emitter && ( emitter == node || emitter.Particles.Any( p => p.ParticleSelect.Selected == node ) ) || item.EffectorSelect.Selected == node && node != null;
@@ -86,40 +102,18 @@ internal sealed class TimelineWindow( EffectSelection selection ) {
             ImGui.SameLine();
         }
         Playback.DrawBar();
-        // The move and rotate tools at the right end of the row
-        if( Transform != null ) {
-            var buttons = 3 * ( ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X );
-            ImGui.SameLine( MathF.Max( ImGui.GetCursorPosX(), ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X - buttons ) );
-            if( Gui.Tool( global::Dalamud.Interface.FontAwesomeIcon.ArrowsAlt, "移动（G）¦Move (G)" ) ) Transform( 1 );
-            ImGui.SameLine();
-            if( Gui.Tool( global::Dalamud.Interface.FontAwesomeIcon.SyncAlt, "旋转（R）¦Rotate (R)" ) ) Transform( 2 );
-            ImGui.SameLine();
-            if( Gui.Tool( global::Dalamud.Interface.FontAwesomeIcon.ExpandArrowsAlt, "缩放（S）¦Scale (S)" ) ) Transform( 3 );
-        }
 
         var split = Shown.ItemSplit;
         var before = split.Selected;
         var flags = ImGuiTableFlags.Resizable | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.SizingStretchProp;
-        if( !ImGui.BeginTable( "##columns", 3, flags, ImGui.GetContentRegionAvail() ) ) return;
-        ImGui.TableSetupColumn( "##scheduler", ImGuiTableColumnFlags.WidthStretch, 0.22f );
-        ImGui.TableSetupColumn( "##bars", ImGuiTableColumnFlags.WidthStretch, 0.48f );
-        ImGui.TableSetupColumn( "##settings", ImGuiTableColumnFlags.WidthStretch, 0.30f );
+        if( !ImGui.BeginTable( "##columns", 2, flags, ImGui.GetContentRegionAvail() ) ) return;
+        ImGui.TableSetupColumn( "##bars", ImGuiTableColumnFlags.WidthStretch, 0.68f );
+        ImGui.TableSetupColumn( "##settings", ImGuiTableColumnFlags.WidthStretch, 0.32f );
         ImGui.TableNextRow( 0, ImGui.GetContentRegionAvail().Y );
         using( new CommandRaii( file.Command ) ) {
-            // Left: the scheduler, what starts each timeline, and the triggers
+            // Left: the rows of the timeline (#18: clean view without redundant scheduler column or bottom jump buttons)
             ImGui.TableNextColumn();
-            ImGui.BeginChild( "##sched" );
-            if( file.Main.Schedulers.FirstOrDefault() is { } scheduler ) {
-                ImGui.PushID( "sched" );
-                scheduler.Draw();
-                ImGui.PopID();
-            }
-            ImGui.EndChild();
-
-            // Middle: the rows of the timeline, and what the chosen row plays
-            ImGui.TableNextColumn();
-            var links = ImGui.GetFrameHeightWithSpacing();
-            ImGui.BeginChild( "##barsChild", new Vector2( 0, -links ) );
+            ImGui.BeginChild( "##barsChild" );
             ImGui.PushID( Shown.GetIdx() );
             Playback.BarsOnly = true;
             try { Playback.InPanel( split.Draw ); }
@@ -127,16 +121,6 @@ internal sealed class TimelineWindow( EffectSelection selection ) {
             ImGui.PopID();
             ImGui.EndChild();
             var item = split.Selected;
-            void Jump( string label, AvfxNode? node ) {
-                ImGui.BeginDisabled( node == null );
-                if( Gui.Button( label ) && node != null ) { selection.Set( [node] ); file.SelectItem( node ); }
-                ImGui.EndDisabled();
-                ImGui.SameLine();
-            }
-            Jump( "绑定点¦Binder", item?.BinderSelect.Selected );
-            Jump( "发射器¦Emitter", item?.EmitterSelect.Selected );
-            Jump( "效果器¦Effector", item?.EffectorSelect.Selected );
-            ImGui.NewLine();
 
             // Right: the timeline's settings, the chosen row's, and the clips
             ImGui.TableNextColumn();
@@ -151,7 +135,7 @@ internal sealed class TimelineWindow( EffectSelection selection ) {
                 if( Gui.BeginTabItem( "项目参数¦Item", item != null && item != before ? ImGuiTabItemFlags.SetSelected : 0 ) ) {
                     ImGui.BeginChild( "##i" );
                     if( item != null ) item.Draw();
-                    else Gui.TextDisabled( "在中间选一行¦Choose a row in the middle" );
+                    else Gui.TextDisabled( "在左侧选一行¦Choose a row on the left" );
                     ImGui.EndChild();
                     ImGui.EndTabItem();
                 }

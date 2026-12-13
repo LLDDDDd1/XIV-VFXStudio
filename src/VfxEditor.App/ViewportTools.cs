@@ -174,6 +174,9 @@ internal sealed class ViewportTools( EffectSelection selection, OrbitCamera came
 
     /// <summary>Moves what is selected, as a whole, to a place.</summary>
     public bool MoveTo( Vector3 target ) {
+        if( selection.Active is AvfxParticle && WorldOf( selection.Active ) is { } current ) {
+            return selection.Movable.AddToKeys( 0, target - current );
+        }
         var there = Points.Where( p => selection.Has( p.Node ) ).GroupBy( p => p.Node ).Select( g => g.First() ).ToList();
         if( there.Count == 0 ) return false;
         var by = target - there.Aggregate( Vector3.Zero, ( a, p ) => a + p.World ) / there.Count;
@@ -185,8 +188,31 @@ internal sealed class ViewportTools( EffectSelection selection, OrbitCamera came
     /// <summary>Starts moving (1), rotating (2) or scaling (3) from a button, as the keys do.</summary>
     public void Begin( int mode ) => Begin( ( Mode )mode );
 
-    /// <summary>Where the preview shows a node now.</summary>
-    public Vector3? WorldOf( AvfxNode node ) => Points.Where( p => p.Node == node ).Select( p => ( Vector3? )p.World ).FirstOrDefault();
+    /// <summary>
+    /// Where the node sits in world space. For a particle, returns parent emitter position + the particle's own
+    /// Position property value rather than a single simulated flying particle's live position (#20).
+    /// </summary>
+    public Vector3? WorldOf( AvfxNode node ) {
+        if( node is AvfxParticle particle && selection.File is { } file ) {
+            var keyAt = Playback.AutoKey ? Playback.LocalFrame( particle ) : null;
+            var own = EffectBatch.Rest( particle.Position, 0, keyAt );
+            var parent = ParentEmitterPosition( file, particle, keyAt );
+            return parent + own;
+        }
+        return Points.Where( p => p.Node == node ).Select( p => ( Vector3? )p.World ).FirstOrDefault();
+    }
+
+    private Vector3 ParentEmitterPosition( AvfxFile file, AvfxParticle particle, int? keyAt ) {
+        var emitter = file.Main.Emitters.FirstOrDefault( e => e.Particles.Any( p => p.ParticleSelect.Selected == particle ) );
+        if( emitter == null ) return Vector3.Zero;
+        var sum = Vector3.Zero;
+        var visited = new HashSet<AvfxEmitter>( ReferenceEqualityComparer.Instance );
+        while( emitter != null && visited.Add( emitter ) ) {
+            sum += EffectBatch.Rest( emitter.Position, 0, keyAt );
+            emitter = file.Main.Emitters.FirstOrDefault( parent => parent.Emitters.Any( sub => sub.EmitterSelect.Selected == emitter ) );
+        }
+        return sum;
+    }
 
     private void Begin( Mode mode ) {
         var chosen = selection.Nodes.Where( n => n is AvfxParticle or AvfxEmitter or AvfxEffector ).ToList();

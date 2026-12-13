@@ -31,12 +31,14 @@ namespace VfxEditor.AvfxFormat {
             }
 
             var value = Literal.Value;
+            var scale = global::Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale;
             var spacing = ImGui.GetStyle().ItemSpacing.X;
-            var comboWidth = ImGui.GetContentRegionAvail().X * 0.65f - 100 - spacing;
-            ImGui.SetNextItemWidth( 100 );
-            if( ImGui.InputInt( UiText.Label( "##MainInput" ), ref value ) ) CommandManager.Add( new ParsedSimpleCommand<int>( Literal.Parsed, value ) );
+            var inputWidth = System.MathF.Round( 72f * scale );
+            var comboWidth = System.MathF.Max( 80f * scale, ImGui.GetContentRegionAvail().X * 0.65f - inputWidth - spacing );
+            ImGui.SetNextItemWidth( inputWidth );
+            if( ImGui.InputInt( UiText.Label( "##MainInput" ), ref value, 0, 0 ) ) CommandManager.Add( new ParsedSimpleCommand<int>( Literal.Parsed, value ) );
 
-            ImGui.SameLine( 100 + spacing );
+            ImGui.SameLine();
             ImGui.SetNextItemWidth( comboWidth );
 
             DrawCombo( value );

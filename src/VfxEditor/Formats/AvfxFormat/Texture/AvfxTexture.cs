@@ -13,6 +13,7 @@ namespace VfxEditor.AvfxFormat {
 
         public readonly AvfxString Path = new( "Path", "Path", false, false );
         public readonly UiNodeGraphView NodeView;
+        private string LastValidPath = "";
 
         public string PathTrimmed => Path.Value.Trim( '\0' );
 
@@ -42,10 +43,19 @@ namespace VfxEditor.AvfxFormat {
                 }
             } );
 
+            var beforePath = PathTrimmed;
+            if( !string.IsNullOrEmpty( beforePath ) && FileExists() ) LastValidPath = beforePath;
+
             var imguiStyle = ImGui.GetStyle();
-            using( var style = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, new Vector2( imguiStyle.ItemInnerSpacing.X, imguiStyle.ItemSpacing.Y ) ) ) {
+            using( var style = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, new System.Numerics.Vector2( imguiStyle.ItemInnerSpacing.X, imguiStyle.ItemSpacing.Y ) ) ) {
                 ImGui.SameLine();
                 Path.Draw( ImGui.GetCursorPosX() - preCombo );
+            }
+
+            var afterPath = PathTrimmed;
+            if( !afterPath.Equals( beforePath, System.StringComparison.OrdinalIgnoreCase ) && !string.IsNullOrEmpty( LastValidPath ) && !FileExists()
+                && afterPath.Contains( '/' ) && ( afterPath.EndsWith( ".atex", System.StringComparison.OrdinalIgnoreCase ) || afterPath.EndsWith( ".tex", System.StringComparison.OrdinalIgnoreCase ) ) ) {
+                if( Plugin.TextureManager.MigratePath( LastValidPath, afterPath ) ) LastValidPath = afterPath;
             }
 
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 2 );

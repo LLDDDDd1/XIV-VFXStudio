@@ -85,18 +85,23 @@ namespace VfxEditor.Standalone {
         public static bool BarsOnly { get; set; }
 
         /// <summary>
-        /// The effect's settings show only the chosen node (After Effects' effect controls) instead of the original tabs
-        /// of every kind; false brings the tabs back.
+        /// Kept false so the original tabs stay visible alongside the outliner selection (#1).
         /// </summary>
-        public static bool Focused { get; set; } = true;
-        /// <summary>Draws a node's animated properties as stopwatches (the application's), in place of its Animation tab.</summary>
+        public static bool Focused { get; set; } = false;
+        /// <summary>Draws a node's animated properties as stopwatches (the application's), alongside its Animation tab.</summary>
         public static Action<AvfxNode> Stopwatches { get; set; }
 
-        /// <summary>The Animation tab of a particle or emitter: stopwatches in the docked interface, else the original list.</summary>
+        /// <summary>
+        /// Draws an optional collapsible stopwatch strip above the original Animation curve editor,
+        /// returning false so the original curve editor always remains visible (#12).
+        /// </summary>
         public static bool DrewAnimation( AvfxNode node ) {
             if( !Gui.Modern || Stopwatches == null ) return false;
-            Stopwatches( node );
-            return true;
+            if( ImGui.CollapsingHeader( Gui.T( "秒表快捷 K 帧（与下方时间轴联动）¦Quick stopwatches (with timeline)" ) + "##StopwatchesBox" ) ) {
+                Stopwatches( node );
+                ImGui.Separator();
+            }
+            return false;
         }
 
         public static void InPanel( Action draw ) {
@@ -105,32 +110,41 @@ namespace VfxEditor.Standalone {
             finally { Wide = false; }
         }
 
-        /// <summary>In the editor's own page: true when the thing is in its panel instead, which the page then says.</summary>
+        /// <summary>
+        /// Both the right-side editor and the bottom timeline/graph panel stay visible simultaneously (#9).
+        /// </summary>
         public static bool Elsewhere( bool below, string text, Action<bool> show ) {
             if( Wide ) return false;
             if( !below ) {
-                if( Gui.SmallButton( "在下方面板里打开（图表）¦Open in the panel below (graph)" ) ) show( true );
-                return false;
+                if( Gui.SmallButton( "在下方面板里打开（时间轴/图表）¦Open in the panel below" ) ) show( true );
             }
-            Gui.TextWrapped( text );
-            if( Gui.Button( "在面板里显示¦Show it there" ) ) show( true );
-            ImGui.SameLine();
-            if( Gui.Button( "放回这里¦Keep it here" ) ) show( false );
-            return true;
+            return false;
         }
 
-        // ===== Jumping to a property =====
+        // ===== Jumping between right editor and bottom timeline =====
 
         private static int JumpFrame = -99;
-        /// <summary>A property picked elsewhere (the timeline): the node's animation tab comes forward with it in sight.</summary>
+        /// <summary>A property picked in the timeline: the right editor switches to its tab and selects it.</summary>
         public static (AvfxNode Node, AvfxBase Curve)? Jump { get; private set; }
         public static void JumpTo( AvfxNode node, AvfxBase curve ) { Jump = (node, curve); JumpFrame = ImGui.GetFrameCount(); }
-        /// <summary>For the animation tab of a node: selected once when a jump to it is waiting.</summary>
+        /// <summary>For a tab of a node: selected once when a jump to it is waiting.</summary>
         public static ImGuiTabItemFlags JumpTab( AvfxNode node, Func<AvfxBase, bool> wants = null ) {
             if( Jump == null || ImGui.GetFrameCount() - JumpFrame > 30 ) { Jump = null; return 0; }
             return Jump.Value.Node == node && ( wants == null || wants( Jump.Value.Curve ) ) ? ImGuiTabItemFlags.SetSelected : 0;
         }
         public static void JumpDone() => Jump = null;
+
+        /// <summary>A property picked in the right editor (Data/Animation/UV/Texture): the bottom timeline jumps to it (#12).</summary>
+        public static (AvfxNode Node, AvfxBase Item)? JumpToTimeline { get; private set; }
+        public static int JumpToTimelineSeq { get; private set; }
+        public static void FollowInTimeline( AvfxNode node, AvfxBase item ) {
+            if( node == null || item == null ) return;
+            JumpToTimeline = (node, item);
+            JumpToTimelineSeq++;
+        }
+
+        /// <summary>Tracks the last frame where a global Ctrl+Z / Ctrl+Y fired so nested panels never undo twice.</summary>
+        public static int LastUndoFrame { get; set; } = -1;
 
         // ===== Frames or seconds =====
 

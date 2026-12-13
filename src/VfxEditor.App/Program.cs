@@ -233,7 +233,10 @@ internal static unsafe class Program {
         else if( path.EndsWith( ".json", StringComparison.OrdinalIgnoreCase ) ) Ui.OpenSpec( path );
         else if( new[] { ".wav", ".ogg", ".mp3", ".flac" }.Any( e => path.EndsWith( e, StringComparison.OrdinalIgnoreCase ) ) ) VfxEditor.Standalone.ScdQuick.Drop( path ); // a sound: into the .scd in front
         else if( path.EndsWith( ".gif", StringComparison.OrdinalIgnoreCase ) ) Ui.DropGif( path ); // frames to a sprite sheet on the selected particles
-        else if( HostUi.IsTexture( path ) && Gui.ShownEditor?.Group != ( object? )Plugin.TextureManager ) Ui.OpenTexture( path ); // a texture to look at
+        else if( new[] { ".png", ".dds", ".atex", ".tex" }.Any( e => path.EndsWith( e, StringComparison.OrdinalIgnoreCase ) ) ) {
+            if( Ui.DropTextureImage( path ) ) return;
+            if( HostUi.IsTexture( path ) ) Ui.OpenTexture( path );
+        }
         else Ui.OpenLocalFile( path );
     }
 

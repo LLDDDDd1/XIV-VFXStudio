@@ -138,8 +138,9 @@ internal sealed partial class PoseWindow {
 
     /// <summary>The studio's keys, where it or the preview has the keyboard: Blender's R G S for the handles, T for their axes, K to key.</summary>
     public void SharedKeys() {
-        if( EffectSelection.Key( ImGuiKey.Z, ctrl: true ) ) { PoseLayer.Undo(); Changed(); }
-        else if( EffectSelection.Key( ImGuiKey.Y, ctrl: true ) || EffectSelection.Key( ImGuiKey.Z, ctrl: true, shift: true ) ) { PoseLayer.Redo(); Changed(); }
+        var frame = ImGui.GetFrameCount();
+        if( EffectSelection.Key( ImGuiKey.Z, ctrl: true ) && Playback.LastUndoFrame != frame ) { Playback.LastUndoFrame = frame; PoseLayer.Undo(); Changed(); }
+        else if( ( EffectSelection.Key( ImGuiKey.Y, ctrl: true ) || EffectSelection.Key( ImGuiKey.Z, ctrl: true, shift: true ) ) && Playback.LastUndoFrame != frame ) { Playback.LastUndoFrame = frame; PoseLayer.Redo(); Changed(); }
         else if( EffectSelection.Key( ImGuiKey.R ) ) Gizmo.Mode = PoseGizmo.Tool.Rotate;
         else if( EffectSelection.Key( ImGuiKey.G ) || EffectSelection.Key( ImGuiKey.W ) ) Gizmo.Mode = PoseGizmo.Tool.Move;
         else if( EffectSelection.Key( ImGuiKey.S ) ) Gizmo.Mode = PoseGizmo.Tool.Scale;
@@ -177,6 +178,7 @@ internal sealed partial class PoseWindow {
         LayersCard( skeleton );
         LibraryCard( caster, skeleton );
         IkCard( skeleton );
+        PhysicsCard( caster, skeleton );
         ConstraintsCard( caster, skeleton );
         FeetCard( caster, skeleton );
         MocapCard( skeleton );
@@ -465,8 +467,11 @@ internal sealed partial class PoseWindow {
     }
 
     private void IkCard( Standalone.Core.HavokSkeleton skeleton ) {
-        if( !ImGui.CollapsingHeader( $"{FontAwesomeIcon.ProjectDiagram.ToIconString()}  IK / FK", ImGuiTreeNodeFlags.DefaultOpen ) ) return;
-        IkChains();
+        if( ShowCard == "ik" ) ImGui.SetNextItemOpen( true );
+        var open = ImGui.CollapsingHeader( $"{FontAwesomeIcon.ProjectDiagram.ToIconString()}  IK / FK", ImGuiTreeNodeFlags.DefaultOpen );
+        if( ShowCard == "ik" ) { ImGui.SetScrollHereY( 0 ); ShowCard = null; }
+        if( !open ) return;
+        IkChains( skeleton );
         ImGui.Spacing();
         Modern.Title( "拖动时的临时 IK¦IK while dragging", 1.1f );
         Gui.Checkbox( "IK：拖动末端骨骼时带动整条骨骼链¦IK: moving an end bone bends its chain", ref Ik );
@@ -622,6 +627,7 @@ internal sealed partial class PoseWindow {
         }
         DrawGhosts( draw, caster, skeleton );
         DrawBalance( draw, caster, skeleton );
+        DrawPhysicsDebug( draw, caster );
         var gizmo = DrawControllers( draw, caster, skeleton, hovered && !Gizmo.Over );
         if( PoseMode && Chosen.Count > 0 && hovered && !Gizmo.Dragging && !ImGui.GetIO().WantTextInput && !ImGui.GetIO().KeyCtrl ) {
             // As in Blender: R, G or S over the preview turn, move or size with the mouse alone

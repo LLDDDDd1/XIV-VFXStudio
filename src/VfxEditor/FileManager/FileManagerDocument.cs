@@ -196,7 +196,48 @@ namespace VfxEditor.FileManager {
             System.IO.File.WriteAllBytes( path, File.ToBytes() );
         }
 
-        protected void ExportRawDialog() => UiUtils.WriteBytesDialog( $".{Extension}", File.ToBytes(), Extension, "ExportedFile" );
+        protected void ExportRawDialog() => ExportStandalone();
+
+        /// <summary>standalone: saves this document's current bytes as a standalone raw file.</summary>
+        public void ExportStandalone() {
+            if( File == null ) return;
+            var raw = DisplayName;
+            foreach( var prefix in new[] { "[LOCAL] ", "[GAME] ", "[NEW] ", "[NONE]" } ) {
+                if( raw.StartsWith( prefix, StringComparison.OrdinalIgnoreCase ) ) raw = raw[prefix.Length..];
+            }
+            raw = Path.GetFileNameWithoutExtension( raw.Trim() );
+            foreach( var bad in Path.GetInvalidFileNameChars() ) raw = raw.Replace( bad, '_' );
+            if( string.IsNullOrWhiteSpace( raw ) ) raw = $"exported_{Extension}";
+            var bytes = File.ToBytes();
+            FileBrowser.FileBrowserManager.SaveFileDialog( "Select a Save Location", $".{Extension}", raw, Extension, ( ok, res ) => {
+                if( !ok ) return;
+                System.IO.File.WriteAllBytes( res, bytes );
+                Dalamud.OkNotification( $"已导出 {Path.GetFileName( res )} / Exported {Path.GetFileName( res )}" );
+            } );
+        }
+
+        /// <summary>standalone: loads a newly synthesized blank file into this document.</summary>
+        public bool CreateBlank() {
+            try {
+                var (data, name) = Standalone.Core.BlankFiles.Create( Extension );
+                using var ms = new MemoryStream( data );
+                using var reader = new BinaryReader( ms );
+                var fresh = FileFromReader( reader, false );
+                if( fresh == null ) return false;
+                File?.Dispose();
+                File = fresh;
+                Source = new SelectResult( SelectResultType.GameMisc, name, $"[NEW] {name}", name );
+                SourceTextInput = "";
+                WriteFile( WriteLocation );
+                Dalamud.OkNotification( $"已新建空白文件 {name} / Created blank {name}" );
+                return true;
+            }
+            catch( Exception e ) {
+                Dalamud.Error( e, $"Could not create blank .{Extension}" );
+                Dalamud.ErrorNotification( e.Message );
+                return false;
+            }
+        }
 
         public void Update() => Update(false);
 
@@ -486,11 +527,28 @@ namespace VfxEditor.FileManager {
             using( var spacing = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, ImGui.GetStyle().ItemInnerSpacing ) ) {
                 ImGui.SameLine();
             }
-            using( var style = ImRaii.PushStyle( ImGuiStyleVar.FramePadding, ImGui.GetStyle().FramePadding + new Vector2( 0, 1 ) ) )
-            using( var font = ImRaii.PushFont( UiBuilder.IconFont ) ) {
-                if( ImGui.Button( UiText.Label( FontAwesomeIcon.Download.ToIconString() ) ) ) ExportRawDialog();
+            if( ImGui.Button( Standalone.Gui.T( $"导出 .{Extension}¦Export .{Extension}" ) + "##ExportRaw" ) ) ExportStandalone();
+            UiUtils.Tooltip( Standalone.Gui.T( $"单独导出为 .{Extension} 文件（不依赖工程文件）¦Export as a standalone .{Extension} file" ) );
+
+            if( File != null ) {
+                ImGui.SameLine();
+                using( ImRaii.Disabled( !File.Command.CanUndo ) )
+                using( ImRaii.PushFont( UiBuilder.IconFont ) ) {
+                    if( ImGui.Button( UiText.Label( FontAwesomeIcon.Undo.ToIconString() ) + "##DocUndo" ) ) {
+                        if( File.Command.TryUndo() ) Standalone.Playback.Say( "已撤销¦Undid" );
+                    }
+                }
+                if( ImGui.IsItemHovered( ImGuiHoveredFlags.AllowWhenDisabled ) ) Standalone.Gui.SetTooltip( "撤销（Ctrl+Z）¦Undo (Ctrl+Z)" );
+
+                ImGui.SameLine();
+                using( ImRaii.Disabled( !File.Command.CanRedo ) )
+                using( ImRaii.PushFont( UiBuilder.IconFont ) ) {
+                    if( ImGui.Button( UiText.Label( FontAwesomeIcon.Redo.ToIconString() ) + "##DocRedo" ) ) {
+                        if( File.Command.TryRedo() ) Standalone.Playback.Say( "已重做¦Redid" );
+                    }
+                }
+                if( ImGui.IsItemHovered( ImGuiHoveredFlags.AllowWhenDisabled ) ) Standalone.Gui.SetTooltip( "重做（Ctrl+Y）¦Redo (Ctrl+Y)" );
             }
-            UiUtils.Tooltip( "Export as a raw file" );
 
             ImGui.SameLine();
             UiUtils.ShowVerifiedStatus( Verified );
@@ -549,6 +607,11 @@ namespace VfxEditor.FileManager {
             ImGui.TextUnformatted( Standalone.Gui.T( $"打开一个“{UiText.Text( Manager.Title )}”（.{Manager.Extension}）文件¦Open a {Manager.FormatName} (.{Manager.Extension}) file" ) );
             ImGui.Separator();
             ImGui.Spacing();
+            var canBlank = Standalone.Core.BlankFiles.CanCreate( Extension );
+            if( canBlank ) {
+                if( ImGui.Button( Standalone.Gui.T( $"新建空白 .{Extension}¦New blank .{Extension}" ), new Vector2( width, ImGui.GetFrameHeight() * 1.6f ) ) ) CreateBlank();
+                ImGui.Spacing();
+            }
             var half = ( width - ImGui.GetStyle().ItemSpacing.X ) / 2;
             var tall = new Vector2( half, ImGui.GetFrameHeight() * 1.6f );
             if( ImGui.Button( Standalone.Gui.T( "从游戏里选…¦Pick from the game…" ), tall ) ) Manager.ShowSource();

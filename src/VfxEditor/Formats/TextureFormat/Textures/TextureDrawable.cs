@@ -40,18 +40,32 @@ namespace VfxEditor.Formats.TextureFormat.Textures {
         }
 
         protected void DrawExportReplaceButtons() {
-            using( var style = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, ImGui.GetStyle().ItemInnerSpacing ) ) {
+            var styleRef = ImGui.GetStyle();
+            var padX = styleRef.FramePadding.X * 2f;
+            var spX = styleRef.ItemInnerSpacing.X;
+            var iconW = ImGui.GetFrameHeight();
+
+            void NextOnLine( float nextWidth ) {
+                var endX = ImGui.GetItemRectMax().X;
+                var winMaxX = ImGui.GetWindowPos().X + ImGui.GetWindowContentRegionMax().X;
+                if( endX + spX + nextWidth <= winMaxX ) ImGui.SameLine( 0, spX );
+            }
+
+            using( var style = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, styleRef.ItemInnerSpacing ) ) {
                 if( ImGui.Button( UiText.Label( "Export" ) ) ) ImGui.OpenPopup( UiText.Label( "TexExport" ) );
 
-                ImGui.SameLine();
-                if( ImGui.Button( UiText.Label( "Replace" ) ) ) ImportDialog();
+                var replaceLabel = UiText.Label( "Replace" );
+                NextOnLine( ImGui.CalcTextSize( replaceLabel ).X + padX );
+                if( ImGui.Button( replaceLabel ) ) ImportDialog();
 
-                ImGui.SameLine();
+                NextOnLine( iconW );
                 using( var font = ImRaii.PushFont( UiBuilder.IconFont ) ) {
                     if( ImGui.Button( UiText.Label( FontAwesomeIcon.Edit.ToIconString() ) ) ) ImGui.OpenPopup( UiText.Label( "Edit" ) );
                 }
+                if( ImGui.IsItemHovered() ) Standalone.Gui.SetTooltip( "编辑图片（缩放/灰度/翻转/旋转）¦Edit image (resize/grayscale/flip/rotate)" );
 
-                DrawSettingsCog();
+                NextOnLine( iconW );
+                DrawSettingsCog( sameLine: false );
             }
 
             if( ImGui.BeginPopup( UiText.Label( "TexExport" ) ) ) {
@@ -64,12 +78,14 @@ namespace VfxEditor.Formats.TextureFormat.Textures {
 
             if( ImGui.BeginPopup( UiText.Label( "Edit" ) ) ) {
                 if( ResizeInput == null && GetPreview() != null ) ResizeInput = [GetPreview().Width, GetPreview().Height];
-                ImGui.SetNextItemWidth( 100f );
+                ResizeInput ??= [256, 256];
+                var scale = global::Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale;
+                ImGui.SetNextItemWidth( 130f * scale );
                 ImGui.InputInt( UiText.Label( "##Resize" ), ResizeInput );
                 using( var style = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, ImGui.GetStyle().ItemInnerSpacing ) ) {
                     ImGui.SameLine();
                     if( ImGui.Button( UiText.Label( "Resize" ) ) ) {
-                        ApplyEdit( surface => surface.Resize( ResizeInput[0], ResizeInput[1], ImageFilter.Box ) );
+                        ApplyEdit( surface => surface.Resize( Math.Max( 1, ResizeInput[0] ), Math.Max( 1, ResizeInput[1] ), ImageFilter.Box ) );
                     }
                 }
 
@@ -119,10 +135,12 @@ namespace VfxEditor.Formats.TextureFormat.Textures {
             }
         }
 
-        protected static void DrawSettingsCog() {
-            ImGui.SameLine();
-            using var font = ImRaii.PushFont( UiBuilder.IconFont );
-            if( ImGui.Button( UiText.Label( FontAwesomeIcon.Cog.ToIconString() ) ) ) ImGui.OpenPopup( UiText.Label( "Settings" ) );
+        protected static void DrawSettingsCog( bool sameLine = true ) {
+            if( sameLine ) ImGui.SameLine();
+            using( var font = ImRaii.PushFont( UiBuilder.IconFont ) ) {
+                if( ImGui.Button( UiText.Label( FontAwesomeIcon.Cog.ToIconString() ) ) ) ImGui.OpenPopup( UiText.Label( "Settings" ) );
+            }
+            if( ImGui.IsItemHovered() ) Standalone.Gui.SetTooltip( "PNG 导入设置¦.png import settings" );
         }
 
         protected static void DrawSettingsPopup() {

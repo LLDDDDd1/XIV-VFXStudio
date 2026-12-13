@@ -9,6 +9,7 @@ using Hexa.NET.ImGui;
 using Lumina.Data.Files;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
+using TeximpNet;
 using Device = SharpDX.Direct3D11.Device;
 
 namespace VfxEditor.Standalone.Host;
@@ -104,7 +105,40 @@ public sealed class D3DTextureProvider( Device device ) : StandaloneTextureProvi
         return GetFromGame( GetIconPath( lookup with { hiRes = false } ) );
     }
 
-    public override ISharedImmediateTexture GetFromFile( string path ) => GetFromGame( path );
+    public override ISharedImmediateTexture GetFromFile( string path ) {
+        if( !string.IsNullOrEmpty( path ) && File.Exists( path ) ) {
+            var ext = Path.GetExtension( path ).ToLowerInvariant();
+            if( ext is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".tga" or ".gif" ) {
+                return GetFromImageFile( path );
+            }
+        }
+        return GetFromGame( path );
+    }
+
+    private ISharedImmediateTexture GetFromImageFile( string path ) {
+        var key = $"{path}|{File.GetLastWriteTimeUtc( path ).Ticks}";
+        if( Cache.TryGetValue( key, out var cached ) ) return cached;
+        IDalamudTextureWrap wrap = null;
+        try {
+            using var surface = TeximpNet.Surface.LoadFromFile( path );
+            if( surface != null ) {
+                surface.ConvertTo( ImageConversion.To32Bits );
+                surface.FlipVertically();
+                int w = surface.Width, h = surface.Height, stride = w * 4;
+                var bgra = new byte[stride * h];
+                for( var y = 0; y < h; y++ ) {
+                    Marshal.Copy( surface.DataPtr + y * surface.Pitch, bgra, y * stride, stride );
+                }
+                wrap = new D3DTextureWrap( device, w, h, stride, Format.B8G8R8A8_UNorm, bgra );
+            }
+        }
+        catch( Exception e ) {
+            Dalamud.Error( e, $"Could not load image preview {path}" );
+        }
+        var shared = new LoadedSharedTexture( wrap );
+        Cache[key] = shared;
+        return shared;
+    }
 
     private ISharedImmediateTexture GetFromGame( string path ) {
         if( Cache.TryGetValue( path, out var cached ) ) return cached;

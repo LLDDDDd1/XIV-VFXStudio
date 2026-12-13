@@ -49,7 +49,7 @@ namespace VfxEditor {
 
         // ======================
 
-        private readonly UndoRedoStack<ICommand> Commands = new( 25 );
+        private readonly UndoRedoStack<ICommand> Commands = new( 200 );
 
         private readonly FileManagerFile File;
 

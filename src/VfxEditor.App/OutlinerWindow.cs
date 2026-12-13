@@ -162,8 +162,11 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
     }
 
     private static readonly (string Kind, FontAwesomeIcon Icon, string Label)[] Kinds = [
-        ("emitter", FontAwesomeIcon.Bullseye, "新建发射器¦New emitter"), ("particle", FontAwesomeIcon.Star, "新建粒子¦New particle"), ("binder", FontAwesomeIcon.Link, "新建绑定点¦New binder"),
-        ("effector", FontAwesomeIcon.Lightbulb, "新建效果器（灯光等）¦New effector (light…)"), ("timeline", FontAwesomeIcon.Clock, "新建时间轴¦New timeline"),
+        ("timeline", FontAwesomeIcon.Clock, "新建时间轴¦New timeline"),
+        ("binder", FontAwesomeIcon.Link, "新建绑定点¦New binder"),
+        ("emitter", FontAwesomeIcon.Bullseye, "新建发射器¦New emitter"),
+        ("effector", FontAwesomeIcon.Lightbulb, "新建效果器（灯光等）¦New effector (light…)"),
+        ("particle", FontAwesomeIcon.Star, "新建粒子¦New particle"),
     ];
 
     /// <summary>The row of buttons over the tree.</summary>
@@ -245,12 +248,17 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         }
 
         if( ImGui.IsWindowFocused( ImGuiFocusedFlags.RootAndChildWindows ) && Renaming == null ) {
+            if( !ImGui.GetIO().WantTextInput && EffectSelection.Key( ImGuiKey.A, shift: true ) ) ImGui.OpenPopup( "##ShiftANew" );
             selection.HandleKeys( () => nodes.Distinct(), out _ );
             if( !ImGui.GetIO().WantTextInput && EffectSelection.Key( ImGuiKey.C, ctrl: true ) && selection.Nodes.Count > 0 ) CopyNodes();
             if( !ImGui.GetIO().WantTextInput && EffectSelection.Key( ImGuiKey.V, ctrl: true ) && Copied.Count > 0 ) PasteNodes( file );
             if( EffectSelection.Key( ImGuiKey.F2 ) && selection.Active is { } active && !ImGui.GetIO().WantTextInput ) {
                 (Renaming, NewName, FocusRename) = (active, active.GetRenamed() ?? "", true);
             }
+        }
+        if( ImGui.BeginPopup( "##ShiftANew" ) ) {
+            foreach( var (kind, _, label) in Kinds ) if( Gui.MenuItem( label ) ) New( file, kind );
+            ImGui.EndPopup();
         }
         FrameProfile.Time( "  outliner: panel", () => DrawPanel( file ) );
     }

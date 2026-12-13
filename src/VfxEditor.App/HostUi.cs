@@ -220,6 +220,8 @@ internal sealed unsafe class HostUi {
         ShortcutWindow.Draw();
         FollowSelection();
         FollowEditor();
+        HandleGlobalUndo();
+        DrawDropTextureDialog();
         DrawOpenGameDialog();
         DrawStatusBar();
         if( Gui.Modern ) Toasts.Draw( ImGui.GetFrameHeight() );
@@ -350,7 +352,36 @@ internal sealed unsafe class HostUi {
     /// <summary>An effect with nothing in it but its scheduler.</summary>
     internal void NewEffect() {
         OpenLocalFile( Path.Combine( Plugin.RootLocation, "Files", "default_vfx.avfx" ) );
-        OpenGraph();
+    }
+
+    private FileManagerBase? CurrentEditor() =>
+        Gui.ShownEditor as FileManagerBase ?? FirstManager( Plugin.AvfxManager );
+
+    private CommandManager? CurrentCommands() =>
+        CurrentEditor()?.ActiveCommands ?? Preview?.Selection.File?.Command;
+
+    private void CreateBlankFor( FileManagerGroupBase? group ) {
+        if( group == null ) return;
+        if( FirstManager( group ) is { } mgr ) {
+            mgr.Show();
+            mgr.AddBlankDocument();
+            if( Gui.Modern ) Gui.ToFront( mgr.WindowName );
+        }
+    }
+
+    private void HandleGlobalUndo() {
+        var io = ImGui.GetIO();
+        if( io.WantTextInput ) return;
+        var frame = ImGui.GetFrameCount();
+        if( Playback.LastUndoFrame == frame ) return;
+        if( io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui.IsKeyPressed( ImGuiKey.Z ) ) {
+            Playback.LastUndoFrame = frame;
+            if( CurrentCommands()?.TryUndo() == true ) Notify( "已撤销¦Undid" );
+        }
+        else if( io.KeyCtrl && !io.KeyAlt && ( ImGui.IsKeyPressed( ImGuiKey.Y ) || ( io.KeyShift && ImGui.IsKeyPressed( ImGuiKey.Z ) ) ) ) {
+            Playback.LastUndoFrame = frame;
+            if( CurrentCommands()?.TryRedo() == true ) Notify( "已重做¦Redid" );
+        }
     }
 
     public void ToggleOutliner() {
@@ -690,6 +721,16 @@ internal sealed unsafe class HostUi {
 
         if( Gui.BeginMenu( "文件¦File" ) ) {
             if( Preview != null && Gui.MenuItem( "新建特效¦New effect" ) ) NewEffect();
+            if( Gui.BeginMenu( "新建空白文件¦New blank file" ) ) {
+                if( Gui.MenuItem( "特效 (.avfx)¦Effect (.avfx)" ) ) CreateBlankFor( Plugin.AvfxManager );
+                if( Gui.MenuItem( "动作 (.pap)¦Animation (.pap)" ) ) CreateBlankFor( Plugin.PapManager );
+                if( Gui.MenuItem( "技能时间轴 (.tmb)¦Skill timeline (.tmb)" ) ) CreateBlankFor( Plugin.TmbManager );
+                if( Gui.MenuItem( "骨架 (.sklb)¦Skeleton (.sklb)" ) ) CreateBlankFor( Plugin.SklbManager );
+                if( Gui.MenuItem( "物理 (.phyb)¦Physics (.phyb)" ) ) CreateBlankFor( Plugin.PhybManager );
+                if( Gui.MenuItem( "声音 (.scd)¦Sound (.scd)" ) ) CreateBlankFor( Plugin.ScdManager );
+                if( Gui.MenuItem( "绑定点 (.eid)¦Bind points (.eid)" ) ) CreateBlankFor( Plugin.EidManager );
+                ImGui.EndMenu();
+            }
             if( Gui.MenuItem( "打开本地文件…¦Open local file", "Ctrl+O" ) ) OpenLocalFileDialog();
             if( Gui.MenuItem( "打开游戏文件…¦Open game file", "Ctrl+G", false, GamePath != null ) ) OpenGameDialog = true;
             if( Gui.MenuItem( "Penumbra 模组库…¦Penumbra mods…" ) ) OpenLibrary();
@@ -704,10 +745,23 @@ internal sealed unsafe class HostUi {
             Projects.DrawMenu();
             if( Gui.MenuItem( "工作区另存为¦Save workspace as" ) ) Plugin.HostSaveAsWorkspace();
             ImGui.Separator();
+            var editor = CurrentEditor();
+            if( Gui.MenuItem( $"导出当前文件{( editor != null ? $" (.{editor.Extension})" : "" )}…¦Export current file…", "", false, editor?.ActiveCommands != null ) ) editor?.ExportActiveStandalone();
             if( Gui.MenuItem( "导出模组…¦Export mod", "Ctrl+E" ) ) OpenExport();
             if( Gui.MenuItem( "导出（旧版）¦Export (old)" ) ) Plugin.PenumbraExportDialog?.Show();
             ImGui.Separator();
             if( Gui.MenuItem( "退出¦Exit" ) ) QuitRequested = true;
+            ImGui.EndMenu();
+        }
+
+        if( Gui.BeginMenu( "编辑¦Edit" ) ) {
+            var cmds = CurrentCommands();
+            if( Gui.MenuItem( "撤销¦Undo", "Ctrl+Z", false, cmds?.CanUndo == true ) ) {
+                if( cmds!.TryUndo() ) Notify( "已撤销¦Undid" );
+            }
+            if( Gui.MenuItem( "重做¦Redo", "Ctrl+Y", false, cmds?.CanRedo == true ) ) {
+                if( cmds!.TryRedo() ) Notify( "已重做¦Redid" );
+            }
             ImGui.EndMenu();
         }
 
@@ -820,6 +874,126 @@ internal sealed unsafe class HostUi {
     /// A .gif dropped on the window: its frames become a sprite sheet on the selected particles, keyed to play through
     /// at the GIF's own speed and loop.
     /// </summary>
+    // ===== Drag-and-drop texture import (#4) =====
+
+    private sealed class DroppedTexItem( string localPath, string targetPath ) {
+        public string LocalPath = localPath;
+        public string TargetPath = targetPath;
+    }
+
+    private readonly List<DroppedTexItem> DroppedTextures = [];
+    private bool OpenDropTextureDialog;
+    private bool DropReplaceSelected;
+
+    /// <summary>
+    /// Handles dropping .png, .dds, .atex or .tex into the window when an effect or texture editor is open (#4):
+    /// opens an import modal with .png import settings (default DXT5) and sequential vfx/vfxstudio/1.atex… paths.
+    /// </summary>
+    public bool DropTextureImage( string localPath ) {
+        var effect = Preview?.Selection.File;
+        var inTexEditor = Gui.ShownEditor?.Group == ( object? )Plugin.TextureManager;
+        if( effect == null && !inTexEditor ) {
+            var ext = Path.GetExtension( localPath ).ToLowerInvariant();
+            if( ext is ".tex" or ".atex" ) return false; // let TexViewer open standalone .tex/.atex when no effect is open
+        }
+        if( Plugin.Configuration.PngFormat == global::VfxEditor.Formats.TextureFormat.TextureFormat.Null ) {
+            Plugin.Configuration.PngFormat = global::VfxEditor.Formats.TextureFormat.TextureFormat.DXT5;
+        }
+        var target = NextStudioTexPath( effect );
+        DroppedTextures.Add( new DroppedTexItem( localPath, target ) );
+        OpenDropTextureDialog = true;
+        return true;
+    }
+
+    private string NextStudioTexPath( global::VfxEditor.AvfxFormat.AvfxFile? effect ) {
+        var used = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+        if( effect != null ) foreach( var t in effect.Main.Textures ) used.Add( t.PathTrimmed );
+        foreach( var item in DroppedTextures ) used.Add( item.TargetPath );
+        for( var n = 1; ; n++ ) {
+            var candidate = $"vfx/vfxstudio/{n}.atex";
+            if( !used.Contains( candidate ) && Plugin.TextureManager?.FileExists( candidate ) != true ) return candidate;
+        }
+    }
+
+    private void DrawDropTextureDialog() {
+        var popupTitle = Gui.T( "导入贴图¦Import textures" ) + "###DropTextureImport";
+        if( OpenDropTextureDialog ) {
+            ImGui.OpenPopup( popupTitle );
+            OpenDropTextureDialog = false;
+            DropReplaceSelected = false;
+        }
+        var scale = ImGuiHelpers.GlobalScale;
+        ImGui.SetNextWindowSize( new Vector2( 580, 400 ) * scale, ImGuiCond.Appearing );
+        var open = true;
+        if( !ImGui.BeginPopupModal( popupTitle, ref open ) ) {
+            if( !open ) DroppedTextures.Clear();
+            return;
+        }
+
+        Gui.TextDisabled( ".png 导入设置（默认 DXT5）¦.png import settings (default DXT5)" );
+        global::VfxEditor.Formats.TextureFormat.Ui.TextureView.DrawPngSettings();
+        ImGui.Separator();
+
+        var effect = Preview?.Selection.File;
+        var selectedTex = effect?.TextureView.GetSelected();
+        if( effect != null && DroppedTextures.Count == 1 && selectedTex != null ) {
+            Gui.Checkbox( $"替换当前选中的贴图节点（{selectedTex.GetText()}）¦Replace selected texture node ({selectedTex.GetText()})", ref DropReplaceSelected );
+        }
+
+        Gui.TextDisabled( "导入列表（路径可修改，自动按 vfx/vfxstudio/1.atex… 递增）¦Files to import (auto-numbered vfx/vfxstudio/1.atex…)" );
+        using( var child = new ChildScope( "##DropTexList", new Vector2( 0, -ImGui.GetFrameHeightWithSpacing() * 1.5f ), true ) ) {
+            for( var i = 0; i < DroppedTextures.Count; i++ ) {
+                var item = DroppedTextures[i];
+                ImGui.PushID( i );
+                ImGui.TextUnformatted( Path.GetFileName( item.LocalPath ) );
+                ImGui.SameLine( 180 * scale );
+                ImGui.SetNextItemWidth( -1 );
+                ImGui.InputText( "##path", ref item.TargetPath, 255 );
+                ImGui.PopID();
+            }
+        }
+
+        if( Gui.Button( $"导入 ({DroppedTextures.Count})¦Import ({DroppedTextures.Count})" ) && DroppedTextures.Count > 0 ) {
+            var imported = 0;
+            try {
+                foreach( var item in DroppedTextures ) {
+                    var targetPath = item.TargetPath.Trim().Replace( '\\', '/' );
+                    if( string.IsNullOrEmpty( targetPath ) ) continue;
+                    Plugin.TextureManager?.ReplaceTexture( item.LocalPath, targetPath );
+                    if( effect != null ) {
+                        if( DropReplaceSelected && DroppedTextures.Count == 1 && selectedTex != null ) {
+                            effect.Command.AddAndExecute( new global::VfxEditor.Parsing.ParsedSimpleCommand<string>( selectedTex.Path.Parsed, targetPath ) );
+                        }
+                        else {
+                            var node = ( global::VfxEditor.AvfxFormat.AvfxTexture )new EffectLinks( effect ).Create( "texture" );
+                            effect.Command.AddAndExecute( new global::VfxEditor.Parsing.ParsedSimpleCommand<string>( node.Path.Parsed, targetPath ) );
+                            effect.SelectItem( node );
+                        }
+                    }
+                    imported++;
+                }
+                Preview?.Selection.Touch();
+                Notify( $"已导入 {imported} 张贴图¦Imported {imported} texture(s)" );
+            }
+            catch( Exception e ) {
+                Notify( $"导入贴图失败：{e.Message}¦Texture import failed: {e.Message}" );
+            }
+            DroppedTextures.Clear();
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.SameLine();
+        if( Gui.Button( "取消¦Cancel" ) ) {
+            DroppedTextures.Clear();
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.EndPopup();
+    }
+
+    private readonly struct ChildScope : IDisposable {
+        public ChildScope( string id, Vector2 size, bool border ) => ImGui.BeginChild( id, size, border ? ImGuiChildFlags.Borders : ImGuiChildFlags.None );
+        public void Dispose() => ImGui.EndChild();
+    }
+
     public void DropGif( string path ) {
         if( Preview?.Selection is not { File: { } file } selection ) { Notify( "先打开一个特效，再把 GIF 拖进来¦Open an effect first, then drop the GIF" ); return; }
         var particles = selection.Nodes.OfType<global::VfxEditor.AvfxFormat.AvfxParticle>().ToList();

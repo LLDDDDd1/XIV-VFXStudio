@@ -633,6 +633,79 @@ switch( command ) {
                 camera.FlatByView = true;
                 camera.Orbit( 10, 0 );
                 Console.WriteLine( $"{Ok( !camera.Orthographic )}  a view made flat by the number keys becomes deep again when turned by hand" );
+
+                // ===== Joint-Point IK (FABRIK), Joint Pins, Wind Force, Rigid Body Physics, Blank Files =====
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                var jikBone = "j_te_l";
+                var jikIdx = skeleton.IndexOf( jikBone );
+                var restWorld = skeleton.WorldMatrices( skeleton.ReferencePose );
+                var jikGoal = restWorld[jikIdx].Translation + new System.Numerics.Vector3( 0.12f, 0.18f, 0.14f );
+                VfxEditor.Standalone.Preview.PoseLayer.Set( VfxEditor.Standalone.Preview.PoseIk.JointTrack( jikBone ), 0, new System.Numerics.Vector3( 1, 4, 1 ), jikGoal, true, null, VfxEditor.Standalone.Preview.PoseLayer.MoveKey | VfxEditor.Standalone.Preview.PoseLayer.TurnKey );
+                var jikPose = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, standing, 0 );
+                var jikErr = System.Numerics.Vector3.Distance( jikPose[jikIdx].Translation, jikGoal );
+                // Verify bone length preservation across the 4-bone chain
+                float maxLenDrift = 0;
+                for( int c = jikIdx, step = 0; step < 4 && skeleton.Parents[c] >= 0; step++, c = skeleton.Parents[c] ) {
+                    int p = skeleton.Parents[c];
+                    float d0 = System.Numerics.Vector3.Distance( restWorld[c].Translation, restWorld[p].Translation );
+                    float d1 = System.Numerics.Vector3.Distance( jikPose[c].Translation, jikPose[p].Translation );
+                    maxLenDrift = MathF.Max( maxLenDrift, MathF.Abs( d1 - d0 ) );
+                }
+                Console.WriteLine( $"{Ok( jikErr < 0.025f && maxLenDrift < 0.002f )}  Joint-Point IK (4-bone FABRIK on {jikBone}): target error {jikErr * 100:F2} cm, max bone length drift {maxLenDrift * 1000:F2} mm" );
+
+                // Joint Pin check: pin elbow while moving hand target
+                var elbowIdx = skeleton.IndexOf( "j_ude_b_l" );
+                var pinPos = restWorld[elbowIdx].Translation;
+                VfxEditor.Standalone.Preview.PoseLayer.Set( VfxEditor.Standalone.Preview.PoseIk.PinTrack( "j_ude_b_l" ), 0, new System.Numerics.Vector3( 1, 0, 0 ), pinPos, true, null, VfxEditor.Standalone.Preview.PoseLayer.MoveKey | VfxEditor.Standalone.Preview.PoseLayer.TurnKey );
+                var pinPose = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, standing, 0 );
+                var pinDrift = System.Numerics.Vector3.Distance( pinPose[elbowIdx].Translation, pinPos );
+                Console.WriteLine( $"{Ok( pinDrift < 0.05f )}  Joint Pin anchors elbow while Joint IK pulls hand (elbow drift {pinDrift * 100:F2} cm)" );
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+
+                // Wind Force checks
+                VfxEditor.Standalone.Preview.PoseWind.ApplyPreset( "strong" );
+                VfxEditor.Standalone.Preview.PoseWind.YawDeg = 90f; // +X
+                VfxEditor.Standalone.Preview.PoseWind.PitchDeg = 0f;
+                var w0 = VfxEditor.Standalone.Preview.PoseWind.Sample( 0.0f );
+                var wRange = Enumerable.Range( 0, 20 ).Select( i => VfxEditor.Standalone.Preview.PoseWind.Sample( i * 0.08f ).X ).ToArray();
+                var gustSpan = wRange.Max() - wRange.Min();
+                var wa = VfxEditor.Standalone.Preview.PoseWind.SampleAt( new System.Numerics.Vector3( 0, 1, 0 ), 0.2f );
+                var wb = VfxEditor.Standalone.Preview.PoseWind.SampleAt( new System.Numerics.Vector3( 0, 1.8f, 0.5f ), 0.2f );
+                Console.WriteLine( $"{Ok( w0.X > 4f && gustSpan > 1.0f && System.Numerics.Vector3.Distance( wa, wb ) > 0.1f )}  Wind force: +X speed {w0.X:F2} m/s, gust span {gustSpan:F2} m/s, turbulence delta {( wa - wb ).Length():F2}" );
+
+                // Rigid Body Physics + Wind + Ground non-penetration + Bake
+                VfxEditor.Standalone.Preview.PoseRigidBody.Bodies.Clear();
+                VfxEditor.Standalone.Preview.PoseRigidBody.Reset();
+                VfxEditor.Standalone.Preview.PoseRigidBody.Enabled = true;
+                var rb = VfxEditor.Standalone.Preview.PoseRigidBody.AddFromBone( skeleton, "j_ude_a_l" );
+                rb.ChainLength = 3; rb.Mass = 0.6f; rb.Stiffness = 6f; rb.WindScale = 2.0f; rb.CollideGround = true; rb.Radius = 0.05f;
+                for( var f = 0; f < 30; f++ ) {
+                    var loc = ( BoneTransform[] )standing.Clone();
+                    VfxEditor.Standalone.Preview.PoseRigidBody.Advance( loc, skeleton, f / 30f );
+                }
+                var liveRb = VfxEditor.Standalone.Preview.PoseRigidBody.LiveBodies.FirstOrDefault();
+                var tipRestX = restWorld[skeleton.IndexOf( "j_te_l" )].Translation.X;
+                var tipWindX = liveRb != null && liveRb.Points.Length >= 3 ? liveRb.Points[2].X : tipRestX;
+                var minY = liveRb != null ? liveRb.Points.Min( p => p.Y ) : -1f;
+                Console.WriteLine( $"{Ok( liveRb != null && tipWindX > tipRestX + 0.01f && minY >= rb.Radius - 0.001f )}  Rigid body + wind: tip deflected +X by {( tipWindX - tipRestX ) * 100:F2} cm, min Y {minY:F3} m" );
+
+                // Bake rigid bodies to PoseLayer
+                var bakedRb = VfxEditor.Standalone.Preview.PoseRigidBody.BakeToLayer( skeleton, f => ( BoneTransform[] )standing.Clone(), 0, 20, "RigidBake" );
+                Console.WriteLine( $"{Ok( bakedRb is { Frames: 21, Bones: >= 2, Keys: >= 2 } )}  Rigid body bake: {bakedRb?.Frames ?? 0} frames, {bakedRb?.Bones ?? 0} bones, {bakedRb?.Keys ?? 0} keys" );
+                VfxEditor.Standalone.Preview.PoseRigidBody.Bodies.Clear();
+                VfxEditor.Standalone.Preview.PoseRigidBody.Reset();
+                VfxEditor.Standalone.Preview.PoseWind.Enabled = false;
+                VfxEditor.Standalone.Preview.PoseLayer.Clear();
+
+                // BlankFiles creation checks (avfx, pap, tmb, scd, phyb, eid, sklb)
+                var blankExts = new[] { "avfx", "pap", "tmb", "scd", "phyb", "eid", "sklb" };
+                var blankOk = true;
+                foreach( var be in blankExts ) {
+                    var (blankBytes, blankName) = VfxEditor.Standalone.Core.BlankFiles.Create( be, "c0101" );
+                    var parsedBlank = FormatRegistry.Parse( blankBytes, blankName, verify: false );
+                    if( blankBytes.Length == 0 || parsedBlank == null ) blankOk = false;
+                }
+                Console.WriteLine( $"{Ok( blankOk )}  BlankFiles creates valid parseable standalone files for all {blankExts.Length} core formats ({string.Join( ", ", blankExts )})" );
             }
             VfxEditor.Standalone.Preview.PoseLayer.Clear();
             VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kosi", 0, new System.Numerics.Vector3( 0, 0, 0 ), default, true, null, VfxEditor.Standalone.Preview.PoseLayer.TurnKey );

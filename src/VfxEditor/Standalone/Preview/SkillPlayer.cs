@@ -141,9 +141,11 @@ namespace VfxEditor.Standalone.Preview {
             }
             // Settled first, as when a skill starts
             var first = Before( from );
+            if( PoseWind.Enabled ) PhysicsSway.Wind = PoseWind.Sample( from / 30f );
             for( var i = 0; i < 60; i++ ) Sway.Advance( ( BoneTransform[] )first.Clone() );
             for( var frame = from; frame <= to; frame++ ) {
                 var pose = Before( frame );
+                if( PoseWind.Enabled ) PhysicsSway.Wind = PoseWind.Sample( frame / 30f );
                 Sway.Advance( pose );
                 foreach( var (bone, sway) in Sway.Turns ) {
                     // The layer's turn goes before the bone's (turn * rotation); the sway after it (rotation * sway)
@@ -168,6 +170,17 @@ namespace VfxEditor.Standalone.Preview {
             PhysicsSway.Enabled = false;
             Sway.Reset();
             return (to - from + 1, names.Count, names.Sum( n => PoseLayer.Bones.TryGetValue( n, out var k ) ? k.Count : 0 ));
+        }
+
+        /// <summary>Bakes enabled rigid-body chains (with live wind) between two frames into a new PoseLayer.</summary>
+        public (int Frames, int Bones, int Keys)? BakeRigidBodies( int from, int to, string layerName, float tolerance = 0.3f ) {
+            var skeleton = Scene.Caster.Skeleton;
+            if( skeleton == null ) return null;
+            return PoseRigidBody.BakeToLayer( skeleton, frame => {
+                var pose = Animated( skeleton, frame );
+                PoseLayer.Apply( pose, skeleton, frame );
+                return pose;
+            }, from, to, layerName, tolerance );
         }
 
         /// <summary>
@@ -204,9 +217,21 @@ namespace VfxEditor.Standalone.Preview {
         }
 
         private void Finish( HavokSkeleton skeleton, BoneTransform[] pose, float time, bool advance ) {
+            var timeSec = time / SkillTimeline.FramesPerSecond;
+            if( PoseWind.Enabled ) PhysicsSway.Wind = PoseWind.Sample( timeSec );
+            else PhysicsSway.Wind = Vector3.Zero;
+
+            if( Sway != null && !ReferenceEquals( Sway.Skeleton, skeleton ) ) {
+                Sway = new PhysicsSway( skeleton );
+                PoseRigidBody.Reset();
+            }
             if( PhysicsSway.Enabled && Sway != null ) {
                 if( advance ) Sway.Advance( pose );
                 Sway.Apply( pose );
+            }
+            if( PoseRigidBody.Enabled && PoseRigidBody.Bodies.Count > 0 ) {
+                if( advance ) PoseRigidBody.Advance( pose, skeleton, timeSec );
+                PoseRigidBody.Apply( pose );
             }
             var bones = skeleton.WorldMatrices( pose );
             Scene.Caster.SetPose( bones );

@@ -96,6 +96,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         get => new() {
             ["camera"] = new JsonArray( Camera.Target.X, Camera.Target.Y, Camera.Target.Z, Camera.Yaw, Camera.Pitch, Camera.Distance ),
             ["skill"] = Skill == null || !SkillPath.EndsWith( ".tmb", StringComparison.OrdinalIgnoreCase ) ? null : SkillPath, ["speed"] = Speed, ["loop"] = Loop, ["physics"] = PhysicsSway.Enabled,
+            ["showOutlines"] = ShowOutlines, ["outlineColor"] = new JsonArray( OutlineColor.X, OutlineColor.Y, OutlineColor.Z, OutlineColor.W ),
         };
         set {
             if( value["camera"] is JsonArray { Count: 6 } c ) {
@@ -105,6 +106,8 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             Speed = value["speed"]?.GetValue<float>() ?? 1;
             Loop = value["loop"]?.GetValue<bool>() ?? true;
             PhysicsSway.Enabled = value["physics"]?.GetValue<bool>() ?? true;
+            ShowOutlines = value["showOutlines"]?.GetValue<bool>() ?? true;
+            if( value["outlineColor"] is JsonArray { Count: 4 } oc ) OutlineColor = new( oc[0]!.GetValue<float>(), oc[1]!.GetValue<float>(), oc[2]!.GetValue<float>(), oc[3]!.GetValue<float>() );
             if( value["skill"]?.ToString() is { Length: > 0 } skill ) PlaySkill( skill );
             else CloseSkill();
         }
@@ -158,15 +161,38 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         return pose;
     }
 
-    /// <summary>With an effect alone the character stands still; hand-made pose changes still show on it.</summary>
+    private float RigidClock;
+
+    /// <summary>Bakes rigid-body physics (with live wind) into a new PoseLayer, whether playing a skill or posing idle.</summary>
+    public (int Frames, int Bones, int Keys)? BakeRigidBodies( int from, int to, string layerName ) {
+        if( Skill != null ) return Skill.BakeRigidBodies( from, to, layerName );
+        if( Runtime?.Scene.Caster is not { Skeleton: { } skeleton } ) return null;
+        var idle = PreviewScene.ActorIdle is { } i && i.Length == skeleton.Count ? i : skeleton.ReferencePose;
+        return PoseRigidBody.BakeToLayer( skeleton, frame => {
+            var local = ( VfxEditor.Standalone.Core.BoneTransform[] )idle.Clone();
+            PoseLayer.Apply( local, skeleton, frame );
+            return local;
+        }, from, to, layerName );
+    }
+
+    /// <summary>With an effect alone the character stands still; hand-made pose changes and rigid-body physics still show on it.</summary>
     private void PoseCaster() {
         if( Runtime?.Scene.Caster is not { Skeleton: { } skeleton } caster ) return;
+        var rigidActive = PoseRigidBody.Enabled && PoseRigidBody.Bodies.Count > 0;
         var now = (PoseLayer.Version, Runtime.Time, PoseLayer.Any);
-        if( now == Posed || !now.Any && !Posed.Any ) return;
+        if( !rigidActive && ( now == Posed || !now.Any && !Posed.Any ) ) return;
         Posed = now;
         var idle = PreviewScene.ActorIdle is { } i && i.Length == skeleton.Count ? i : skeleton.ReferencePose;
         var local = ( VfxEditor.Standalone.Core.BoneTransform[] )idle.Clone();
         PoseLayer.Apply( local, skeleton, Runtime.Time );
+        if( rigidActive ) {
+            RigidClock += Math.Clamp( ImGui.GetIO().DeltaTime, 0f, 0.1f );
+            if( RigidClock >= 1f / 30f ) {
+                RigidClock = 0f;
+                PoseRigidBody.Advance( local, skeleton, ( float )ImGui.GetTime() );
+            }
+            PoseRigidBody.Apply( local );
+        }
         caster.SetPose( skeleton.WorldMatrices( local ) );
     }
 
@@ -352,12 +378,19 @@ internal sealed unsafe class PreviewWindow : IDisposable {
 
     // ===== Outlines of what is selected =====
 
+    private bool ShowOutlines = true;
+    private Vector4 OutlineColor = new( 1.0f, 0.61f, 0.17f, 1.0f );
+
     /// <summary>
     /// The particle nodes to outline: the selected particles, and those that selected emitters (and the emitters under them)
     /// make, as After Effects outlines a whole layer. The value says whether it belongs to the active node (brighter).
     /// </summary>
     private Dictionary<AvfxNode, bool> OutlineSelection() {
         var wanted = new Dictionary<AvfxNode, bool>( ReferenceEqualityComparer.Instance );
+        if( !ShowOutlines ) {
+            Renderer.Outline.Clear();
+            return wanted;
+        }
         void Add( AvfxNode node, bool active, int depth ) {
             if( depth > 8 ) return;
             if( node is AvfxParticle ) wanted[node] = active || wanted.GetValueOrDefault( node );
@@ -373,18 +406,22 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         return wanted;
     }
 
-    /// <summary>Each outlined particle's hull, orange (the active node's brighter), over a dark edge so it reads on light effects too.</summary>
+    /// <summary>Each outlined particle's hull, using the configured colour and opacity (#14).</summary>
     private void DrawOutlines( Vector2 corner, Vector2 size, Dictionary<AvfxNode, bool> outlined ) {
-        if( Renderer.Outlines.Count == 0 ) return;
+        if( !ShowOutlines || Renderer.Outlines.Count == 0 || OutlineColor.W <= 0.005f ) return;
         var draw = ImGui.GetWindowDrawList();
         draw.PushClipRect( corner, corner + size, true );
+        var baseCol = ImGui.ColorConvertFloat4ToU32( OutlineColor );
+        var activeVec = new Vector4( MathF.Min( 1, OutlineColor.X + 0.25f ), MathF.Min( 1, OutlineColor.Y + 0.25f ), MathF.Min( 1, OutlineColor.Z + 0.25f ), OutlineColor.W );
+        var activeCol = ImGui.ColorConvertFloat4ToU32( activeVec );
+        var shadowCol = ImGui.ColorConvertFloat4ToU32( new Vector4( 0, 0, 0, OutlineColor.W * 0.56f ) );
         foreach( var (node, hull) in Renderer.Outlines ) {
             if( hull.Length == 0 ) continue;
-            var colour = outlined.GetValueOrDefault( node ) ? 0xFF6CD8FF : 0xFF2C9CFF;
+            var colour = outlined.GetValueOrDefault( node ) ? activeCol : baseCol;
             var points = hull.Select( h => corner + new Vector2( h.X, h.Y ) * size ).ToArray();
             if( points.Length == 1 ) { draw.AddCircle( points[0], 5, colour, 0, 2 ); continue; }
-            if( points.Length == 2 ) { draw.AddLine( points[0], points[1], 0x90000000, 4 ); draw.AddLine( points[0], points[1], colour, 2 ); continue; }
-            for( var i = 0; i < points.Length; i++ ) draw.AddLine( points[i], points[( i + 1 ) % points.Length], 0x90000000, 4 );
+            if( points.Length == 2 ) { draw.AddLine( points[0], points[1], shadowCol, 4 ); draw.AddLine( points[0], points[1], colour, 2 ); continue; }
+            for( var i = 0; i < points.Length; i++ ) draw.AddLine( points[i], points[( i + 1 ) % points.Length], shadowCol, 4 );
             for( var i = 0; i < points.Length; i++ ) draw.AddLine( points[i], points[( i + 1 ) % points.Length], colour, 2 );
         }
         draw.PopClipRect();
@@ -461,6 +498,12 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             Gui.Checkbox( "角色¦Actors", ref Renderer.ShowCharacters );
             Gui.Checkbox( "绑定点¦Bind points", ref Renderer.ShowBindPoints );
             Gui.Checkbox( "镜头震动和模糊¦Camera shake and blur", ref Renderer.ShowCamera );
+            ImGui.Separator();
+            Gui.Checkbox( "显示选中方块/描边¦Show selection outline", ref ShowOutlines );
+            if( ShowOutlines ) {
+                ImGui.SetNextItemWidth( 180 * ImGuiHelpers.GlobalScale );
+                ImGui.ColorEdit4( Gui.T( "方块颜色与透明度¦Outline colour" ) + "##OutlineColor", ref OutlineColor, ImGuiColorEditFlags.AlphaBar | ImGuiColorEditFlags.AlphaPreviewHalf );
+            }
             ImGui.EndPopup();
         }
         if( Skill == null && Runtime != null ) foreach( var trigger in Runtime.Triggers.Take( 4 ) ) {

@@ -197,8 +197,9 @@ internal sealed class EffectSelection {
     public bool HandleKeys( Func<IEnumerable<AvfxNode>> all, out bool duplicated ) {
         duplicated = false;
         if( File == null || ImGui.GetIO().WantTextInput ) return false;
-        if( Pressed( ImGuiKey.Z, ctrl: true ) ) Say( File.Command.TryUndo() ? "撤销¦Undo" : "没有可撤销的¦Nothing to undo" );
-        else if( Pressed( ImGuiKey.Z, ctrl: true, shift: true ) || Pressed( ImGuiKey.Y, ctrl: true ) ) Say( File.Command.TryRedo() ? "重做¦Redo" : "没有可重做的¦Nothing to redo" );
+        var frame = ImGui.GetFrameCount();
+        if( Pressed( ImGuiKey.Z, ctrl: true ) && Playback.LastUndoFrame != frame ) { Playback.LastUndoFrame = frame; Say( File.Command.TryUndo() ? "撤销¦Undo" : "没有可撤销的¦Nothing to undo" ); }
+        else if( ( Pressed( ImGuiKey.Z, ctrl: true, shift: true ) || Pressed( ImGuiKey.Y, ctrl: true ) ) && Playback.LastUndoFrame != frame ) { Playback.LastUndoFrame = frame; Say( File.Command.TryRedo() ? "重做¦Redo" : "没有可重做的¦Nothing to redo" ); }
         else if( Pressed( ImGuiKey.A ) ) Set( all() );
         else if( Pressed( ImGuiKey.A, alt: true ) ) Nodes.Clear();
         else if( Pressed( ImGuiKey.I, ctrl: true ) ) Set( all().Except( Nodes ) );

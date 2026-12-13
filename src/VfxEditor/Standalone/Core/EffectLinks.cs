@@ -54,15 +54,16 @@ namespace VfxEditor.Standalone.Core {
                     break;
                 }
                 case AvfxTimeline t:
+                    yield return Pick( "绑定点 Binder", t.BinderSelect );
                     yield return new( "发射器 Emitter", n => n is AvfxEmitter, [.. t.Items.Where( i => i.EmitterSelect.Selected != null ).Select( i => (( AvfxNode )i.EmitterSelect.Selected, ( Action )( () => Do( new UiTimelineItemRemoveCommand( t.ItemSplit, i ) ) )) )], n => AddItem( t, i => Select( i.EmitterSelect, n ) ), false );
                     yield return new( "效果器 Effector", n => n is AvfxEffector, [.. t.Items.Where( i => i.EffectorSelect.Selected != null ).Select( i => (( AvfxNode )i.EffectorSelect.Selected, ( Action )( () => Do( new UiTimelineItemRemoveCommand( t.ItemSplit, i ) ) )) )], n => AddItem( t, i => Select( i.EffectorSelect, n ) ), false );
-                    yield return Pick( "绑定点 Binder", t.BinderSelect );
                     break;
                 case AvfxEmitter e:
-                    yield return Children( "粒子 Particle", e.Particles, e.ParticleSplit, i => i.ParticleSelect );
-                    yield return Children( "子发射器 Emitter", e.Emitters, e.EmitterSplit, i => i.EmitterSelect, e );
                     yield return new( "绑定点 Binder", n => n is AvfxBinder, [.. PlayedBy( e ).Where( i => i.BinderSelect.Selected != null ).GroupBy( i => i.BinderSelect.Selected ).Select( g => (( AvfxNode )g.Key, ( Action )( () => { foreach( var i in g ) Select( i.BinderSelect, null ); } )) )],
                         n => { foreach( var i in PlayedBy( e ).ToList() ) Select( i.BinderSelect, n ); }, true );
+                    yield return Children( "粒子 Particle", e.Particles, e.ParticleSplit, i => i.ParticleSelect );
+                    yield return Children( "子发射器 Emitter", e.Emitters, e.EmitterSplit, i => i.EmitterSelect, e );
+                    yield return Pick( "效果器 Effector", e.EffectorSelect );
                     if( e.GetData() is AvfxEmitterDataModel model ) yield return Pick( "形状 Shape", model.ModelSelect );
                     break;
                 case AvfxParticle p:

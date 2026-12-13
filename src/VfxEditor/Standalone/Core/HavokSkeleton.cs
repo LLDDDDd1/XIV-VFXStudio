@@ -95,7 +95,7 @@ namespace VfxEditor.Standalone.Core {
             local ??= ReferencePose;
             var world = new Matrix4x4[Count];
             for( var i = 0; i < Count; i++ ) {
-                var m = local[i].ToMatrix();
+                var m = ( i < local.Length ? local[i] : ReferencePose[i] ).ToMatrix();
                 world[i] = Parents[i] < 0 ? m : m * world[Parents[i]];
             }
             return world;

@@ -52,5 +52,14 @@ namespace VfxEditor.FileManager {
         public WindowSystem GetWindowSystem() => WindowSystem;
 
         public int GetWindowId() => WindowId;
+
+        /// <summary>standalone: creates a blank editable file in a new (or empty active) document tab.</summary>
+        public virtual bool AddBlankDocument() => false;
+
+        /// <summary>standalone: exports the active document as a raw standalone file.</summary>
+        public virtual bool ExportActiveStandalone() => false;
+
+        /// <summary>standalone: undo/redo on the active file of this editor.</summary>
+        public virtual CommandManager ActiveCommands => null;
     }
 }

@@ -83,7 +83,10 @@ namespace VfxEditor.Formats.TextureFormat.Textures {
             ImGui.Image( Wrap.Handle, new Vector2( ( ( float )Width / Height ) * height, height ) );
         }
 
-        public void DrawParams() => ImGui.TextDisabled( UiText.Text( $"{Format} / {MipLevels} MIPs / {Depth} Layers / {Width}x{Height}" ) );
+        public void DrawParams() {
+            using var color = ImRaii.PushColor( ImGuiCol.Text, ImGui.GetStyle().Colors[( int )ImGuiCol.TextDisabled] );
+            ImGui.TextWrapped( UiText.Text( $"{Format} / {MipLevels} MIPs / {Depth} Layers / {Width}x{Height}" ) );
+        }
 
         protected override void DrawControls() {
             DrawParams();

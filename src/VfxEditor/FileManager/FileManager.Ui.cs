@@ -38,8 +38,15 @@ namespace VfxEditor.FileManager {
             }
 
             if( ActiveDocument == null ) { // No documents, make it clear how to add a new one
-                ImGui.SetCursorPos( ImGui.GetCursorPos() + new Vector2( (ImGui.GetContentRegionAvail().X - 150f) / 2f, 25f) );
-                if( ImGui.Button( UiText.Label( "NEW" ), new( 150, 35 ) ) ) AddDocument();
+                var btnW = 150f;
+                var canBlank = Standalone.Core.BlankFiles.CanCreate( Extension );
+                var totalW = canBlank ? btnW * 2 + 12f : btnW;
+                ImGui.SetCursorPos( ImGui.GetCursorPos() + new Vector2( System.MathF.Max( 0, ( ImGui.GetContentRegionAvail().X - totalW ) / 2f ), 25f ) );
+                if( ImGui.Button( UiText.Label( "NEW" ), new( btnW, 35 ) ) ) AddDocument();
+                if( canBlank ) {
+                    ImGui.SameLine( 0, 12f );
+                    if( ImGui.Button( Standalone.Gui.T( $"新建空白 .{Extension}¦New blank .{Extension}" ), new( btnW, 35 ) ) ) AddBlankDocument();
+                }
 
                 return;
             }
@@ -114,6 +121,9 @@ namespace VfxEditor.FileManager {
                                 Group.ToNewWindow( this, document );
                                 break;
                             }
+                            if( document.File != null && ImGui.Selectable( Standalone.Gui.T( $"单独导出 .{Extension}…¦Export .{Extension}…" ) ) ) {
+                                document.ExportStandalone();
+                            }
                             document.DrawRename();
                         }
                     }
@@ -128,6 +138,10 @@ namespace VfxEditor.FileManager {
                 }
 
                 if( ImGui.TabItemButton( "+", ImGuiTabItemFlags.Trailing | ImGuiTabItemFlags.NoReorder | ImGuiTabItemFlags.NoTooltip ) ) AddDocument();
+                if( Standalone.Core.BlankFiles.CanCreate( Extension ) ) {
+                    if( ImGui.TabItemButton( Standalone.Gui.T( "+ 新建空白¦+ Blank" ) + "###NewBlankTab", ImGuiTabItemFlags.Trailing | ImGuiTabItemFlags.NoReorder | ImGuiTabItemFlags.NoTooltip ) ) AddBlankDocument();
+                    if( ImGui.IsItemHovered() ) Standalone.Gui.SetTooltip( $"新建一个空白的 .{Extension} 文件，可编辑并单独导出¦Create a blank .{Extension} file that can be edited and exported" );
+                }
                 if( Documents.Count == 0 ) Group.DrawDragDrop( this, null, null ); // in case the window has no documents
             }
 

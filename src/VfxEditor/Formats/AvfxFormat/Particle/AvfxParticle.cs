@@ -2,6 +2,7 @@ using Dalamud.Interface.Utility.Raii;
 using Dalamud.Bindings.ImGui;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using VfxEditor.Formats.AvfxFormat.Nodes;
 using VFXEditor.Formats.AvfxFormat.Curve;
 using static VfxEditor.AvfxFormat.Enums;
@@ -327,23 +328,27 @@ namespace VfxEditor.AvfxFormat {
 
             DrawData();
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Animation" ), Standalone.Playback.JumpTab( this ) ) ) { // standalone: a property picked in the timeline brings it forward
+            using( var tab = ImRaii.TabItem( UiText.Label( "Animation" ), Standalone.Playback.JumpTab( this, c => !InData( c ) && !InUv( c ) && !InTex( c ) ) ) ) { // standalone: a property picked in the timeline brings it forward
                 if( tab && !Standalone.Playback.DrewAnimation( this ) && !Standalone.Playback.Elsewhere( Standalone.Playback.CurvesBelow, "曲线正在“曲线”面板里显示¦The curves are shown in their own panel", Standalone.Playback.ShowCurves ) ) AnimationSplitDisplay.Draw(); // standalone: or in their panel
             }
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "UV Sets" ) ) ) {
+            using( var tab = ImRaii.TabItem( UiText.Label( "UV Sets" ), Standalone.Playback.JumpTab( this, InUv ) ) ) {
                 if( tab ) UvView.Draw();
             }
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Textures" ) ) ) {
+            using( var tab = ImRaii.TabItem( UiText.Label( "Textures" ), Standalone.Playback.JumpTab( this, InTex ) ) ) {
                 if( tab ) TextureDisplaySplit.Draw();
             }
         }
 
+        private bool InData( AvfxBase c ) => Data != null && ( ReferenceEquals( Data, c ) || Standalone.Core.EffectBatch.Children( Data ).Contains( c ) );
+        private bool InUv( AvfxBase c ) => UvSets.Any( u => ReferenceEquals( u, c ) || Standalone.Core.EffectBatch.Children( u ).Contains( c ) );
+        private bool InTex( AvfxBase c ) => new AvfxBase[] { TC1, TC2, TC3, TC4, TN, TR, TD, TP }.Any( t => ReferenceEquals( t, c ) || Standalone.Core.EffectBatch.Children( t ).Contains( c ) );
+
         private void DrawData() {
             if( Data == null || ( Data.Optional && !Data.IsAssigned() ) ) return;
 
-            using var tabItem = ImRaii.TabItem( UiText.Label( "Data" ) );
+            using var tabItem = ImRaii.TabItem( UiText.Label( "Data" ), Standalone.Playback.JumpTab( this, InData ) );
             if( !tabItem ) return;
 
             Data.Draw();

@@ -43,8 +43,20 @@ namespace VfxEditor.FileManager {
             if( ImGui.GetIO().WantTextInput ) return; // standalone: keys belong to the text box being typed in
             if( Plugin.Configuration.CopyKeybind.KeyPressed() && !Standalone.Gui.TakesClipboard ) CopyManager.Copy();
             if( Plugin.Configuration.PasteKeybind.KeyPressed() && !Standalone.Gui.TakesClipboard ) CopyManager.Paste();
-            if( Plugin.Configuration.UndoKeybind.KeyPressed() ) CommandManager.Undo();
-            if( Plugin.Configuration.RedoKeybind.KeyPressed() ) CommandManager.Redo();
+            var io = ImGui.GetIO();
+            var frame = ImGui.GetFrameCount();
+            var wantUndo = Plugin.Configuration.UndoKeybind.KeyPressed() || ( io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui.IsKeyPressed( ImGuiKey.Z ) );
+            var wantRedo = Plugin.Configuration.RedoKeybind.KeyPressed() || ( io.KeyCtrl && !io.KeyAlt && ( ImGui.IsKeyPressed( ImGuiKey.Y ) || ( io.KeyShift && ImGui.IsKeyPressed( ImGuiKey.Z ) ) ) );
+            if( wantUndo && Standalone.Playback.LastUndoFrame != frame ) {
+                Standalone.Playback.LastUndoFrame = frame;
+                if( ActiveFile?.Command.TryUndo() == true ) Standalone.Playback.Say( "已撤销¦Undid" );
+                else Standalone.Playback.Say( "没有可撤销的操作¦Nothing to undo" );
+            }
+            else if( wantRedo && Standalone.Playback.LastUndoFrame != frame ) {
+                Standalone.Playback.LastUndoFrame = frame;
+                if( ActiveFile?.Command.TryRedo() == true ) Standalone.Playback.Say( "已重做¦Redid" );
+                else Standalone.Playback.Say( "没有可重做的操作¦Nothing to redo" );
+            }
             ActiveDocument?.CheckKeybinds();
         }
 
@@ -56,6 +68,19 @@ namespace VfxEditor.FileManager {
             ActiveDocument = GetNewDocument();
             Documents.Add( ActiveDocument );
         }
+
+        public override bool AddBlankDocument() {
+            if( ActiveDocument == null || ActiveDocument.File != null ) AddDocument();
+            return ActiveDocument?.CreateBlank() == true;
+        }
+
+        public override bool ExportActiveStandalone() {
+            if( ActiveDocument?.File == null ) return false;
+            ActiveDocument.ExportStandalone();
+            return true;
+        }
+
+        public override CommandManager ActiveCommands => ActiveFile?.Command;
 
         public void SelectDocument( D document ) {
             ActiveDocument = document;

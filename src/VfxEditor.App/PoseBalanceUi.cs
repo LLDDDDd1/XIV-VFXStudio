@@ -109,9 +109,10 @@ internal sealed partial class PoseWindow {
         if( ImGui.BeginChild( "##findings", new Vector2( -1, height ), ImGuiChildFlags.Borders ) ) {
             for( var i = 0; i < Findings.Count; i++ ) {
                 var f = Findings[i];
+                var sideName = f.Side >= 0 && f.Side < SideNames.Length ? Gui.T( SideNames[f.Side] ) : Gui.T( "脚¦Foot" );
                 var (icon, colour, what) = f.Kind switch {
-                    PoseBalance.Problem.Slide => (FontAwesomeIcon.ArrowsAltH, Modern.Amber, Gui.T( $"{Gui.T( SideNames[f.Side] )} 滑步 {f.Worst * 100:0} cm¦{Gui.T( SideNames[f.Side] )} slides {f.Worst * 100:0} cm" )),
-                    PoseBalance.Problem.Through => (FontAwesomeIcon.LevelDownAlt, Modern.Red, Gui.T( $"{Gui.T( SideNames[f.Side] )} 穿地 {f.Worst * 100:0} cm¦{Gui.T( SideNames[f.Side] )} {f.Worst * 100:0} cm through the ground" )),
+                    PoseBalance.Problem.Slide => (FontAwesomeIcon.ArrowsAltH, Modern.Amber, Gui.T( $"{sideName} 滑步 {f.Worst * 100:0} cm¦{sideName} slides {f.Worst * 100:0} cm" )),
+                    PoseBalance.Problem.Through => (FontAwesomeIcon.LevelDownAlt, Modern.Red, Gui.T( $"{sideName} 穿地 {f.Worst * 100:0} cm¦{sideName} {f.Worst * 100:0} cm through the ground" )),
                     _ => (FontAwesomeIcon.BalanceScale, Modern.Purple, Gui.T( $"重心偏出 {f.Worst * 100:0} cm¦Off balance by {f.Worst * 100:0} cm" )),
                 };
                 ImGui.PushID( i );
@@ -120,7 +121,7 @@ internal sealed partial class PoseWindow {
                 if( ImGui.Selectable( $"{what}  ·  {Gui.T( $"第 {f.From}–{f.To} 帧¦frames {f.From}–{f.To}" )}" ) ) {
                     if( Playback.Host is { } at ) { at.Playing = false; at.Seek( f.From ); }
                     ShowBalance = true;
-                    if( f.Side >= 0 ) Choose( $"j_asi_d_{PoseBalance.Sides[f.Side]}", false );
+                    if( f.Side >= 0 && f.Side < PoseBalance.Sides.Length ) Choose( $"j_asi_d_{PoseBalance.Sides[f.Side]}", false );
                 }
                 if( ImGui.IsItemHovered() ) Gui.SetTooltip( f.Kind == PoseBalance.Problem.Balance
                     ? "点一下跳到那一帧。调整腰（j_kosi / n_hara）的位置，让重心回到两脚之间¦Click to go there. Move the hips (j_kosi / n_hara) so the centre comes back between the feet"

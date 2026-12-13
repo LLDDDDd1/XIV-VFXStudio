@@ -99,49 +99,58 @@ internal static unsafe class Style {
         style.ScaleAllSizes( scale );
     }
 
-    /// <summary>Flat greys in the manner of Blender, one accent, tighter rows.</summary>
+    /// <summary>Adobe After Effects Spectrum Dark palette: pure neutral graphite surfaces, 2px dark gutters, Spectrum Blue focus.</summary>
     private static void Docked( ImGuiStylePtr style ) {
         style.WindowRounding = style.ChildRounding = 0;
-        style.FrameRounding = style.GrabRounding = style.TabRounding = 4;
+        style.FrameRounding = style.GrabRounding = 4;
+        style.TabRounding = 3;
         style.PopupRounding = style.ScrollbarRounding = 5;
         style.WindowPadding = new Vector2( 8, 7 );
         style.FramePadding = new Vector2( 7, 3 );
         style.ItemSpacing = new Vector2( 6, 4 );
         style.ItemInnerSpacing = new Vector2( 6, 4 );
         style.IndentSpacing = 16;
-        style.ScrollbarSize = 11;
-        style.GrabMinSize = 9;
-        style.WindowBorderSize = style.FrameBorderSize = style.TabBorderSize = 0;
+        style.ScrollbarSize = 10;
+        style.GrabMinSize = 10;
+        style.WindowBorderSize = 0;
+        style.FrameBorderSize = 1;
+        style.TabBorderSize = 0;
         style.PopupBorderSize = 1;
         style.DockingSeparatorSize = 2;
-        style.TabBarOverlineSize = 0;
+        style.TabBarOverlineSize = 2;
 
-        static Vector4 Grey( float v, float a = 1 ) => new( v, v, v * 1.02f, a );
+        static Vector4 Neutral( float v, float a = 1 ) => new( v, v, v, a );
         var accent = Gui.Accent;
-        var bright = new Vector4( 0.36f, 0.55f, 0.82f, 1 );
+        var activeBlue = Gui.AeBlueActive;
+        var scrubBlue = Gui.AeScrubBlue;
         void Set( Vector4 color, params ImGuiCol[] parts ) { foreach( var part in parts ) ImGui.GetStyle().Colors[( int )part] = color; }
-        Set( Grey( 0.88f ), ImGuiCol.Text, ImGuiCol.CheckMark );
-        Set( Grey( 0.52f ), ImGuiCol.TextDisabled );
-        Set( Grey( 0.19f ), ImGuiCol.WindowBg );
-        Set( Grey( 0, 0 ), ImGuiCol.ChildBg );
-        Set( Grey( 0.23f, 0.99f ), ImGuiCol.PopupBg ); // lighter than the fields (0.13), so sliders and boxes in menus show
-        Set( Grey( 0.10f ), ImGuiCol.MenuBarBg, ImGuiCol.TitleBg, ImGuiCol.TitleBgActive, ImGuiCol.TitleBgCollapsed, ImGuiCol.DockingEmptyBg, ImGuiCol.Separator );
-        Set( Grey( 0.30f, 0.6f ), ImGuiCol.Border );
-        Set( Grey( 0.13f ), ImGuiCol.FrameBg );
-        Set( Grey( 0.17f ), ImGuiCol.FrameBgHovered );
-        Set( Grey( 0.21f ), ImGuiCol.FrameBgActive );
-        Set( Grey( 0.30f ), ImGuiCol.Button );
-        Set( Grey( 0.37f ), ImGuiCol.ButtonHovered );
-        Set( accent, ImGuiCol.ButtonActive, ImGuiCol.SliderGrab, ImGuiCol.TextSelectedBg, ImGuiCol.HeaderActive, ImGuiCol.DockingPreview );
-        Set( bright, ImGuiCol.SliderGrabActive, ImGuiCol.SeparatorHovered, ImGuiCol.SeparatorActive, ImGuiCol.ResizeGripActive, ImGuiCol.NavCursor );
-        Set( new Vector4( 0.24f, 0.33f, 0.46f, 1 ), ImGuiCol.Header );
-        Set( Grey( 0.28f ), ImGuiCol.HeaderHovered );
-        Set( Grey( 0.10f ), ImGuiCol.Tab, ImGuiCol.TabDimmed );
-        Set( Grey( 0.26f ), ImGuiCol.TabHovered );
-        Set( Grey( 0.19f ), ImGuiCol.TabSelected, ImGuiCol.TabDimmedSelected );
-        Set( Grey( 0, 0 ), ImGuiCol.ScrollbarBg, ImGuiCol.ResizeGrip );
-        Set( Grey( 0.32f ), ImGuiCol.ScrollbarGrab );
-        Set( Grey( 0.40f ), ImGuiCol.ScrollbarGrabHovered, ImGuiCol.ScrollbarGrabActive );
-        Set( Grey( 0.14f ), ImGuiCol.TableHeaderBg );
+
+        Set( Neutral( 0.937f ), ImGuiCol.Text );
+        Set( Neutral( 0.557f ), ImGuiCol.TextDisabled );
+        Set( scrubBlue, ImGuiCol.CheckMark );
+        Set( Gui.AePanelBg, ImGuiCol.WindowBg );
+        Set( Neutral( 0, 0 ), ImGuiCol.ChildBg );
+        Set( new Vector4( 0.149f, 0.149f, 0.149f, 0.99f ), ImGuiCol.PopupBg );
+        Set( Gui.AeTopbarBg, ImGuiCol.MenuBarBg, ImGuiCol.TitleBg, ImGuiCol.TitleBgActive, ImGuiCol.TitleBgCollapsed, ImGuiCol.Tab, ImGuiCol.TabDimmed, ImGuiCol.TableHeaderBg );
+        Set( Gui.AeGutter, ImGuiCol.DockingEmptyBg, ImGuiCol.Separator );
+        Set( new Vector4( 0.231f, 0.231f, 0.231f, 0.85f ), ImGuiCol.Border );
+        Set( Gui.AeViewportBg, ImGuiCol.FrameBg );
+        Set( Neutral( 0.125f ), ImGuiCol.FrameBgHovered );
+        Set( Neutral( 0.165f ), ImGuiCol.FrameBgActive );
+        Set( Gui.AeInputBg, ImGuiCol.Button );
+        Set( Neutral( 0.255f ), ImGuiCol.ButtonHovered );
+        Set( accent, ImGuiCol.ButtonActive, ImGuiCol.HeaderActive, ImGuiCol.DockingPreview );
+        Set( activeBlue, ImGuiCol.SliderGrab, ImGuiCol.TabSelectedOverline, ImGuiCol.NavCursor, ImGuiCol.SeparatorHovered, ImGuiCol.SeparatorActive, ImGuiCol.ResizeGripActive );
+        Set( scrubBlue, ImGuiCol.SliderGrabActive );
+        Set( new Vector4( 0.078f, 0.451f, 0.902f, 0.35f ), ImGuiCol.TextSelectedBg );
+        Set( Gui.AeSelectedBg, ImGuiCol.Header );
+        Set( Gui.AeCardBg, ImGuiCol.HeaderHovered );
+        Set( new Vector4( 0.19f, 0.19f, 0.19f, 1 ), ImGuiCol.TabHovered );
+        Set( Gui.AePanelBg, ImGuiCol.TabSelected, ImGuiCol.TabDimmedSelected );
+        Set( new Vector4( 0.149f, 0.502f, 0.922f, 0.45f ), ImGuiCol.TabDimmedSelectedOverline );
+        Set( Neutral( 0, 0 ), ImGuiCol.ScrollbarBg, ImGuiCol.ResizeGrip );
+        Set( Neutral( 0.28f ), ImGuiCol.ScrollbarGrab );
+        Set( Neutral( 0.38f ), ImGuiCol.ScrollbarGrabHovered, ImGuiCol.ScrollbarGrabActive );
+        Set( new Vector4( 1, 1, 1, 0.025f ), ImGuiCol.TableRowBgAlt );
     }
 }

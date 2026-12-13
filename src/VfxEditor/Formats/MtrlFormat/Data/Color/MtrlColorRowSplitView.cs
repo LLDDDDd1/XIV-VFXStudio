@@ -8,6 +8,7 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
 
         protected override void DrawLeftColumn() {
             if( Selected != null && !Items.Contains( Selected ) ) Selected = null;
+            if( Selected == null && Items.Count > 0 ) Selected = Items[0];
             for( var idx = 0; idx < Items.Count; idx++ ) {
                 using var _ = ImRaii.PushId( idx );
                 if( Items[idx].DrawLeftItem( idx, Selected == Items[idx] ) ) Selected = Items[idx];

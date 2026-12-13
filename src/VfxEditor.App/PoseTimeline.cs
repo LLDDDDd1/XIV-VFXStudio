@@ -108,7 +108,7 @@ internal sealed partial class PoseTimeline( PoseWindow studio ) {
             ImGui.EndPopup();
         }
         draw.AddRectFilled( rulerAt, rulerAt + new Vector2( width, rulerHeight ), 0xFF262626 );
-        var step = new[] { 1, 2, 5, 10, 15, 30, 60, 120, 300 }.First( n => n * Zoom >= 42 * s );
+        var step = new[] { 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 3000 }.FirstOrDefault( n => n * Zoom >= 42 * s, 3000 );
         for( var f = Math.Max( 0, ( int )MathF.Ceiling( First / step ) * step ); f <= First + width / Zoom; f += step ) {
             var x = X( f, rulerAt.X );
             draw.AddLine( new Vector2( x, rulerAt.Y + rulerHeight * 0.55f ), new Vector2( x, rulerAt.Y + rulerHeight ), 0xFF808080 );
@@ -301,7 +301,7 @@ internal sealed partial class PoseTimeline( PoseWindow studio ) {
         }
         if( hovered && ImGui.GetIO().MouseWheel != 0 && ( ImGui.GetIO().KeyCtrl || ImGui.GetIO().KeyAlt ) ) {
             var at = ( mouse.X - area.X ) / Zoom + First;
-            Zoom = Math.Clamp( Zoom * MathF.Pow( 1.2f, ImGui.GetIO().MouseWheel ), 1.5f, 60 );
+            Zoom = Math.Clamp( Zoom * MathF.Pow( 1.2f, ImGui.GetIO().MouseWheel ), 0.25f, 60 );
             First = Math.Max( -2, at - ( mouse.X - area.X ) / Zoom );
         }
         if( hovered && ImGui.GetIO().MouseWheel != 0 && ImGui.GetIO().KeyShift ) First = Math.Max( -2, First - ImGui.GetIO().MouseWheel * 30 / Zoom * 3 );
@@ -464,7 +464,7 @@ internal sealed partial class PoseTimeline( PoseWindow studio ) {
             if( Gui.Checkbox( "按角度数值插值（可转超过 180°）¦Turn by numbers (spins past 180°)", ref euler ) ) { PoseLayer.EulerTurns = euler; PoseLayer.Touch(); }
             Tip( "关：旋转走最短路径（四元数），不会万向锁或绕远路，推荐。\n开：按角度数字过渡，0° 到 360° 会转一整圈，用于旋转超过 180° 的动作。¦Off: turns take the shortest way (quaternions), no gimbal flips; best for most.\nOn: turns follow the numbers, so 0° to 360° spins a whole turn." );
             ImGui.SetNextItemWidth( 180 * s );
-            Gui.SliderFloat( "横向缩放¦Zoom", ref Zoom, 1.5f, 60, "%.0f" );
+            Gui.SliderFloat( "横向缩放¦Zoom", ref Zoom, 0.25f, 60, "%.2f" );
             ImGui.EndPopup();
         }
         ImGui.SameLine();
@@ -488,7 +488,37 @@ internal sealed partial class PoseTimeline( PoseWindow studio ) {
         // Auto key, as the record button beside Blender's play controls (the same switch as in the studio)
         if( Modern.Icon( studio.AutoKey ? FontAwesomeIcon.Circle : FontAwesomeIcon.DotCircle, studio.AutoKey ? "自动关键帧：开（改动记在当前帧）¦Auto key: on (changes are keyed at this frame)" : "自动关键帧：关¦Auto key: off", "autokey", studio.AutoKey ? Playback.RecordColorV : Modern.Grey ) ) studio.AutoKey = !studio.AutoKey;
         ImGui.SameLine();
-        Modern.Chip( $"第 {Frame} 帧 / {Playback.Host?.Length ?? 0}¦Frame {Frame} / {Playback.Host?.Length ?? 0}", Modern.Grey, FontAwesomeIcon.Clock );
+        var capNow = Playback.Host?.Length ?? 300;
+        var isCustomCap = Playback.Host?.HasCustomLength == true;
+        if( Modern.ChipButton( "##poseFrameCap", $"第 {Frame} 帧 / {capNow}¦Frame {Frame} / {capNow}", isCustomCap ? Modern.Blue : Modern.Grey, FontAwesomeIcon.Clock ) ) ImGui.OpenPopup( "##poseFrameCapPop" );
+        Tip( "点击调整当前帧与时间轴播放上限（可设 10–30000 帧）¦Click to jump to a frame or change timeline max length (10–30000)" );
+        if( ImGui.BeginPopup( "##poseFrameCapPop" ) ) {
+            Gui.TextDisabled( "时间轴帧数与播放上限¦Frame & Playback Limit" );
+            ImGui.Separator();
+            var cur = Frame;
+            ImGui.SetNextItemWidth( 150 * s );
+            if( ImGui.InputInt( Gui.T( "当前帧¦Current frame" ) + "##jumpFrame", ref cur, 1, 10 ) ) Seek( Math.Clamp( cur, 0, Math.Max( 1, capNow ) ) );
+            var cap = capNow;
+            ImGui.SetNextItemWidth( 150 * s );
+            if( ImGui.InputInt( Gui.T( "播放上限 (帧)¦Max frames" ) + "##maxFrames", ref cap, 30, 100 ) ) {
+                Playback.Host?.SetLength( Math.Clamp( cap, 10, 30000 ) );
+            }
+            ImGui.Spacing();
+            Gui.TextDisabled( "快捷上限¦Quick presets" );
+            var presets = new[] { 60, 120, 180, 300, 600, 1200, 2400 };
+            for( var i = 0; i < presets.Length; i++ ) {
+                if( i > 0 ) ImGui.SameLine( 0, 4 * s );
+                if( ImGui.SmallButton( $"{presets[i]}##cap{presets[i]}" ) ) Playback.Host?.SetLength( presets[i] );
+            }
+            ImGui.Spacing();
+            var lastKey = PoseLayer.Bones.Values.SelectMany( k => k ).Select( k => k.Frame ).DefaultIfEmpty( 0 ).Max();
+            if( ImGui.SmallButton( Gui.T( $"对齐最后关键帧 ({Math.Max( 30, lastKey + 10 )})¦Fit last key ({Math.Max( 30, lastKey + 10 )})" ) ) ) {
+                Playback.Host?.SetLength( Math.Clamp( Math.Max( 30, lastKey + 10 ), 10, 30000 ) );
+            }
+            ImGui.SameLine( 0, 6 * s );
+            if( ImGui.SmallButton( Gui.T( "恢复自动¦Reset auto" ) ) ) Playback.Host?.SetLength( null );
+            ImGui.EndPopup();
+        }
         ImGui.SameLine();
         studio.LayerChip();
         if( Playback.Host is { } speedHost ) {

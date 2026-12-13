@@ -332,7 +332,7 @@ internal sealed class LayerView( EffectSelection selection ) {
 
         Header( file, rows );
 
-        var head = 300 * scale;
+        var head = MathF.Min( 380 * scale, MathF.Max( 300 * scale, ImGui.GetContentRegionAvail().X * 0.32f ) );
         var ruler = ImGui.GetFrameHeight();
         var line = ImGui.GetFrameHeight();
         var corner = ImGui.GetCursorScreenPos();
@@ -346,7 +346,8 @@ internal sealed class LayerView( EffectSelection selection ) {
         ImGui.InvisibleButton( "##ruler", new Vector2( size.X, ruler ), ImGuiButtonFlags.MouseButtonLeft );
         var overRuler = ImGui.IsItemHovered();
         if( ImGui.IsItemActive() ) Playback.Host?.Seek( Math.Max( 0, ( int )MathF.Round( FrameAt( io.MousePos.X ) ) ) );
-        draw.AddRectFilled( corner, corner + new Vector2( size.X, ruler ), Playback.AutoKey ? 0xFF20203C : 0xFF181818 ); // dark red while recording
+        draw.AddRectFilled( corner, corner + new Vector2( size.X, ruler ), Playback.AutoKey ? 0xFF281C24 : 0xFF1D1D1D ); // AE topbar graphite / dark red while recording
+        draw.AddLine( corner + new Vector2( 0, ruler - 1 ), corner + new Vector2( size.X, ruler - 1 ), 0xFF343434 );
         var step = Playback.RulerStep( PixelsPerFrame );
         // Small ticks between the numbered ones: every frame when there is room, else a fifth or a half of a step
         var minor = PixelsPerFrame >= 6 ? 1 : new[] { step / 5, step / 3, step / 2 }.FirstOrDefault( m => m >= 1 && step % m == 0 && m * PixelsPerFrame >= 6 );
@@ -354,20 +355,20 @@ internal sealed class LayerView( EffectSelection selection ) {
         if( minor > 0 && minor < step )
             for( var f = ( int )MathF.Floor( FirstFrame / minor ) * minor; X( f ) < corner.X + size.X; f += minor ) {
                 if( f % step == 0 ) continue;
-                var tall = step % 2 == 0 && f % ( step / 2 ) == 0 && step / 2 > minor; // the half-way tick a little longer
-                draw.AddLine( new Vector2( X( f ), corner.Y + ruler * ( tall ? 0.62f : 0.76f ) ), new Vector2( X( f ), corner.Y + ruler ), tall ? 0xFF5A5A5A : 0xFF464646 );
+                var tall = step % 2 == 0 && f % ( step / 2 ) == 0 && step / 2 > minor;
+                draw.AddLine( new Vector2( X( f ), corner.Y + ruler * ( tall ? 0.62f : 0.76f ) ), new Vector2( X( f ), corner.Y + ruler ), tall ? 0xFF555555 : 0xFF3E3E3E );
             }
         for( var f = ( int )MathF.Floor( FirstFrame / step ) * step; X( f ) < corner.X + size.X; f += step ) {
-            draw.AddLine( new Vector2( X( f ), corner.Y + ruler * 0.45f ), new Vector2( X( f ), corner.Y + ruler ), 0xFF808080 );
-            draw.AddText( new Vector2( X( f ) + 3, corner.Y + 1 ), 0xFFA0A0A0, Playback.Tick( f ) );
+            draw.AddLine( new Vector2( X( f ), corner.Y + ruler * 0.45f ), new Vector2( X( f ), corner.Y + ruler ), 0xFF707070 );
+            draw.AddText( new Vector2( X( f ) + 3, corner.Y + 1 ), 0xFF989898, Playback.Tick( f ) );
         }
         if( WorkStart != null || WorkEnd != null ) {
             var w0 = X( WorkStart ?? 0 );
             var w1 = X( WorkEnd ?? length );
-            draw.AddRectFilled( new Vector2( w0, corner.Y + ruler * 0.62f ), new Vector2( w1, corner.Y + ruler ), 0x90D0A040 );
+            draw.AddRectFilled( new Vector2( w0, corner.Y + ruler * 0.68f ), new Vector2( w1, corner.Y + ruler ), 0xB0EB8026 );
         }
         draw.PopClipRect();
-        draw.AddText( new Vector2( corner.X + 6, corner.Y + 2 ), 0xFF808080, Gui.T( OnlyAnimated ? "只显示有动画的属性（U）¦Animated properties only (U)" : "图层¦Layers" ) );
+        draw.AddText( new Vector2( corner.X + 8, corner.Y + 2 ), 0xFF909090, Gui.T( OnlyAnimated ? "只显示有动画的属性 (U)¦Animated only (U)" : "👁 ● 🔒   AE 图层 / 绑定与属性¦AE Layers & Properties" ) );
 
         // The rows, scrolling under the ruler
         ImGui.BeginChild( "##rows", new Vector2( size.X, 0 ), ImGuiChildFlags.None, ImGuiWindowFlags.NoScrollWithMouse );
@@ -399,22 +400,38 @@ internal sealed class LayerView( EffectSelection selection ) {
 
             var a = new Vector2( corner.X, y );
             var chosen = row.Node != null && selection.Has( row.Node ) && row.Curve == null && row.Unset == null && !row.Heading;
-            uint background = isJump ? 0xFF564024 : row.Heading ? ( row.Bold ? 0xFF30323A : 0xFF2A2A2A ) : chosen || row.Curve != null && row.Curve == PickedRow ? 0xFF4A3A28 : r % 2 == 0 ? 0xFF222222 : 0xFF262626;
+            // AE Dark row palette (ABGR): Selected #1F3B5C, Bold heading #1D1D1D, alternating #212121 / #252525
+            uint background = isJump ? 0xFF5C421F : row.Heading ? ( row.Bold ? 0xFF1D1D1D : 0xFF282828 ) : chosen || row.Curve != null && row.Curve == PickedRow ? 0xFF5C3B1F : r % 2 == 0 ? 0xFF212121 : 0xFF252525;
             rowsDraw.AddRectFilled( a, a + new Vector2( size.X, line ), background );
             var shown = row.Owner.Enabled.Value != false || !row.Owner.Enabled.IsAssigned();
             var locked = IsLocked( row );
-            var textColour = shown ? row.Curve != null ? 0xFFB8B8B8 : 0xFFE8E8E8 : 0xFF707070;
+            var textColour = shown ? row.Curve != null ? 0xFFCCCCCC : 0xFFEFEFEF : 0xFF707070;
 
-            // Switches: show, solo, lock (layers only)
+            // Switches: show, solo, lock (layers only) + AE Layer Label Color Square
             var icon = line;
             if( row.Layer != null ) {
                 Switch( rowsDraw, a, 0, FontAwesomeIcon.Eye, shown, 0xFFE0E0E0 );
-                Switch( rowsDraw, a, 1, FontAwesomeIcon.DotCircle, AvfxRuntime.Soloed.Contains( row.Layer ), 0xFF40C0FF );
+                Switch( rowsDraw, a, 1, FontAwesomeIcon.DotCircle, AvfxRuntime.Soloed.Contains( row.Layer ), 0xFFF59C4B );
                 Switch( rowsDraw, a, 2, FontAwesomeIcon.Lock, locked, 0xFFE0E0E0 );
             }
             var indent = a.X + icon * 3 + 6 + row.Depth * 14 * scale;
-            if( row.Opens != null ) rowsDraw.AddText( new Vector2( indent, y + 2 ), 0xFFB0B0B0, ( Open.Contains( row.Opens ) ? FontAwesomeIcon.CaretDown : FontAwesomeIcon.CaretRight ).ToIconString() );
-            var labelAt = new Vector2( indent + 14 * scale, y + ( line - ImGui.GetTextLineHeight() ) / 2 );
+            if( row.Opens != null ) rowsDraw.AddText( new Vector2( indent, y + 2 ), 0xFFA0A0A0, ( Open.Contains( row.Opens ) ? FontAwesomeIcon.CaretDown : FontAwesomeIcon.CaretRight ).ToIconString() );
+            var labelX = indent + 14 * scale;
+            // Draw AE colored layer label square for Node rows (Emitter=amber, Particle=cyan, Effector=orchid, Timeline=lavender)
+            if( row.Node != null && row.Curve == null && row.Unset == null && !row.Heading ) {
+                var sqCol = row.Node switch {
+                    AvfxEmitter => 0xFF5A9FE0u,   // #E09F5A AE Sandstone
+                    AvfxParticle => 0xFFE8A84Fu,  // #4FA8E8 AE Aqua
+                    AvfxEffector => 0xFFCE6BC7u,  // #C76BCE AE Orchid
+                    AvfxTimeline => 0xFFE88C8Fu,  // #8F8CE8 AE Lavender
+                    _ => 0xFF7EB338u,             // #38B37E AE Seafoam
+                };
+                var sqSize = 8 * scale;
+                var sqPos = new Vector2( labelX, y + ( line - sqSize ) / 2 );
+                rowsDraw.AddRectFilled( sqPos, sqPos + new Vector2( sqSize, sqSize ), shown ? sqCol : 0xFF505050, 2 );
+                labelX += sqSize + 5 * scale;
+            }
+            var labelAt = new Vector2( labelX, y + ( line - ImGui.GetTextLineHeight() ) / 2 );
             rowsDraw.PushClipRect( a, new Vector2( a.X + head - 4, y + line ), true );
             if( row.Curve != null ) {
                 // The value now, as After Effects shows it beside the property
@@ -467,11 +484,25 @@ internal sealed class LayerView( EffectSelection selection ) {
                 if( hovered && Doing == Drag.None ) Gui.SetTooltip( "单击开始给这个属性 K 帧（在开头加一个不改变效果的关键帧）¦Click to start keying this property (a key at the start that changes nothing)" );
             }
             else if( row.Bold ) {
-                rowsDraw.AddText( labelAt, 0xFFD0E4FF, row.Label );
-                rowsDraw.AddText( labelAt + new Vector2( 0.7f, 0 ), 0xFFD0E4FF, row.Label );
+                rowsDraw.AddText( labelAt, 0xFFF59C4B, row.Label );
+                rowsDraw.AddText( labelAt + new Vector2( 0.7f, 0 ), 0xFFF59C4B, row.Label );
             }
-            else rowsDraw.AddText( labelAt, row.Heading ? 0xFFA0C8FF : textColour, row.Label );
+            else {
+                rowsDraw.AddText( labelAt, row.Heading ? 0xFFE8A84F : textColour, row.Label );
+                // Show AE-style Parent / Binder link tag on right side of layer column
+                if( row.Layer is { BinderSelect.Selected: { } binder } ) {
+                    var bTag = EffectSelection.NameOf( binder );
+                    var bw = ImGui.CalcTextSize( bTag ).X;
+                    var bx = a.X + head - bw - 10 * scale;
+                    if( bx > labelAt.X + ImGui.CalcTextSize( row.Label ).X + 12 * scale ) {
+                        rowsDraw.AddRectFilled( new Vector2( bx - 4, y + 2 ), new Vector2( bx + bw + 4, y + line - 2 ), 0xFF161616, 3 );
+                        rowsDraw.AddText( new Vector2( bx, labelAt.Y ), 0xFF7EB338, bTag );
+                    }
+                }
+            }
             rowsDraw.PopClipRect();
+            // Vertical splitter between layer columns and track area
+            rowsDraw.AddLine( new Vector2( corner.X + head - 1, y ), new Vector2( corner.X + head - 1, y + line ), 0xFF333333 );
 
             // Bars and keyframes
             rowsDraw.PushClipRect( new Vector2( corner.X + head, y ), new Vector2( corner.X + size.X, y + line ), true );
@@ -486,15 +517,17 @@ internal sealed class LayerView( EffectSelection selection ) {
                     else if( Doing == Drag.Start ) start = Math.Clamp( start + moved, 0, end - 1 );
                     else if( Doing == Drag.End ) end = Math.Max( start + 1, end + moved );
                 }
-                var colour = row.Node != null && selection.LabelOf( row.Node ) is var label and not 0 ? label : row.Node is AvfxEffector ? 0xFF4C7A3A : 0xFF8A5A3A;
-                if( !shown ) colour = 0xFF404040;
-                var b0 = new Vector2( X( row.Base + start ), y + 3 );
-                var b1 = new Vector2( X( row.Base + end ), y + line - 3 );
+                // AE pastel-saturated layer duration bars (ABGR): Emitter=Sandstone, Effector=Orchid, Particle=Aqua
+                var colour = row.Node != null && selection.LabelOf( row.Node ) is var label and not 0 ? label : row.Node is AvfxEffector ? 0xDD642E5Eu : 0xDD305B82u;
+                var border = row.Node is AvfxEffector ? 0xFFCE6BC7u : 0xFF5A9FE0u;
+                if( !shown ) { colour = 0xFF3A3A3A; border = 0xFF505050; }
+                var b0 = new Vector2( X( row.Base + start ), y + 2 );
+                var b1 = new Vector2( X( row.Base + end ), y + line - 2 );
                 rowsDraw.AddRectFilled( b0, b1, colour, 3 );
-                if( chosen ) rowsDraw.AddRect( b0, b1, 0xFFFFFFFF, 3, 0, 1.5f );
+                rowsDraw.AddRect( b0, b1, chosen ? 0xFFFFFFFFu : border, 3, 0, chosen ? 1.5f : 1f );
                 if( endless ) rowsDraw.AddText( new Vector2( b1.X - 40, y + 2 ), 0xA0FFFFFF, "→ ∞" );
-                rowsDraw.AddRectFilled( b0, new Vector2( b0.X + 3, b1.Y ), 0x60FFFFFF );
-                if( !endless ) rowsDraw.AddRectFilled( new Vector2( b1.X - 3, b0.Y ), b1, 0x60FFFFFF );
+                rowsDraw.AddRectFilled( b0, new Vector2( b0.X + 3, b1.Y ), 0x70FFFFFF );
+                if( !endless ) rowsDraw.AddRectFilled( new Vector2( b1.X - 3, b0.Y ), b1, 0x70FFFFFF );
                 if( hovered && io.MousePos.X > corner.X + head && !locked ) {
                     if( MathF.Abs( io.MousePos.X - b0.X ) < 5 ) barPart = Drag.Start;
                     else if( !endless && MathF.Abs( io.MousePos.X - b1.X ) < 5 ) barPart = Drag.End;
@@ -584,10 +617,10 @@ internal sealed class LayerView( EffectSelection selection ) {
             rowsDraw.PopClipRect();
         }
 
-        // The time, through every row
+        // The time (AE Classic Spectrum Blue CTI Playhead #2680EB -> ABGR 0xFFEB8026)
         if( Playback.Host is { } host && X( host.Frame ) >= corner.X + head ) {
             var x = X( host.Frame );
-            rowsDraw.AddLine( new Vector2( x, top.Y + ImGui.GetScrollY() - line ), new Vector2( x, MathF.Max( contentBottom, top.Y + ImGui.GetScrollY() + areaHeight ) ), 0xFF3C50E8, 1.5f );
+            rowsDraw.AddLine( new Vector2( x, top.Y + ImGui.GetScrollY() - line ), new Vector2( x, MathF.Max( contentBottom, top.Y + ImGui.GetScrollY() + areaHeight ) ), 0xFFEB8026, 1.75f );
         }
         // The wheel scrolls the rows; with Alt (or over the ruler) it zooms in time
         var overRows = ImGui.IsWindowHovered();
@@ -595,7 +628,7 @@ internal sealed class LayerView( EffectSelection selection ) {
         ImGui.EndChild();
         if( Playback.Host is { } h && X( h.Frame ) >= corner.X + head ) {
             var x = X( h.Frame );
-            draw.AddTriangleFilled( new Vector2( x - 5, corner.Y ), new Vector2( x + 5, corner.Y ), new Vector2( x, corner.Y + ruler * 0.6f ), 0xFF3C50E8 );
+            draw.AddTriangleFilled( new Vector2( x - 6, corner.Y ), new Vector2( x + 6, corner.Y ), new Vector2( x, corner.Y + ruler * 0.65f ), 0xFFEB8026 );
         }
         if( Playback.AutoKey ) draw.AddRect( corner, corner + size, Playback.RecordColor, 0, 0, 2 * scale ); // auto key on: a red frame round it all
         if( ( overRuler || overRows && io.KeyAlt ) && io.MouseWheel != 0 && io.MousePos.X > corner.X + head ) {

@@ -15,7 +15,9 @@ namespace VfxEditor.App;
 /// drag to move; one channel at a time; the pixel under the mouse; saved out as a PNG.
 /// </summary>
 internal sealed unsafe class TexViewer( nint owner ) {
+    public const string Title = "贴图查看¦Texture###TexViewer";
     public bool IsOpen;
+    private int Front;
     private string Path = "", Typed = "", Error = "";
     private TextureDataFile? Data;
     private IDalamudTextureWrap? Wrap;
@@ -29,9 +31,11 @@ internal sealed unsafe class TexViewer( nint owner ) {
     private static readonly string[] Channels = ["RGB", "R", "G", "B", "A"];
 
     /// <summary>A game path (the mod's or Mare file's own first) or a file on disk.</summary>
-    public void Open( string path ) {
+    public void Open( string path, string? displayPath = null ) {
         IsOpen = true;
-        Path = Typed = path.Trim();
+        Front = 3;
+        Path = path.Trim();
+        Typed = string.IsNullOrWhiteSpace( displayPath ) ? Path : displayPath.Trim();
         Error = "";
         Wrap?.Dispose();
         (Wrap, Data, Layer, Fit) = (null, null, 0, true);
@@ -39,7 +43,7 @@ internal sealed unsafe class TexViewer( nint owner ) {
         try {
             var local = File.Exists( Path ) ? Path : EffectMod.Resolve( Path ) ?? GameOverlay.Resolve( Path );
             Data = local != null ? TextureDataFile.LoadFromLocal( local )
-                : Dalamud.GameFileExists( Path ) ? Dalamud.DataManager.GetFile<TextureDataFile>( Path ) : throw new FileNotFoundException( Gui.T( $"找不到贴图：{Path}¦Texture not found: {Path}" ) );
+                : Dalamud.GameFileExists( Path ) ? Dalamud.DataManager.GetFile<TextureDataFile>( Path ) : throw new FileNotFoundException( Gui.T( $"找不到贴图：{Typed}¦Texture not found: {Typed}" ) );
             if( Data is not { ValidFormat: true } ) throw new InvalidDataException( Gui.T( "读不出这张贴图（格式不支持）¦This texture's format cannot be read" ) );
             Remake();
         }
@@ -74,8 +78,9 @@ internal sealed unsafe class TexViewer( nint owner ) {
     public void Draw() {
         if( !IsOpen ) return;
         var s = ImGuiHelpers.GlobalScale;
+        if( Front > 0 ) { Front--; ImGui.SetNextWindowFocus(); }
         ImGui.SetNextWindowSize( new Vector2( 760, 720 ) * s, ImGuiCond.FirstUseEver );
-        if( Gui.Begin( "贴图查看¦Texture###TexViewer", ref IsOpen ) ) {
+        if( Gui.Begin( Title, ref IsOpen ) ) {
             ImGui.SetNextItemWidth( -1 );
             if( Gui.InputTextWithHint( "##texpath", "贴图的游戏路径或文件路径（.tex / .atex），回车打开¦Game path or file of a .tex / .atex, then Enter", ref Typed, 512, ImGuiInputTextFlags.EnterReturnsTrue ) ) Open( Typed );
             if( Error.Length > 0 ) Modern.Hint( FontAwesomeIcon.ExclamationTriangle, Error, Modern.Red );

@@ -388,6 +388,23 @@ namespace VfxEditor.Standalone {
             else if( Tool( icon, text, value ) ) value = !value;
         }
 
-        public static readonly Vector4 Accent = new( 0.28f, 0.45f, 0.70f, 1 );
+        // After Effects Spectrum Dark design tokens (shared across VfxEditor and VfxEditor.App)
+        public static readonly Vector4 Accent = new( 0.078f, 0.451f, 0.902f, 1 );       // #1473E6 AE Spectrum Blue
+        public static readonly Vector4 AeBlueActive = new( 0.149f, 0.502f, 0.922f, 1 ); // #2680EB Active tab / CTI blue
+        public static readonly Vector4 AeScrubBlue = new( 0.294f, 0.612f, 0.961f, 1 );  // #4B9CF5 AE scrubbable value blue
+        public static readonly Vector4 AeCyan = new( 0.310f, 0.659f, 0.910f, 1 );       // #4FA8E8 Particle / Joint IK / Wind
+        public static readonly Vector4 AeGreen = new( 0.220f, 0.702f, 0.494f, 1 );      // #38B37E Rigid body / Play / Audio
+        public static readonly Vector4 AeAmber = new( 0.878f, 0.624f, 0.353f, 1 );      // #E09F5A Emitter / Right bone / Warn
+        public static readonly Vector4 AeRed = new( 0.890f, 0.282f, 0.314f, 1 );        // #E34850 Auto-key / Pin / Record
+        public static readonly Vector4 AeLavender = new( 0.561f, 0.549f, 0.910f, 1 );   // #8F8CE8 Timeline / Scheduler / SKLB
+        public static readonly Vector4 AeOrchid = new( 0.780f, 0.420f, 0.808f, 1 );     // #C76BCE Effector / Shader / ULD
+        public static readonly Vector4 AeViewportBg = new( 0.086f, 0.086f, 0.086f, 1 ); // #161616 Pure deep charcoal
+        public static readonly Vector4 AeTopbarBg = new( 0.114f, 0.114f, 0.114f, 1 );   // #1D1D1D Topbar / tab well
+        public static readonly Vector4 AePanelBg = new( 0.137f, 0.137f, 0.137f, 1 );    // #232323 Standard AE panel graphite
+        public static readonly Vector4 AeCardBg = new( 0.169f, 0.169f, 0.169f, 1 );     // #2B2B2B Section card
+        public static readonly Vector4 AeInputBg = new( 0.200f, 0.200f, 0.200f, 1 );    // #333333 Neutral button
+        public static readonly Vector4 AeSelectedBg = new( 0.122f, 0.231f, 0.361f, 1 ); // #1F3B5C Selected row
+        public static readonly Vector4 AeGutter = new( 0.078f, 0.078f, 0.078f, 1 );     // #141414 Panel seam
+        public static readonly Vector4 AeBorder = new( 0.231f, 0.231f, 0.231f, 1 );     // #3B3B3B Control border
     }
 }

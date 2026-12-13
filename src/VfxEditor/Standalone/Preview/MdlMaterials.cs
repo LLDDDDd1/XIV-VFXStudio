@@ -43,6 +43,19 @@ namespace VfxEditor.Standalone.Preview {
         private static IEnumerable<string> Places( string material, string model ) {
             var file = material.TrimStart( '/' );
             if( file.Contains( '/' ) ) { yield return file; yield break; } // a full game path (scenery)
+            // First check the currently loaded mod for any matching .mtrl (handles custom variants like v0002 or option-scoped materials).
+            if( Core.EffectMod.Current is { } mod ) {
+                var modelNorm = ( model ?? "" ).Replace( '\\', '/' );
+                var modelRoot = modelNorm.Contains( "/model/" ) ? modelNorm[..modelNorm.IndexOf( "/model/", StringComparison.OrdinalIgnoreCase )] : "";
+                var suffix = "/" + file;
+                var modMatches = mod.Entries
+                    .Where( e => e.GamePath.EndsWith( suffix, StringComparison.OrdinalIgnoreCase ) || e.GamePath.Equals( file, StringComparison.OrdinalIgnoreCase ) )
+                    .OrderByDescending( e => modelRoot.Length > 0 && e.GamePath.StartsWith( modelRoot, StringComparison.OrdinalIgnoreCase ) )
+                    .ThenByDescending( e => e.Default )
+                    .Select( e => e.GamePath )
+                    .Distinct( StringComparer.OrdinalIgnoreCase );
+                foreach( var mp in modMatches ) yield return mp;
+            }
             // Beside a model on disk, or in a "material" folder next to it
             if( File.Exists( model ) ) {
                 var dir = Path.GetDirectoryName( model ) ?? "";
@@ -89,6 +102,7 @@ namespace VfxEditor.Standalone.Preview {
 
         private static byte[] Read( string path ) {
             if( File.Exists( path ) ) return File.ReadAllBytes( path );
+            if( Core.EffectMod.Resolve( path ) is { } modLocal ) return File.ReadAllBytes( modLocal );
             if( Core.GameOverlay.Resolve( path ) is { } local ) return File.ReadAllBytes( local );
             if( path.Contains( ':' ) || !Dalamud.GameFileExists( path ) ) return null;
             return Dalamud.DataManager.GetFile( path )?.Data;
@@ -153,7 +167,11 @@ namespace VfxEditor.Standalone.Preview {
             try {
                 if( textures.FirstOrDefault( t => t.EndsWith( "_id.tex", StringComparison.OrdinalIgnoreCase ) ) is not { } idPath ) return null;
                 if( TableOf( data ) is not { } table ) return null;
-                var hash = Convert.ToHexString( System.Security.Cryptography.SHA1.HashData( [.. data, .. Encoding.UTF8.GetBytes( idPath + "|" + basePath ), .. Encoding.UTF8.GetBytes( "v2" )] ) )[..20];
+                var idLocal = Core.EffectMod.Resolve( idPath ) ?? Core.GameOverlay.Resolve( idPath );
+                var baseLocal = basePath != null ? ( Core.EffectMod.Resolve( basePath ) ?? Core.GameOverlay.Resolve( basePath ) ) : null;
+                static string Stamp( string p ) => p != null && File.Exists( p ) ? $"{p}:{new FileInfo( p ).Length}:{File.GetLastWriteTimeUtc( p ).Ticks}" : "";
+                var hashKey = $"{idPath}|{basePath}|{Stamp( idLocal )}|{Stamp( baseLocal )}|v3";
+                var hash = Convert.ToHexString( System.Security.Cryptography.SHA1.HashData( [.. data, .. Encoding.UTF8.GetBytes( hashKey )] ) )[..20];
                 var gamePath = $"vfxstudio/baked/{hash}.tex";
                 var folder = Path.Combine( Environment.GetFolderPath( Environment.SpecialFolder.LocalApplicationData ), "VfxEditorStandalone", "Baked" );
                 var local = Path.Combine( folder, hash + ".tex" );
@@ -199,7 +217,7 @@ namespace VfxEditor.Standalone.Preview {
         private static float Linear( byte value ) => value / 255f * ( value / 255f );
 
         private static Formats.TextureFormat.TextureDataFile Load( string gamePath ) {
-            var local = Core.GameOverlay.Resolve( gamePath );
+            var local = Core.EffectMod.Resolve( gamePath ) ?? Core.GameOverlay.Resolve( gamePath );
             var file = local != null ? Formats.TextureFormat.TextureDataFile.LoadFromLocal( local )
                 : Dalamud.GameFileExists( gamePath ) ? Dalamud.DataManager.GetFile<Formats.TextureFormat.TextureDataFile>( gamePath ) : null;
             return file is { ValidFormat: true } ? file : null;

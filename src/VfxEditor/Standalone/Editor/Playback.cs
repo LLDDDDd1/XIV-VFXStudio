@@ -14,6 +14,10 @@ namespace VfxEditor.Standalone {
         bool Loop { get; set; }
         /// <summary>How fast it plays: 1 is the game's speed.</summary>
         float Speed { get => 1; set { } }
+        /// <summary>True when the user has manually overridden the timeline playback upper limit.</summary>
+        bool HasCustomLength => false;
+        /// <summary>Sets the playback upper limit (in frames), or pass null / <= 0 to restore automatic length.</summary>
+        void SetLength( int? frames ) { }
         void Seek( int frame );
         /// <summary>Frames a node has been there for, or null when it is not there now.</summary>
         float? AgeOf( AvfxNode node );

@@ -10,12 +10,15 @@ namespace VfxEditor.App;
 /// actions, so what can be done is plain to see.
 /// </summary>
 internal static class Modern {
-    public static readonly Vector4 Blue = new( 0.27f, 0.52f, 0.93f, 1 );
-    public static readonly Vector4 Green = new( 0.22f, 0.68f, 0.42f, 1 );
-    public static readonly Vector4 Amber = new( 0.93f, 0.66f, 0.20f, 1 );
-    public static readonly Vector4 Red = new( 0.88f, 0.32f, 0.30f, 1 );
-    public static readonly Vector4 Grey = new( 0.45f, 0.47f, 0.52f, 1 );
-    public static readonly Vector4 Purple = new( 0.62f, 0.45f, 0.92f, 1 );
+    public static readonly Vector4 Blue = Gui.Accent;
+    public static readonly Vector4 ScrubBlue = Gui.AeScrubBlue;
+    public static readonly Vector4 Cyan = Gui.AeCyan;
+    public static readonly Vector4 Green = Gui.AeGreen;
+    public static readonly Vector4 Amber = Gui.AeAmber;
+    public static readonly Vector4 Red = Gui.AeRed;
+    public static readonly Vector4 Grey = new( 0.557f, 0.557f, 0.557f, 1 );
+    public static readonly Vector4 Purple = Gui.AeLavender;
+    public static readonly Vector4 Orchid = Gui.AeOrchid;
 
     private static float S => ImGuiHelpers.GlobalScale;
 
@@ -95,6 +98,23 @@ internal static class Modern {
         draw.AddRect( at, at + size, ImGui.GetColorU32( new Vector4( colour.X, colour.Y, colour.Z, 0.6f ) ), size.Y / 2 );
         draw.AddText( at + new Vector2( 7, 2 ) * S, ImGui.GetColorU32( Mix( colour, 1.3f ) with { W = 1 } ), words );
         ImGui.Dummy( size );
+    }
+
+    /// <summary>An interactive rounded pill button with hover feedback (same look as Chip).</summary>
+    public static bool ChipButton( string id, string text, Vector4 colour, FontAwesomeIcon? icon = null ) {
+        var words = ( icon is { } i ? i.ToIconString() + " " : "" ) + Gui.T( text );
+        var size = ImGui.CalcTextSize( words ) + new Vector2( 16, 4 ) * S;
+        var at = ImGui.GetCursorScreenPos();
+        var hit = ImGui.InvisibleButton( id, size );
+        var hovered = ImGui.IsItemHovered();
+        var active = ImGui.IsItemActive();
+        var draw = ImGui.GetWindowDrawList();
+        var fillAlpha = active ? 0.42f : hovered ? 0.34f : 0.22f;
+        var edgeAlpha = active || hovered ? 0.90f : 0.60f;
+        draw.AddRectFilled( at, at + size, ImGui.GetColorU32( new Vector4( colour.X, colour.Y, colour.Z, fillAlpha ) ), size.Y / 2 );
+        draw.AddRect( at, at + size, ImGui.GetColorU32( new Vector4( colour.X, colour.Y, colour.Z, edgeAlpha ) ), size.Y / 2 );
+        draw.AddText( at + new Vector2( 8, 2 ) * S, ImGui.GetColorU32( Mix( colour, hovered ? 1.55f : 1.3f ) with { W = 1 } ), words );
+        return hit;
     }
 
     /// <summary>A rounded panel; the body is drawn inside it. Height 0 grows with the content.</summary>

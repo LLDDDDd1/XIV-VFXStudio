@@ -21,6 +21,7 @@ namespace VfxEditor.Standalone.Core {
             Current = mod;
             if( mod != null ) Cache = Path.Combine( Plugin.Configuration.WriteLocation, "mods", Hash( Path.GetFullPath( path ) + File.GetLastWriteTimeUtc( path ).Ticks ) );
             ForgetTextures();
+            Preview.MdlMaterials.Forget();
         }
 
         /// <summary>Decoded textures are cached by game path; what stands behind a path may have changed.</summary>

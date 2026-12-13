@@ -123,7 +123,10 @@ internal sealed partial class PoseWindow {
             if( !Timeline.IsOpen ) Timeline.IsOpen = true;
             var length = Playback.Host?.Length ?? 0;
             var tooLong = length > 0 && Frame + frames > length;
-            if( tooLong ) Standalone.Editor.PapMotionPanel.BlankFrames = Frame + frames;
+            if( tooLong ) {
+                Standalone.Editor.PapMotionPanel.BlankFrames = Frame + frames;
+                Playback.Host?.SetLength( Math.Clamp( Frame + frames, 10, 30000 ) );
+            }
             Say( $"已导入 {Path.GetFileName( path )}：{bones.Count} 根骨骼，{frames} 帧{( reduced > 0 ? $"，精简掉 {reduced} 个关键帧" : "" )}"
                 + ( tooLong ? $"。动作比现在的动画长（{Frame + frames} 帧 > {length} 帧），超出的部分播不出来：在编辑器的动作面板点“新建空白动作”（帧数已填好 {Frame + frames}），打开它再写入" : "" )
                 + $"¦Imported {Path.GetFileName( path )}: {bones.Count} bones, {frames} frames{( reduced > 0 ? $", {reduced} keys reduced" : "" )}"

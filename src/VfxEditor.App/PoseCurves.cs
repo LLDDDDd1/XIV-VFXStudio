@@ -128,7 +128,7 @@ internal sealed partial class PoseTimeline {
             draw.AddLine( new Vector2( area.X, y ), new Vector2( area.X + width, y ), MathF.Abs( v ) < step / 2 ? 0x60FFFFFFu : 0x22FFFFFFu );
             draw.AddText( new Vector2( area.X + 4, y - ImGui.GetTextLineHeight() ), 0xFF808080, v.ToString( step < 0.01f ? "0.###" : step < 1 ? "0.##" : "0" ) );
         }
-        var frameStep = new[] { 1, 2, 5, 10, 15, 30, 60, 120, 300 }.First( n => n * Zoom >= 42 * s );
+        var frameStep = new[] { 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 3000 }.FirstOrDefault( n => n * Zoom >= 42 * s, 3000 );
         for( var f = ( int )MathF.Ceiling( First / frameStep ) * frameStep; f <= lastFrame; f += frameStep ) draw.AddLine( new Vector2( Xg( f ), area.Y ), new Vector2( Xg( f ), area.Y + height ), 0x18FFFFFF );
 
         // Curves, points and handles

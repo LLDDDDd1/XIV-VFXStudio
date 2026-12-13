@@ -237,7 +237,7 @@ internal sealed partial class PoseWindow {
         foreach( var track in PoseIk.Tracks.ToList() ) {
             if( PoseIk.Of( track ) is not { } chain ) continue;
             int a = skeleton.IndexOf( chain.Upper ), b = skeleton.IndexOf( chain.Middle ), c = skeleton.IndexOf( chain.End );
-            if( a < 0 || b < 0 || c < 0 || c >= pose.Length ) continue;
+            if( a < 0 || b < 0 || c < 0 || a >= pose.Length || b >= pose.Length || c >= pose.Length ) continue;
             var (target, pole, weight) = PoseIk.At( track, Frame );
             var bend = pole ?? PoseIk.NaturalPole( pose[a].Translation, pose[b].Translation, pose[c].Translation, chain.Leg );
             var faded = weight <= 0 ? 0x60u : 0xFFu;
@@ -307,7 +307,9 @@ internal sealed partial class PoseWindow {
                 if( IkHoveredPole ) {
                     var chain = PoseIk.Of( IkHovered )!;
                     int a = skeleton.IndexOf( chain.Upper ), b = skeleton.IndexOf( chain.Middle ), c = skeleton.IndexOf( chain.End );
-                    from = pole ?? PoseIk.NaturalPole( pose[a].Translation, pose[b].Translation, pose[c].Translation, chain.Leg );
+                    from = pole ?? ( a >= 0 && b >= 0 && c >= 0 && a < pose.Length && b < pose.Length && c < pose.Length
+                        ? PoseIk.NaturalPole( pose[a].Translation, pose[b].Translation, pose[c].Translation, chain.Leg )
+                        : Vector3.Zero );
                 }
                 else from = target ?? Vector3.Zero;
             }

@@ -1,4 +1,5 @@
 using ImGuiHelpers = global::Dalamud.Interface.Utility.ImGuiHelpers;
+using global::Dalamud.Interface;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -35,7 +36,7 @@ internal sealed unsafe class HostUi {
 
     public HostUi( string gamePath, nint hwnd, bool firstRun, PreviewWindow preview, float scale, bool? modern = null ) {
         FirstRun = firstRun;
-        Bench = new( scale, modern ) { Switched = OnSwitch, Restored = OpenPanels, Front = title => Gui.ToFront( title ) };
+        Bench = new( scale, modern ) { Switched = OnSwitch, Restored = OpenPanels, Front = title => Gui.ToFront( title ), OnModeChanged = ApplyModePanels };
         Preview = preview;
         global::VfxEditor.Standalone.Editor.PapMotionPanel.Preview = preview.PlayClip;
         global::VfxEditor.Standalone.Editor.PapMotionPanel.PlaySkill = preview.PlaySkill;
@@ -77,8 +78,8 @@ internal sealed unsafe class HostUi {
         Hwnd = hwnd;
         GameVersion = gamePath == null ? null : GameLocator.GameVersion( gamePath );
         Win32.SetWindowText( hwnd, $"FFXIV VFX Studio — {( gamePath == null ? "未找到游戏 / no game install" : $"FFXIV {GameVersion}" )}" );
-        Plugin.AvfxManager?.Show();
         if( Gui.Modern ) OnSwitch();
+        else Plugin.AvfxManager?.Show();
     }
 
     private readonly Workbench Bench;
@@ -101,24 +102,88 @@ internal sealed unsafe class HostUi {
         OpenPanels();
     }
 
-    /// <summary>What the docked interface starts with.</summary>
+    /// <summary>What the docked interface starts with: opens only the active workspace's dedicated UI.</summary>
     private void OpenPanels() {
         if( Preview == null ) return;
         Preview.IsOpen = true;
-        ( Outliner ??= new( Preview.Selection ) { Instead = Preview.PhysicsPanel } ).IsOpen = true;
         // The node graph no longer opens by itself: Tab or Interface > Node graph opens it
         (Playback.ShowTimeline, Playback.ShowCurves) = (ShowTimeline, ShowCurves);
         var chosen = Preview.Selection;
         Playback.Stopwatches = node => Stopwatches.Draw( node, chosen );
-        // One panel for time: layers, keyframes and the curves' graph; the presets beside it
-        ShowPresets( true );
-        ShowTimeline( true );
-        // Every editor is a tab on the right from the start, so a kind of file is one click away
-        foreach( var group in Plugin.Groups ) if( group is FileManagerGroupBase editors && editors != Plugin.AvfxManager ) FirstManager( editors )?.Show();
-        Plugin.TextureManager?.Show(); // the texture editor too, which is not one of the file manager groups
-        // The curves share their place with the effect's settings, which come first.
-        Plugin.AvfxManager?.Show();
-        if( FirstManager( Plugin.AvfxManager ) is { } effect ) Gui.ToFront( effect.WindowName );
+        ApplyModePanels( Bench.Workspace );
+    }
+
+    public void UseWorkspace( int index ) => Bench.UseWorkspace( index );
+
+    /// <summary>Hides all workspace-managed windows (documents remain open in memory).</summary>
+    private void HideAllWorkspacePanels() {
+        foreach( var m in Managers() ) m.IsOpen = false;
+        if( Plugin.TextureManager != null ) Plugin.TextureManager.IsOpen = false;
+        if( Outliner != null ) Outliner.IsOpen = false;
+        if( Graph != null ) Graph.IsOpen = false;
+        if( Timeline != null ) Timeline.IsOpen = false;
+        if( Curves != null ) Curves.IsOpen = false;
+        if( Presets != null ) Presets.IsOpen = false;
+        if( Pose != null ) { Pose.IsOpen = false; Pose.CloseTimeline(); }
+        if( Arrange != null ) Arrange.IsOpen = false;
+        if( Lights != null ) Lights.IsOpen = false;
+        if( Exports != null ) Exports.IsOpen = false;
+        if( Replacing != null ) Replacing.IsOpen = false;
+    }
+
+    /// <summary>Activates each workspace's distinct set of UI panels & editors while hiding unrelated ones.</summary>
+    private void ApplyModePanels( int mode ) {
+        if( Preview == null ) return;
+        Preview.IsOpen = true;
+        HideAllWorkspacePanels();
+        EffectInFront = mode == 0;
+        PapInFront = mode == 1;
+        switch( mode ) {
+            case 0: // 特效 VFX: Left=Outliner, Center=Preview, Right=AVFX+TEX, Bottom(full)=Timeline+Presets
+                ( Outliner ??= new( Preview.Selection ) { Instead = Preview.PhysicsPanel } ).IsOpen = true;
+                ShowPresets( true );
+                ShowTimeline( true );
+                Parked = (false, true, false, true, false);
+                Plugin.TextureManager?.Show();
+                Plugin.AvfxManager?.Show();
+                if( Gui.Modern ) {
+                    Gui.ToFront( OutlinerWindow.Title );
+                    Gui.ToFront( TimelineWindow.Title );
+                }
+                if( FirstManager( Plugin.AvfxManager ) is { } avfx ) Gui.ToFront( avfx.WindowName );
+                break;
+            case 1: // 动作与骨骼: Left=PoseWindow, CenterTop=Preview, CenterBottom=PoseTimeline, Right=PAP+SKLB+PHYB
+                OpenPose();
+                Pose?.EnsureTimelineOpen();
+                if( Gui.Modern ) {
+                    Gui.ToFront( PoseWindow.Title );
+                    Gui.ToFront( PoseTimeline.Title );
+                }
+                Plugin.SklbManager?.Show();
+                Plugin.PhybManager?.Show();
+                Plugin.PapManager?.Show();
+                if( FirstManager( Plugin.PapManager ) is { } pap ) Gui.ToFront( pap.WindowName );
+                break;
+            case 2: // 材质与着色器: Left=Lights, Center(full-height)=Preview, Right=MTRL+SHPK+MDL+TEX (no bottom dock)
+                Gui.Redock.Add( "灯光¦Lights###Lights" );
+                OpenLights();
+                Plugin.TextureManager?.Show();
+                Plugin.MdlManager?.Show();
+                Plugin.ShpkManager?.Show();
+                Plugin.MtrlManager?.Show();
+                if( FirstManager( Plugin.MtrlManager ) is { } mtrl ) Gui.ToFront( mtrl.WindowName );
+                break;
+            case 3: // 技能与模组: Center(wide)=Preview, Bottom(full)=Arrange, Right=TMB+SCD+ULD+Replace+Export (no left dock)
+                OpenArrange();
+                if( GamePath != null ) OpenReplace();
+                OpenExport();
+                Plugin.UldManager?.Show();
+                Plugin.ScdManager?.Show();
+                Plugin.TmbManager?.Show();
+                if( Gui.Modern ) Gui.ToFront( ArrangeWindow.Title );
+                if( FirstManager( Plugin.TmbManager ) is { } tmb ) Gui.ToFront( tmb.WindowName );
+                break;
+        }
     }
 
     private bool EffectInFront = true;
@@ -265,7 +330,10 @@ internal sealed unsafe class HostUi {
     private TexViewer? Textures;
 
     /// <summary>A .tex / .atex shown by itself (game path or file).</summary>
-    public void OpenTexture( string path ) => ( Textures ??= new( Hwnd ) ).Open( path );
+    public void OpenTexture( string path, string? displayPath = null ) {
+        ( Textures ??= new( Hwnd ) ).Open( path, displayPath );
+        if( Gui.Modern ) Gui.ToFront( TexViewer.Title );
+    }
 
     public static bool IsTexture( string path ) => path.EndsWith( ".tex", StringComparison.OrdinalIgnoreCase ) || path.EndsWith( ".atex", StringComparison.OrdinalIgnoreCase );
     private LightWindow Lights;
@@ -305,8 +373,16 @@ internal sealed unsafe class HostUi {
 
     public void OpenPose( bool toggle = false ) {
         Pose ??= new( Preview, Hwnd );
+        var wasOpen = Pose.IsOpen;
         Pose.IsOpen = !toggle || !Pose.IsOpen;
         Pose.Front = 4;
+        if( Pose.IsOpen ) {
+            if( !wasOpen ) Pose.EnsureTimelineOpen();
+            if( Gui.Modern ) {
+                Gui.ToFront( PoseWindow.Title );
+                if( !wasOpen ) Gui.ToFront( PoseTimeline.Title );
+            }
+        }
     }
     private TextureLibraryWindow Materials;
 
@@ -704,6 +780,10 @@ internal sealed unsafe class HostUi {
 
     /// <summary>A file of the open mod, in its editor, replacing the game path it replaces in the mod.</summary>
     private void OpenModFile( string file, string gamePath ) {
+        if( IsTexture( file ) || IsTexture( gamePath ) ) {
+            OpenTexture( file, gamePath );
+            return;
+        }
         if( OpenInEditor( file, new SelectResult( SelectResultType.Local, Path.GetFileName( file ), $"[MOD] {Path.GetFileName( gamePath )}", file ), false ) is { } manager )
             manager.SetReplace( new SelectResult( SelectResultType.GamePath, gamePath, $"[GAME] {gamePath}", gamePath ) );
     }
@@ -765,14 +845,8 @@ internal sealed unsafe class HostUi {
             ImGui.EndMenu();
         }
 
-        if( Gui.BeginMenu( "编辑器¦Editors" ) ) {
-            foreach( var group in Plugin.Groups ) {
-                if( group == null ) continue;
-                if( Gui.MenuItem( Gui.Modern && Formats.TryGetValue( group.GetName(), out var known ) ? known : group.GetName(), Gui.Modern ? group.GetName() : "", group.AnyWindowsOpen() ) ) {
-                    group.Show();
-                    if( Gui.Modern && group is FileManagerGroupBase editors ) FirstManager( editors )?.BringToFront();
-                }
-            }
+        if( Gui.BeginMenu( "格式中心¦Formats" ) ) {
+            DrawGroupedFormatMenu();
             ImGui.Separator();
             if( Preview != null && Gui.MenuItem( "节点图¦Node graph", "Tab" ) ) OpenGraph();
             if( Preview != null && Gui.MenuItem( "时间轴¦Timeline", "", Timeline?.IsOpen == true ) ) ShowTimeline( Timeline?.IsOpen != true );
@@ -806,14 +880,55 @@ internal sealed unsafe class HostUi {
             ImGui.EndMenu();
         }
 
-        // Workspaces, in the middle of the bar
-        ImGui.SameLine( ImGui.GetWindowWidth() * 0.42f );
+        // Prominent always-accessible "读取游戏文件" & "本地打开" buttons in the top bar (AE Design)
+        var s = ImGuiHelpers.GlobalScale;
+        ImGui.SameLine( 0, 10 * s );
+        ImGui.PushStyleVar( ImGuiStyleVar.FrameRounding, 4 * s );
+        ImGui.PushStyleVar( ImGuiStyleVar.FramePadding, new Vector2( 8, 2 ) * s );
+        if( GamePath != null ) {
+            ImGui.PushStyleColor( ImGuiCol.Button, Gui.Accent );
+            ImGui.PushStyleColor( ImGuiCol.ButtonHovered, Gui.AeBlueActive );
+            ImGui.PushStyleColor( ImGuiCol.ButtonActive, Gui.AeBlueActive );
+            if( ImGui.Button( $"{FontAwesomeIcon.FolderOpen.ToIconString()} {Gui.T( "读取游戏文件¦Load game file" )}###topGameLoad" ) ) OpenGameDialog = true;
+            ImGui.PopStyleColor( 3 );
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "从 FFXIV 游戏数据读取现有文件（支持全部 17 种格式，Ctrl+G）¦Open an existing FFXIV game file (all 17 formats, Ctrl+G)" );
+            ImGui.SameLine( 0, 4 * s );
+        }
+        if( ImGui.Button( $"{Gui.T( "本地打开¦Open local" )}###topLocalLoad" ) ) OpenLocalFileDialog();
+        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "打开本地文件或工程 (Ctrl+O)¦Open a local file or project (Ctrl+O)" );
+        ImGui.PopStyleVar( 2 );
+
+        // 4 AE-style Task Modes centered in the top bar
+        var barW = ImGui.GetWindowWidth();
+        var centerStart = MathF.Max( ImGui.GetCursorPosX() + 12 * s, barW * 0.37f );
+        ImGui.SameLine( centerStart );
         Bench.DrawSwitcher();
 
-        // One click to the other interface, at the far right.
-        var other = Gui.T( Gui.Modern ? "经典界面¦Classic interface" : "试用新界面¦Try the new interface" );
-        ImGui.SameLine( ImGui.GetWindowWidth() - ImGui.CalcTextSize( other ).X - 28 * ImGuiHelpers.GlobalScale );
-        if( ImGui.MenuItem( $"{other}###other" ) ) Bench.Switch( !Gui.Modern );
+        // Right Delivery Zone: Blender status, Export CTA, Classic toggle
+        var classicTxt = Gui.T( Gui.Modern ? "经典¦Classic" : "新版¦New UI" );
+        var exportTxt = Gui.T( "导出¦Export" );
+        var blenderTxt = "Blender";
+        var rightTotal = ImGui.CalcTextSize( classicTxt ).X + ImGui.CalcTextSize( exportTxt ).X + ImGui.CalcTextSize( blenderTxt ).X + 76 * s;
+        if( barW - rightTotal > ImGui.GetCursorPosX() + 8 * s ) {
+            ImGui.SameLine( barW - rightTotal );
+            ImGui.PushStyleVar( ImGuiStyleVar.FrameRounding, 4 * s );
+            ImGui.PushStyleVar( ImGuiStyleVar.FramePadding, new Vector2( 7, 2 ) * s );
+            if( Blender != null ) {
+                ImGui.PushStyleColor( ImGuiCol.Text, Blender.Connected ? Gui.AeGreen : new Vector4( 0.72f, 0.72f, 0.72f, 1 ) );
+                if( ImGui.Button( $"● {blenderTxt}###topBlender" ) ) SendToBlender();
+                ImGui.PopStyleColor();
+                if( ImGui.IsItemHovered() ) Gui.SetTooltip( Blender.Connected ? "Blender 已连接，点击同步 (Ctrl+B)¦Blender connected, click to sync (Ctrl+B)" : "发送到 Blender (Ctrl+B)¦Send to Blender (Ctrl+B)" );
+                ImGui.SameLine( 0, 4 * s );
+            }
+            ImGui.PushStyleColor( ImGuiCol.Button, Gui.Accent );
+            ImGui.PushStyleColor( ImGuiCol.ButtonHovered, Gui.AeBlueActive );
+            if( ImGui.Button( $"{exportTxt}###topExport" ) ) OpenExport();
+            ImGui.PopStyleColor( 2 );
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "导出模组或单文件 (Ctrl+E)¦Export mod or files (Ctrl+E)" );
+            ImGui.SameLine( 0, 4 * s );
+            if( ImGui.Button( $"{classicTxt}###other" ) ) Bench.Switch( !Gui.Modern );
+            ImGui.PopStyleVar( 2 );
+        }
 
         ImGui.EndMainMenuBar();
 
@@ -1012,6 +1127,7 @@ internal sealed unsafe class HostUi {
 
     public void OpenLocalFile( string path, bool newTab = false ) {
         if( path.EndsWith( ".vfxworkspace", StringComparison.OrdinalIgnoreCase ) ) { Projects.Open( path ); return; }
+        if( IsTexture( path ) ) { OpenTexture( path ); return; }
         OpenInEditor( path, new SelectResult( SelectResultType.Local, Path.GetFileName( path ), $"[LOCAL] {Path.GetFileName( path )}", path ), newTab );
     }
 
@@ -1037,8 +1153,8 @@ internal sealed unsafe class HostUi {
     public void OpenGameFile( string gamePath, bool newTab = false ) {
         if( IsTexture( gamePath ) ) { OpenTexture( gamePath ); return; }
         if( EffectMod.Resolve( gamePath ) is { } modFile ) {
-            OpenLocalFile( modFile, newTab );
-            Notify( $"已打开 {gamePath}（替换后的）¦Opened {gamePath} (replaced)" );
+            OpenModFile( modFile, gamePath );
+            Notify( $"已打开 {gamePath}（模组替换版）¦Opened {gamePath} (mod)" );
         }
         else if( !Dalamud.DataManager.FileExists( gamePath ) ) Notify( $"找不到文件: {gamePath}¦Not found: {gamePath}" );
         else OpenInEditor( gamePath, new SelectResult( SelectResultType.GamePath, gamePath, $"[GAME] {gamePath}", gamePath ), newTab );
@@ -1091,15 +1207,38 @@ internal sealed unsafe class HostUi {
         var open = true;
         if( !Gui.BeginPopupModal( "打开游戏文件¦Open game file", ref open ) ) return;
 
-        Gui.TextDisabled( "输入完整游戏路径直接打开，或用关键字搜索内置路径列表¦Type a full game path, or search the bundled path lists" );
-        ImGui.SetNextItemWidth( -220 * ImGuiHelpers.GlobalScale );
-        if( ImGui.IsWindowAppearing() ) ImGui.SetKeyboardFocusHere();
-        var changed = Gui.InputTextWithHint( "##search", "例如 mon_sp fire，或 vfx/common/eff/cmc_d0m.avfx¦e.g. mon_sp fire, or vfx/common/eff/cmc_d0m.avfx", ref GameSearch, 512 );
+        Gui.TextDisabled( "输入完整游戏路径直接打开，或按分类/格式快速检索全部 17 种 FFXIV 游戏文件¦Type a full game path, or filter and search all 17 FFXIV file formats" );
+        var sc = ImGuiHelpers.GlobalScale;
+
+        // Quick source category shortcuts (matching Figma Screen 15!)
+        if( Gui.SmallButton( "特效 vfx/¦Effects" ) ) { GameExtension = "avfx"; GameSearch = "vfx/"; RefreshSearch(); }
         ImGui.SameLine();
-        ImGui.SetNextItemWidth( 100 * ImGuiHelpers.GlobalScale );
-        if( Gui.BeginCombo( "##ext", GameExtension == "" ? "全部¦all" : GameExtension ) ) {
-            foreach( var ext in new[] { "", "avfx", "tmb", "pap", "scd", "uld", "shpk", "mtrl", "mdl" } ) {
-                if( Gui.Selectable( ext == "" ? "全部¦all" : ext, ext == GameExtension ) ) { GameExtension = ext; changed = true; }
+        if( Gui.SmallButton( "动作 pap/¦Anims" ) ) { GameExtension = "pap"; GameSearch = ""; RefreshSearch(); }
+        ImGui.SameLine();
+        if( Gui.SmallButton( "技能 tmb/¦Skills" ) ) { GameExtension = "tmb"; GameSearch = ""; RefreshSearch(); }
+        ImGui.SameLine();
+        if( Gui.SmallButton( "骨骼 sklb/¦Skeletons" ) ) { GameExtension = "sklb"; GameSearch = ""; RefreshSearch(); }
+        ImGui.SameLine();
+        if( Gui.SmallButton( "物理 phyb/¦Physics" ) ) { GameExtension = "phyb"; GameSearch = ""; RefreshSearch(); }
+        ImGui.SameLine();
+        if( Gui.SmallButton( "材质 mtrl/¦Materials" ) ) { GameExtension = "mtrl"; GameSearch = ""; RefreshSearch(); }
+        ImGui.SameLine();
+        if( Gui.SmallButton( "着色器 shpk/¦Shaders" ) ) { GameExtension = "shpk"; GameSearch = ""; RefreshSearch(); }
+        ImGui.SameLine();
+        if( Gui.SmallButton( "音效 scd/¦Sounds" ) ) { GameExtension = "scd"; GameSearch = ""; RefreshSearch(); }
+        ImGui.SameLine();
+        if( Gui.SmallButton( "角色实时树…¦Character…" ) ) { ImGui.CloseCurrentPopup(); OpenCharacter(); }
+        ImGui.SameLine();
+        if( Gui.SmallButton( "模组库…¦Mods…" ) ) { ImGui.CloseCurrentPopup(); OpenLibrary(); }
+
+        ImGui.SetNextItemWidth( -230 * sc );
+        if( ImGui.IsWindowAppearing() ) ImGui.SetKeyboardFocusHere();
+        var changed = Gui.InputTextWithHint( "##search", "例如 abl_brs004 / c0701 / character.shpk，或粘贴完整路径¦e.g. abl_brs004 / c0701 / character.shpk", ref GameSearch, 512 );
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth( 105 * sc );
+        if( Gui.BeginCombo( "##ext", GameExtension == "" ? "全部¦all" : "." + GameExtension ) ) {
+            foreach( var ext in new[] { "", "avfx", "pap", "tmb", "scd", "sklb", "phyb", "eid", "atch", "skp", "pbd", "kdb", "mtrl", "mdl", "shpk", "shcd", "uld", "atex", "tex" } ) {
+                if( Gui.Selectable( ext == "" ? "全部¦all" : "." + ext, ext == GameExtension ) ) { GameExtension = ext; changed = true; }
             }
             ImGui.EndCombo();
         }
@@ -1107,13 +1246,15 @@ internal sealed unsafe class HostUi {
 
         var exact = GameSearch.Trim().Contains( '/' ) && Dalamud.GameFileExists( GameSearch.Trim() );
         ImGui.SameLine();
-        if( Gui.Button( "打开¦Open" ) || ( exact && ImGui.IsKeyPressed( ImGuiKey.Enter ) ) ) {
+        ImGui.PushStyleColor( ImGuiCol.Button, Gui.Accent );
+        if( Gui.Button( "读取打开¦Load" ) || ( exact && ImGui.IsKeyPressed( ImGuiKey.Enter ) ) ) {
             var target = exact ? GameSearch.Trim() : SelectedGamePath;
             if( !string.IsNullOrEmpty( target ) ) {
                 OpenGameFile( target );
                 ImGui.CloseCurrentPopup();
             }
         }
+        ImGui.PopStyleColor();
 
         Gui.TextDisabled( exact ? "✓ 游戏中存在该路径¦path exists in the game" : $"{GameResults.Count}{( GameResults.Count >= 500 ? "+" : "" )} 条结果¦{GameResults.Count}{( GameResults.Count >= 500 ? "+" : "" )} results" );
         if( ImGui.BeginChild( "##results", new Vector2( 0, 0 ), ImGuiChildFlags.Borders ) ) {
@@ -1129,6 +1270,46 @@ internal sealed unsafe class HostUi {
         }
         ImGui.EndChild();
         ImGui.EndPopup();
+    }
+
+    private void DrawGroupedFormatMenu() {
+        var groups = new (string Header, (string Label, string Ext, IFileManagerGroup? Group)[] Items)[] {
+            ("一、特效与贴图¦Effects & Textures", [
+                ("特效 (.avfx)¦Effects (.avfx)", "avfx", Plugin.AvfxManager),
+                ("贴图 (.atex/.tex)¦Textures (.atex/.tex)", "tex", Plugin.TextureManager),
+            ]),
+            ("二、动作、技能与音效¦Animation, Skill & Audio", [
+                ("动作 (.pap)¦Animations (.pap)", "pap", Plugin.PapManager),
+                ("技能时间轴 (.tmb)¦Skill timelines (.tmb)", "tmb", Plugin.TmbManager),
+                ("音效包 (.scd)¦Sounds (.scd)", "scd", Plugin.ScdManager),
+            ]),
+            ("三、骨骼、物理与绑定¦Skeleton, Physics & Rig", [
+                ("基础骨骼 (.sklb)¦Skeletons (.sklb)", "sklb", Plugin.SklbManager),
+                ("物理摆动 (.phyb)¦Physics (.phyb)", "phyb", Plugin.PhybManager),
+                ("特效绑定点 (.eid)¦Bind points (.eid)", "eid", Plugin.EidManager),
+                ("武器挂点 (.atch)¦Attachments (.atch)", "atch", Plugin.AtchManager),
+                ("骨架参数 (.skp)¦Skeleton params (.skp)", "skp", Plugin.SkpManager),
+                ("体型变形 (.pbd)¦Bone deformers (.pbd)", "pbd", Plugin.PbdManager),
+                ("骨骼驱动 (.kdb)¦Kinedrivers (.kdb)", "kdb", Plugin.KdbManager),
+            ]),
+            ("四、着色器、材质、模型与界面¦Shader, Material, Model & UI", [
+                ("材质 (.mtrl)¦Materials (.mtrl)", "mtrl", Plugin.MtrlManager),
+                ("着色器包 (.shpk)¦Shader packages (.shpk)", "shpk", Plugin.ShpkManager),
+                ("单着色器 (.shcd)¦Shaders (.shcd)", "shcd", Plugin.ShcdManager),
+                ("3D 模型 (.mdl)¦Models (.mdl)", "mdl", Plugin.MdlManager),
+                ("游戏界面 (.uld)¦UI layouts (.uld)", "uld", Plugin.UldManager),
+            ]),
+        };
+        foreach( var (header, items) in groups ) {
+            Gui.TextDisabled( header );
+            foreach( var (label, ext, group) in items ) {
+                if( group == null ) continue;
+                if( Gui.MenuItem( "  " + label, "", group.AnyWindowsOpen() ) ) {
+                    group.Show();
+                    if( Gui.Modern && group is FileManagerGroupBase editors ) FirstManager( editors )?.BringToFront();
+                }
+            }
+        }
     }
 
     private void RefreshSearch() {

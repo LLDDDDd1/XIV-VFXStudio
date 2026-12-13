@@ -39,6 +39,7 @@ internal sealed partial class PoseWindow {
     private bool ShowBones = true, KeyedOnly, PoseMode = true, Ik, ShowList;
     private int IkDepth = 2, IkIterations = 12;
     private PoseTools.Page Page = PoseTools.Page.Body;
+    private int ActivePropTab;
     private string Query = "";
     private string Status = "";
     private bool StatusBad;
@@ -52,6 +53,8 @@ internal sealed partial class PoseWindow {
     private static int Frame => Playback.Host?.Frame ?? 0;
 
     public void ShowTimeline( bool curves = false ) => (Timeline.IsOpen, Timeline.Graph) = (true, curves);
+    public void EnsureTimelineOpen() => Timeline.IsOpen = true;
+    public void CloseTimeline() => Timeline.IsOpen = false;
 
     public void Say( string text, bool bad = false ) => (Status, StatusBad) = (Gui.T( text ), bad);
 
@@ -147,7 +150,7 @@ internal sealed partial class PoseWindow {
         else if( EffectSelection.Key( ImGuiKey.T ) ) Gizmo.Frame = ( PoseGizmo.Space )( ( ( int )Gizmo.Frame + 1 ) % 3 );
         else if( EffectSelection.Key( ImGuiKey.K ) && Chosen.Count > 0 ) { PoseLayer.Remember(); PoseLayer.KeyAll( Frame, Chosen ); Changed(); }
         else if( EffectSelection.Key( ImGuiKey.M ) ) Follow = ( PoseTools.Side )( ( ( int )Follow + 1 ) % 4 );
-        else if( EffectSelection.Key( ImGuiKey.UpArrow, ctrl: true ) && Bone != null && Skeleton is { } sk && sk.IndexOf( Bone ) is >= 0 and var i && sk.Parents[i] >= 0 ) Choose( sk.Names[sk.Parents[i]], false );
+        else if( EffectSelection.Key( ImGuiKey.UpArrow, ctrl: true ) && Bone != null && Skeleton is { } sk && sk.IndexOf( Bone ) is >= 0 and var i && i < sk.Parents.Length && sk.Parents[i] is >= 0 and var pIdx && pIdx < sk.Names.Length ) Choose( sk.Names[pIdx], false );
     }
 
     // ===== The window =====
@@ -173,78 +176,169 @@ internal sealed partial class PoseWindow {
         BodyMap( caster, skeleton );
         Search( skeleton );
         ImGui.Spacing();
-        Inspector( skeleton );
-        ImGui.Spacing();
-        LayersCard( skeleton );
-        LibraryCard( caster, skeleton );
-        IkCard( skeleton );
-        PhysicsCard( caster, skeleton );
-        ConstraintsCard( caster, skeleton );
-        FeetCard( caster, skeleton );
-        MocapCard( skeleton );
-        Bake();
+        DrawVerticalProperties( caster, skeleton );
+    }
+
+    /// <summary>
+    /// Blender/AE-style vertical icon properties strip replacing the 8 stacked accordion cards:
+    /// Transform / Layers / IK / Physics & Wind / Constraints / Balance / Pose Library / Mocap.
+    /// </summary>
+    private void DrawVerticalProperties( ActorRig caster, Standalone.Core.HavokSkeleton skeleton ) {
+        if( ShowCard != null ) {
+            ActivePropTab = ShowCard switch {
+                "layers" => 1,
+                "ik" => 2,
+                "physics" => 3,
+                "constraints" => 4,
+                "feet" => 5,
+                "library" => 6,
+                "mocap" => 7,
+                _ => ActivePropTab,
+            };
+        }
+
+        var s = ImGuiHelpers.GlobalScale;
+        var stripW = 46 * s;
+        var avail = ImGui.GetContentRegionAvail();
+        var panelH = MathF.Max( 260 * s, avail.Y );
+
+        // Left vertical icon tab strip
+        ImGui.PushStyleColor( ImGuiCol.ChildBg, Gui.AeTopbarBg );
+        ImGui.PushStyleVar( ImGuiStyleVar.WindowPadding, new Vector2( 4, 6 ) * s );
+        if( ImGui.BeginChild( "##PosePropStrip", new Vector2( stripW, panelH ), ImGuiChildFlags.Borders ) ) {
+            var tabs = new (int Idx, FontAwesomeIcon Icon, string ShortName, string Tip, string? CardKey)[] {
+                (0, FontAwesomeIcon.Crosshairs, "变换¦TRS", "骨骼旋转/移动/缩放与烘焙¦Bone transform & bake", null),
+                (1, FontAwesomeIcon.LayerGroup, "图层¦Lay", "动作层与权重混合¦Pose layers & blend weights", "layers"),
+                (2, FontAwesomeIcon.Bone, "IK", "关节点 IK (FABRIK) 与支点钉住¦Joint-point IK & fulcrum pins", "ik"),
+                (3, FontAwesomeIcon.Wind, "物理¦Phy", "刚体物理链与 3D 风力场¦Rigid body physics & 3D wind", "physics"),
+                (4, FontAwesomeIcon.Link, "约束¦Con", "骨骼复制/朝向/父级约束¦Bone constraints", "constraints"),
+                (5, FontAwesomeIcon.ShoePrints, "重心¦Bal", "落地检查与重心投影¦Ground contact & balance", "feet"),
+                (6, FontAwesomeIcon.Bookmark, "姿势¦Lib", "姿势库与一键套用¦Pose library", "library"),
+                (7, FontAwesomeIcon.Video, "动捕¦Cap", "视频/动捕导入¦Mocap import", "mocap"),
+            };
+            ImGui.PushStyleVar( ImGuiStyleVar.FrameRounding, 4 * s );
+            foreach( var (idx, icon, shortName, tip, cardKey) in tabs ) {
+                var active = ActivePropTab == idx;
+                ImGui.PushStyleColor( ImGuiCol.Button, active ? Gui.Accent : Gui.AeCardBg );
+                ImGui.PushStyleColor( ImGuiCol.ButtonHovered, active ? Gui.AeBlueActive : Gui.AeInputBg );
+                ImGui.PushStyleColor( ImGuiCol.ButtonActive, Gui.AeBlueActive );
+                ImGui.PushStyleColor( ImGuiCol.Text, active ? new Vector4( 1, 1, 1, 1 ) : new Vector4( 0.72f, 0.72f, 0.72f, 1 ) );
+                var btnH = 34 * s;
+                var label = $"{icon.ToIconString()}\n{Gui.T( shortName )}###ptab{idx}";
+                if( ImGui.Button( label, new Vector2( stripW - 8 * s, btnH ) ) ) {
+                    ActivePropTab = idx;
+                    if( cardKey != null ) ShowCard = cardKey;
+                }
+                ImGui.PopStyleColor( 4 );
+                if( ImGui.IsItemHovered() ) Gui.SetTooltip( tip );
+            }
+            ImGui.PopStyleVar();
+        }
+        ImGui.EndChild();
+        ImGui.PopStyleVar();
+        ImGui.PopStyleColor();
+
+        ImGui.SameLine( 0, 4 * s );
+
+        // Right active property inspector body
+        if( ImGui.BeginChild( "##PosePropBody", new Vector2( 0, panelH ), ImGuiChildFlags.Borders ) ) {
+            switch( ActivePropTab ) {
+                case 0:
+                    Inspector( skeleton );
+                    ImGui.Spacing();
+                    Bake();
+                    break;
+                case 1:
+                    LayersCard( skeleton );
+                    break;
+                case 2:
+                    IkCard( skeleton );
+                    break;
+                case 3:
+                    PhysicsCard( caster, skeleton );
+                    break;
+                case 4:
+                    ConstraintsCard( caster, skeleton );
+                    break;
+                case 5:
+                    FeetCard( caster, skeleton );
+                    break;
+                case 6:
+                    LibraryCard( caster, skeleton );
+                    break;
+                case 7:
+                    MocapCard( skeleton );
+                    break;
+            }
+        }
+        ImGui.EndChild();
+    }
+
+    private static bool CompactPill( string text, bool active, Vector4? activeCol = null ) {
+        var s = ImGuiHelpers.GlobalScale;
+        ImGui.PushStyleVar( ImGuiStyleVar.FrameRounding, 4 * s );
+        ImGui.PushStyleVar( ImGuiStyleVar.FramePadding, new Vector2( 6, 3 ) * s );
+        var bg = active ? ( activeCol ?? Gui.Accent ) : Gui.AeInputBg;
+        ImGui.PushStyleColor( ImGuiCol.Button, bg );
+        ImGui.PushStyleColor( ImGuiCol.ButtonHovered, active ? Gui.AeBlueActive : new Vector4( 0.27f, 0.27f, 0.27f, 1 ) );
+        ImGui.PushStyleColor( ImGuiCol.ButtonActive, Gui.AeBlueActive );
+        ImGui.PushStyleColor( ImGuiCol.Text, active ? new Vector4( 1, 1, 1, 1 ) : new Vector4( 0.80f, 0.80f, 0.80f, 1 ) );
+        var hit = ImGui.Button( Gui.T( text ) );
+        ImGui.PopStyleColor( 4 );
+        ImGui.PopStyleVar( 2 );
+        return hit;
     }
 
     private void Toolbar( ActorRig caster, Standalone.Core.HavokSkeleton skeleton ) {
-        // Files and the whole pose
+        // Row 1: Undo/Redo, Import/Export, Live Sync, Timeline, Overlays popup
         if( Modern.Icon( FontAwesomeIcon.Undo, "撤销 (Ctrl+Z)¦Undo (Ctrl+Z)", "undo" ) && PoseLayer.CanUndo ) { PoseLayer.Undo(); Changed(); }
-        Modern.Flow();
+        ImGui.SameLine( 0, 2 );
         if( Modern.Icon( FontAwesomeIcon.Redo, "重做 (Ctrl+Y)¦Redo (Ctrl+Y)", "redo" ) && PoseLayer.CanRedo ) { PoseLayer.Redo(); Changed(); }
-        Modern.Flow( "导入姿势…¦Import pose…", true );
-        if( Modern.Secondary( FontAwesomeIcon.FileImport, "导入姿势…¦Import pose…" ) && NativeDialogs.OpenFile( owner, "Brio / Anamnesis / Ktisis 姿势或本程序的姿势¦Brio, Anamnesis, Ktisis or this editor's pose", "*.pose;*.json" ) is { Length: > 0 } load ) {
+        ImGui.SameLine( 0, 4 );
+        if( CompactPill( $"{FontAwesomeIcon.FileImport.ToIconString()} 导入¦Import###pimp", false ) && NativeDialogs.OpenFile( owner, "Brio / Anamnesis / Ktisis 姿势或本程序的姿势¦Brio, Anamnesis, Ktisis or this editor's pose", "*.pose;*.json" ) is { Length: > 0 } load ) {
             PoseLayer.Remember();
             Load( load, caster, skeleton );
         }
-        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "Brio、Anamnesis、Ktisis 的 .pose，或这里保存的 .json。自动关键帧开着时记在当前帧¦A .pose of Brio, Anamnesis or Ktisis, or a .json saved here. Keyed at this frame with Auto key on" );
-        Modern.Flow( "导出 Brio 姿势…¦Export Brio pose…" );
-        if( Modern.Primary( FontAwesomeIcon.FileExport, "导出 Brio 姿势…¦Export Brio pose…", Modern.Blue ) ) ExportAt( Frame );
-        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "把当前帧的整个姿势存成 Brio 的 .pose，在游戏里用 Brio 直接读取。时间轴上也可以选任意一帧导出¦Saves the whole pose at this frame as a Brio .pose to load in the game. Any frame can be exported from the timeline too" );
-        Modern.Flow( "同步到游戏¦Live in game" );
-        if( Modern.Primary( LiveGame ? FontAwesomeIcon.Link : FontAwesomeIcon.Unlink, "同步到游戏¦Live in game", LiveGame ? Modern.Green : Modern.Grey ) ) ToggleLive();
-        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "开着时，这里的姿势（包括播放中的每一帧）实时摆到游戏里集体动作中选中的角色身上。需要游戏里装好 VFX Studio 和 Brio 插件并进入集体动作。关掉时角色恢复原样¦While on, the pose here (every frame while playing too) is put on the character chosen in the game's group pose, live. Needs the VFX Studio and Brio plugins in the game and group pose. Turning it off lets the character go" );
-        Modern.Flow( 32 * ImGuiHelpers.GlobalScale );
-        if( Modern.Icon( FontAwesomeIcon.Save, "保存关键帧（.json，可以再读回来）¦Save the keys (.json, to load again)", "save" ) && NativeDialogs.SaveFile( owner, "姿势关键帧¦Pose keys", "json", "pose.json" ) is { } save ) {
-            PoseLayer.Save( save );
-            Say( $"已保存 {Path.GetFileName( save )}¦Saved {Path.GetFileName( save )}" );
-        }
-        Modern.Flow( 32 * ImGuiHelpers.GlobalScale );
-        if( Modern.Icon( FontAwesomeIcon.ExchangeAlt, "镜像姿势…¦Mirror the pose…", "mirror", Modern.Purple ) ) ImGui.OpenPopup( "##mirror" );
-        if( ImGui.BeginPopup( "##mirror" ) ) {
-            if( Gui.Selectable( "左侧 → 右侧¦Left → right" ) ) { PoseLayer.Remember(); PoseTools.MirrorPose( "_l" ); Changed(); }
-            if( Gui.Selectable( "右侧 → 左侧¦Right → left" ) ) { PoseLayer.Remember(); PoseTools.MirrorPose( "_r" ); Changed(); }
-            if( Gui.Selectable( "整体翻转¦Flip the whole pose" ) ) { PoseLayer.Remember(); PoseTools.MirrorPose(); Changed(); }
+        ImGui.SameLine( 0, 4 );
+        if( CompactPill( $"{FontAwesomeIcon.FileExport.ToIconString()} 导出 Brio¦Export###pexp", true ) ) ExportAt( Frame );
+        ImGui.SameLine( 0, 4 );
+        if( CompactPill( $"{( LiveGame ? FontAwesomeIcon.Link : FontAwesomeIcon.Unlink ).ToIconString()} 同步¦Live###plive", LiveGame, Modern.Green ) ) ToggleLive();
+        ImGui.SameLine( 0, 4 );
+        if( CompactPill( $"{FontAwesomeIcon.Stream.ToIconString()} 轨¦TL###ptl", Timeline.IsOpen, Modern.Amber ) ) Timeline.IsOpen = !Timeline.IsOpen;
+        ImGui.SameLine( 0, 4 );
+        if( CompactPill( $"{FontAwesomeIcon.SlidersH.ToIconString()} 叠加¦View###pviewpop", false ) ) ImGui.OpenPopup( "##poseViewPop" );
+        if( ImGui.BeginPopup( "##poseViewPop" ) ) {
+            ViewButtons();
+            ImGui.Separator();
+            FollowButtons();
+            ImGui.Separator();
+            if( Gui.MenuItem( "保存关键帧 (.json)…¦Save keys (.json)…" ) && NativeDialogs.SaveFile( owner, "姿势关键帧¦Pose keys", "json", "pose.json" ) is { } save ) {
+                PoseLayer.Save( save );
+                Say( $"已保存 {Path.GetFileName( save )}¦Saved {Path.GetFileName( save )}" );
+            }
+            if( Gui.MenuItem( "镜像：左 → 右¦Mirror: Left → Right" ) ) { PoseLayer.Remember(); PoseTools.MirrorPose( "_l" ); Changed(); }
+            if( Gui.MenuItem( "镜像：右 → 左¦Mirror: Right → Left" ) ) { PoseLayer.Remember(); PoseTools.MirrorPose( "_r" ); Changed(); }
+            if( Gui.MenuItem( "整体翻转¦Flip whole pose" ) ) { PoseLayer.Remember(); PoseTools.MirrorPose(); Changed(); }
+            if( Gui.MenuItem( "重置全部姿势改动¦Reset all pose edits" ) ) { PoseLayer.Remember(); PoseLayer.Clear(); Changed(); }
             ImGui.EndPopup();
         }
-        Modern.Flow( 32 * ImGuiHelpers.GlobalScale );
-        if( Modern.Icon( FontAwesomeIcon.TrashRestore, "重置姿势（清除所有改动）¦Reset the pose (clear every change)", "reset", Modern.Red ) ) { PoseLayer.Remember(); PoseLayer.Clear(); Changed(); }
-        Modern.Flow( 32 * ImGuiHelpers.GlobalScale );
-        var playing = Playback.Host?.Playing == true;
-        if( Modern.Icon( playing ? FontAwesomeIcon.Pause : FontAwesomeIcon.Play, playing ? "冻结（暂停播放）¦Freeze (pause)" : "播放¦Play", "play", playing ? Modern.Green : null ) && Playback.Host is { } host ) host.Playing = !host.Playing;
-        Modern.Flow( "时间轴¦Timeline" );
-        if( Modern.Primary( FontAwesomeIcon.Stream, "时间轴¦Timeline", Timeline.IsOpen ? Modern.Amber : Modern.Grey ) ) Timeline.IsOpen = !Timeline.IsOpen;
 
-        // The handles: tool, axes, what follows, keying
-        ImGui.Spacing();
-        var s = ImGuiHelpers.GlobalScale;
-        foreach( var (tool, icon, name) in new[] { (PoseGizmo.Tool.Rotate, FontAwesomeIcon.SyncAlt, "旋转 R¦Turn R"), (PoseGizmo.Tool.Move, FontAwesomeIcon.ArrowsAlt, "移动 G¦Move G"), (PoseGizmo.Tool.Scale, FontAwesomeIcon.Expand, "缩放 S¦Size S") } ) {
-            if( tool != PoseGizmo.Tool.Rotate ) Modern.Flow( name );
-            if( Modern.Primary( icon, name, Gizmo.Mode == tool ? Modern.Blue : Modern.Grey ) ) Gizmo.Mode = tool;
+        // Row 2: Compact Transform & Keying Strip (R / G / S | Local/Parent/World | Auto-Key | Pose)
+        if( CompactPill( "旋转 R¦R###ptr", Gizmo.Mode == PoseGizmo.Tool.Rotate ) ) Gizmo.Mode = PoseGizmo.Tool.Rotate;
+        ImGui.SameLine( 0, 3 );
+        if( CompactPill( "移动 G¦G###ptg", Gizmo.Mode == PoseGizmo.Tool.Move ) ) Gizmo.Mode = PoseGizmo.Tool.Move;
+        ImGui.SameLine( 0, 3 );
+        if( CompactPill( "缩放 S¦S###pts", Gizmo.Mode == PoseGizmo.Tool.Scale ) ) Gizmo.Mode = PoseGizmo.Tool.Scale;
+        ImGui.SameLine( 0, 6 );
+        var spaceName = Gizmo.Frame switch { PoseGizmo.Space.Local => "本地 T¦Local T", PoseGizmo.Space.Parent => "父级 T¦Parent T", _ => "世界 T¦World T" };
+        if( CompactPill( spaceName + "###pspace", false ) ) Gizmo.Frame = ( PoseGizmo.Space )( ( ( int )Gizmo.Frame + 1 ) % 3 );
+        ImGui.SameLine( 0, 6 );
+        if( CompactPill( $"{FontAwesomeIcon.Circle.ToIconString()} 自动K¦AutoK###pak", AutoKey, Playback.RecordColorV ) ) AutoKey = !AutoKey;
+        ImGui.SameLine( 0, 3 );
+        if( CompactPill( $"{FontAwesomeIcon.Bone.ToIconString()} 姿势¦Pose###ppm", PoseMode ) ) {
+            PoseMode = !PoseMode;
+            if( PoseMode ) Timeline.IsOpen = true;
         }
-        foreach( var (space, name) in new[] { (PoseGizmo.Space.Local, "本地¦Local"), (PoseGizmo.Space.Parent, "父级¦Parent"), (PoseGizmo.Space.World, "世界¦World") } ) {
-            Modern.Flow( name );
-            if( Modern.Primary( FontAwesomeIcon.Crosshairs, name, Gizmo.Frame == space ? Modern.Green : Modern.Grey ) ) Gizmo.Frame = space;
-            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "手柄的轴向（T 键切换）¦The handles' axes (T switches)" );
-        }
-        FollowButtons();
-        Modern.Flow( "自动关键帧¦Auto key" );
-        var autoKey = AutoKey;
-        if( Modern.Primary( FontAwesomeIcon.Circle, "自动关键帧¦Auto key", autoKey ? Playback.RecordColorV : Modern.Grey ) ) AutoKey = !AutoKey;
-        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "开：改动记在当前帧，帧之间过渡。关：没有关键帧的骨骼改动对整段动画都一样（像 LivePose）¦On: a change is keyed at this frame and eases between keys. Off: a bone without keys changes the same all through, as LivePose does" );
-        Modern.Flow( "姿势模式¦Pose mode" );
-        if( Modern.Primary( FontAwesomeIcon.Bone, "姿势模式¦Pose mode", PoseMode ? Modern.Blue : Modern.Grey ) ) PoseMode = !PoseMode;
-        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "开：预览里点骨骼选中，拖手柄摆姿势（特效的选择暂停）。关：预览照常选特效¦On: clicks in the preview choose bones and the handles pose them (effect picking pauses). Off: the preview picks effects as usual" );
-        ViewButtons();
-        _ = s;
     }
 
     // ===== Pages and the body map =====
@@ -256,15 +350,17 @@ internal sealed partial class PoseWindow {
     private Vector2 MapCentre;
 
     private void Pages() {
-        foreach( var (page, icon, name) in new[] { (PoseTools.Page.Body, FontAwesomeIcon.Child, "身体¦Body"), (PoseTools.Page.Face, FontAwesomeIcon.Smile, "脸¦Face"), (PoseTools.Page.Hands, FontAwesomeIcon.HandPaper, "手¦Hands"), (PoseTools.Page.Tail, FontAwesomeIcon.Feather, "尾巴¦Tail"), (PoseTools.Page.Extra, FontAwesomeIcon.PuzzlePiece, "扩展¦Extra"), (PoseTools.Page.Ivcs, FontAwesomeIcon.Dna, "IVCS"), (PoseTools.Page.All, FontAwesomeIcon.Sitemap, "全部¦All") } ) {
-            // The IVCS page only with an IVCS skeleton (a base mod in the character panel)
+        var first = true;
+        foreach( var (page, name) in new[] { (PoseTools.Page.Body, "身体¦Body"), (PoseTools.Page.Face, "脸¦Face"), (PoseTools.Page.Hands, "手¦Hands"), (PoseTools.Page.Tail, "尾巴¦Tail"), (PoseTools.Page.Extra, "扩展¦Extra"), (PoseTools.Page.Ivcs, "IVCS"), (PoseTools.Page.All, "全部¦All") } ) {
             if( page == PoseTools.Page.Ivcs && Skeleton?.Names.Any( n => PoseTools.PageOf( n ) == PoseTools.Page.Ivcs ) != true ) continue;
-            if( Modern.Primary( icon, name, Page == page ? Modern.Blue : new Vector4( 0.25f, 0.27f, 0.31f, 1 ) ) ) { Page = page; Framed = false; }
-            Modern.Flow( page == PoseTools.Page.All ? 30 * ImGuiHelpers.GlobalScale : Modern.Width( "扩展¦Extra" ) );
+            if( !first ) ImGui.SameLine( 0, 3 );
+            first = false;
+            if( CompactPill( name + $"###ppg{( int )page}", Page == page ) ) { Page = page; Framed = false; }
         }
+        ImGui.SameLine( 0, 4 );
         if( Modern.Icon( FontAwesomeIcon.Expand, "重新框选这一页的骨骼¦Frame this page's bones again", "frame" ) ) Framed = false;
-        ImGui.SameLine();
-        if( Modern.Icon( MapFollowsView ? FontAwesomeIcon.Video : FontAwesomeIcon.User, MapFollowsView ? "骨架图：跟预览窗同一个视角（点击改成固定正面）¦Bone map: seen as the preview sees it (click for the front)" : "骨架图：固定从正面看（点击改成跟预览窗同一个视角）¦Bone map: from the front (click to see it as the preview does)", "mapview", MapFollowsView ? Modern.Blue : null ) ) { MapFollowsView = !MapFollowsView; Framed = false; }
+        ImGui.SameLine( 0, 2 );
+        if( Modern.Icon( MapFollowsView ? FontAwesomeIcon.Video : FontAwesomeIcon.User, MapFollowsView ? "视角同步（点击改正面）¦View-synced (click for front)" : "固定正面（点击改视角同步）¦Front view (click for synced)", "mapview", MapFollowsView ? Modern.Blue : null ) ) { MapFollowsView = !MapFollowsView; Framed = false; }
     }
 
     /// <summary>
@@ -273,7 +369,7 @@ internal sealed partial class PoseWindow {
     /// </summary>
     private void BodyMap( ActorRig caster, Standalone.Core.HavokSkeleton skeleton ) {
         var s = ImGuiHelpers.GlobalScale;
-        var size = new Vector2( ImGui.GetContentRegionAvail().X, 340 * s );
+        var size = new Vector2( ImGui.GetContentRegionAvail().X, 185 * s );
         var corner = ImGui.GetCursorScreenPos();
         ImGui.InvisibleButton( "##map", size, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight );
         var hovered = ImGui.IsItemHovered();
@@ -326,8 +422,8 @@ internal sealed partial class PoseWindow {
         var best = 11f * s;
         for( var i = 0; i < skeleton.Count; i++ ) {
             if( !shown[i] ) continue;
-            var parent = skeleton.Parents[i];
-            if( parent >= 0 && shown[parent] ) draw.AddLine( Screen( places[parent] ), Screen( places[i] ), 0x70FFFFFF, 1.5f * s );
+            var parent = i < skeleton.Parents.Length ? skeleton.Parents[i] : -1;
+            if( parent >= 0 && parent < skeleton.Count && shown[parent] ) draw.AddLine( Screen( places[parent] ), Screen( places[i] ), 0x70FFFFFF, 1.5f * s );
         }
         for( var i = 0; i < skeleton.Count; i++ ) {
             if( !shown[i] ) continue;
@@ -372,9 +468,9 @@ internal sealed partial class PoseWindow {
         Gui.Checkbox( "只看改过的¦Posed only", ref KeyedOnly );
         Modern.Flow( Box( "列表¦List" ) );
         Gui.Checkbox( "列表¦List", ref ShowList );
-        if( Bone != null && skeleton.IndexOf( Bone ) is >= 0 and var at && skeleton.Parents[at] >= 0 ) {
+        if( Bone != null && skeleton.IndexOf( Bone ) is >= 0 and var at && at < skeleton.Parents.Length && skeleton.Parents[at] is >= 0 and var pat && pat < skeleton.Names.Length ) {
             Modern.Flow( 32 * ImGuiHelpers.GlobalScale );
-            if( Modern.Icon( FontAwesomeIcon.LevelUpAlt, "选父骨骼 (Ctrl+↑)¦Choose the parent (Ctrl+Up)", "parent" ) ) Choose( skeleton.Names[skeleton.Parents[at]], false );
+            if( Modern.Icon( FontAwesomeIcon.LevelUpAlt, "选父骨骼 (Ctrl+↑)¦Choose the parent (Ctrl+Up)", "parent" ) ) Choose( skeleton.Names[pat], false );
         }
         if( !ShowList && Query.Length == 0 && !KeyedOnly ) return;
         var list = ImGui.GetTextLineHeightWithSpacing() * 9;
@@ -385,7 +481,7 @@ internal sealed partial class PoseWindow {
             if( KeyedOnly && !keyed ) continue;
             if( Query.Length > 0 && !name.Contains( Query, StringComparison.OrdinalIgnoreCase ) && !( BoneNames.Of( name )?.Contains( Query ) ?? false ) ) continue;
             var depth = 0;
-            for( var p = skeleton.Parents[i]; p >= 0 && depth < 12; p = skeleton.Parents[p] ) depth++;
+            for( var p = i < skeleton.Parents.Length ? skeleton.Parents[i] : -1; p >= 0 && p < skeleton.Parents.Length && depth < 12; p = skeleton.Parents[p] ) depth++;
             var label = $"{new string( ' ', Query.Length > 0 || KeyedOnly ? 0 : depth )}{( keyed ? "● " : "" )}{name}{( BoneNames.Of( name ) is { } cn ? "  " + cn : "" )}";
             if( ImGui.Selectable( $"{label}##{i}", Chosen.Contains( name ) ) ) Choose( name, ImGui.GetIO().KeyCtrl, reveal: false );
             if( name == Bone && Reveal ) { ImGui.SetScrollHereY( 0.5f ); Reveal = false; }
@@ -482,9 +578,9 @@ internal sealed partial class PoseWindow {
         Modern.Flow( sliderWidth + ImGui.CalcTextSize( Gui.T( "迭代¦Iterations" ) ).X + 8 * ImGuiHelpers.GlobalScale );
         ImGui.SetNextItemWidth( sliderWidth );
         Gui.SliderInt( "迭代¦Iterations", ref IkIterations, 1, 40 );
-        if( Bone != null && skeleton.IndexOf( Bone ) is >= 0 and var i ) {
+        if( Bone != null && skeleton.IndexOf( Bone ) is >= 0 and var i && i < skeleton.Parents.Length ) {
             var chain = new List<string>();
-            for( var p = skeleton.Parents[i]; p >= 0 && chain.Count < IkDepth; p = skeleton.Parents[p] ) chain.Add( skeleton.Names[p] );
+            for( var p = skeleton.Parents[i]; p >= 0 && p < skeleton.Parents.Length && p < skeleton.Names.Length && chain.Count < IkDepth; p = skeleton.Parents[p] ) chain.Add( skeleton.Names[p] );
             Gui.TextDisabled( $"会弯曲：{string.Join( " → ", chain )}¦Bends: {string.Join( " → ", chain )}" );
             if( Ik && Gizmo.Mode != PoseGizmo.Tool.Move ) {
                 ImGui.SameLine();
@@ -614,8 +710,8 @@ internal sealed partial class PoseWindow {
                 var name = skeleton.Names[i];
                 if( preview.ScreenOf( caster.Bone( name ) ) is not { } at ) continue;
                 var onPage = PoseTools.OnPage( name, Page ) || Page == PoseTools.Page.All;
-                var parent = skeleton.Parents[i];
-                if( parent >= 0 && preview.ScreenOf( caster.Bone( skeleton.Names[parent] ) ) is { } up ) draw.AddLine( up, at, onPage ? 0x70FFFFFFu : 0x28FFFFFFu );
+                var parent = i < skeleton.Parents.Length ? skeleton.Parents[i] : -1;
+                if( parent >= 0 && parent < skeleton.Names.Length && preview.ScreenOf( caster.Bone( skeleton.Names[parent] ) ) is { } up ) draw.AddLine( up, at, onPage ? 0x70FFFFFFu : 0x28FFFFFFu );
                 var chosen = Chosen.Contains( name );
                 var keyed = PoseLayer.Bones.ContainsKey( name );
                 var colour = chosen ? 0xFF30E0FFu : keyed ? 0xFF6060FFu : PoseTools.IsLeft( name ) ? 0xC0F0A050u : PoseTools.IsRight( name ) ? 0xC04090F0u : 0xB0FFFFFFu;

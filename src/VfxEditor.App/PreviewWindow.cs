@@ -37,6 +37,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     private float Speed = 1f;
     private const int FramesPerSecond = SkillTimeline.FramesPerSecond; // AVFX files and skill timelines share the clock
     private int LoopLength = 300;         // frames before restarting an effect that never ends
+    private int? CustomLength;            // explicit user playback upper limit (overrides 300 / Skill.Length)
     private double Accumulator;
     private int SeekTarget = -1;
     private readonly PreviewSound Sound = new();
@@ -285,10 +286,18 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             for( var i = 0; i < steps; i++ ) {
                 Runtime.Step();
                 foreach( var other in Others ) other.Step();
-                if( Loop && ( Runtime.Finished || Runtime.Time >= length && !( Runtime.Endless && Runtime.Particles.Count > 0 ) ) ) {
-                    Runtime.Reset();
-                    foreach( var other in Others ) other.Reset();
-                    Sound.Stop();
+                var hitCustom = CustomLength is { } cap && Runtime.Time >= cap;
+                var hitAuto = CustomLength == null && ( Runtime.Finished || Runtime.Time >= length && !( Runtime.Endless && Runtime.Particles.Count > 0 ) );
+                if( hitCustom || hitAuto ) {
+                    if( Loop ) {
+                        Runtime.Reset();
+                        foreach( var other in Others ) other.Reset();
+                        Sound.Stop();
+                    }
+                    else if( hitCustom ) {
+                        Playing = false;
+                        break;
+                    }
                 }
             }
         }
@@ -368,12 +377,30 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         public bool Playing { get => preview.Playing; set => preview.Playing = value; }
         public bool Loop { get => preview.Loop; set => preview.Loop = value; }
         public float Speed { get => preview.Speed; set => preview.Speed = value; }
+        public bool HasCustomLength => preview.CustomLength.HasValue;
+        public void SetLength( int? frames ) => preview.SetCustomLength( frames );
         public void Seek( int frame ) { preview.SeekTarget = Math.Clamp( frame, 0, Length ); preview.Playing = false; }
         public float? AgeOf( AvfxNode node ) => preview.Skill != null || node?.File != preview.CurrentFile ? null : preview.Runtime?.AgeOf( node );
     }
 
+    private void SetCustomLength( int? frames ) {
+        if( frames is { } f && f > 0 ) {
+            var clamped = Math.Clamp( f, 10, 30000 );
+            CustomLength = clamped;
+            LoopLength = clamped;
+            if( Skill != null ) Skill.CustomLength = clamped;
+        }
+        else {
+            CustomLength = null;
+            LoopLength = 300;
+            if( Skill != null ) Skill.CustomLength = null;
+        }
+    }
+
     /// <summary>The whole of it: effects that never end are cut off, longer ones are not.</summary>
-    private int Length => Skill != null ? ( int )Skill.Skill.Length : CurrentFile == null ? LoopLength
+    private int Length => CustomLength is { } cap
+        ? cap
+        : Skill != null ? ( int )Skill.Skill.Length : CurrentFile == null ? LoopLength
         : Math.Max( Runtime is { Endless: true } ? ( ( int )Runtime.Time / LoopLength + 1 ) * LoopLength : LoopLength, CurrentFile.Main.Timelines.Select( t => Playback.StartOf( t ) + t.Items.Select( i => i.EndTime.Value ).DefaultIfEmpty( 0 ).Max() + 30 ).DefaultIfEmpty( 0 ).Max() );
 
     // ===== Outlines of what is selected =====
@@ -821,7 +848,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     // ===== A model file on its own =====
 
     private SceneProp? ModelShown;
-    private (int File, string Source) ModelKey;
+    private (int File, string Source, string Mod) ModelKey;
     private bool ActorsWereHidden;
     public string ModelNote = "";
 
@@ -832,8 +859,11 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     private void ShowModelFile() {
         var doc = Plugin.MdlManager.Managers.Select( m => m.ActiveDocument ).FirstOrDefault( d => d?.File != null );
         if( doc?.File is not { } file ) { if( ModelShown != null ) PutModelAway(); return; }
-        var source = doc.AutomationSummary()["source"]?.ToString() ?? "model.mdl";
-        var key = (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( file ), source);
+        var summary = doc.AutomationSummary();
+        var replace = summary["replace"]?.ToString();
+        var source = !string.IsNullOrEmpty( replace ) ? replace : ( summary["source"]?.ToString() ?? "model.mdl" );
+        var mod = EffectMod.Current?.Source ?? "";
+        var key = (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( file ), source, mod);
         if( key == ModelKey && ModelShown != null ) return;
         var first = ModelShown == null;
         RemoveModelProp();
@@ -841,6 +871,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         try {
             ModelShown = SceneProps.Add( source, file.ToBytes() );
             ModelShown.Position = Vector3.Zero;
+            if( Gui.Modern ) Gui.ToFront( Title );
             if( first ) ActorsWereHidden = Stage.HideActors;
             Stage.HideActors = true;
             // Frame it: its middle, far enough to see all of it
@@ -930,7 +961,8 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             SkillRace = CharacterSetup.Current.Race;
             PhysicsSway.OpenFile = OpenPhysics;
             HeardSounds.Clear();
-            Skill = new SkillPlayer( load(), distance ) { OpenFile = OpenEffect, Heard = Hear };
+            if( path != SkillPath ) CustomLength = null;
+            Skill = new SkillPlayer( load(), distance ) { OpenFile = OpenEffect, Heard = Hear, CustomLength = CustomLength };
             Sound.Refresh();
             SkillPath = path;
             SkillError = "";
@@ -974,7 +1006,10 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             Accumulator -= ( int )Accumulator;
             if( Playback.Wrap( Skill.Time ) is { } back ) { SeekTarget = back; return; }
             for( var i = 0; i < steps; i++ ) {
-                if( Loop && Skill.Finished ) Skill.Reset();
+                if( Skill.Finished ) {
+                    if( Loop ) Skill.Reset();
+                    else { Playing = false; break; }
+                }
                 Skill.Step();
             }
             // Effects step 30 times a second; the body moves smoothly in between.

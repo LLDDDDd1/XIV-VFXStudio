@@ -59,12 +59,12 @@ internal sealed class TimelineWindow( EffectSelection selection ) {
         void One( View view, string text, string help ) {
             var active = Mode == view;
             if( active ) {
-                ImGui.PushStyleColor( ImGuiCol.Button, style.Colors[( int )ImGuiCol.TabSelected] );
-                ImGui.PushStyleColor( ImGuiCol.ButtonHovered, style.Colors[( int )ImGuiCol.TabHovered] );
+                ImGui.PushStyleColor( ImGuiCol.Button, Gui.Accent );
+                ImGui.PushStyleColor( ImGuiCol.ButtonHovered, Gui.AeBlueActive );
             }
             else {
-                ImGui.PushStyleColor( ImGuiCol.Button, style.Colors[( int )ImGuiCol.Tab] );
-                ImGui.PushStyleColor( ImGuiCol.ButtonHovered, style.Colors[( int )ImGuiCol.TabHovered] );
+                ImGui.PushStyleColor( ImGuiCol.Button, Gui.AeInputBg );
+                ImGui.PushStyleColor( ImGuiCol.ButtonHovered, style.Colors[( int )ImGuiCol.ButtonHovered] );
             }
             if( ImGui.Button( Gui.T( text ) + $"##mode{( int )view}" ) ) Mode = view;
             ImGui.PopStyleColor( 2 );

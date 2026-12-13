@@ -96,7 +96,9 @@ namespace VfxEditor.Standalone.Core {
 
         /// <summary>The entry a game path resolves to: the preselected option's file if there is one, else the first offered.</summary>
         public Entry Find( string gamePath ) {
-            var matches = entries.Where( e => e.GamePath == gamePath.ToLowerInvariant() ).ToList();
+            if( string.IsNullOrEmpty( gamePath ) ) return null;
+            var clean = gamePath.Replace( '\\', '/' ).TrimStart( '/' ).ToLowerInvariant();
+            var matches = entries.Where( e => e.GamePath == clean ).ToList();
             return matches.FirstOrDefault( e => e.Default ) ?? matches.FirstOrDefault();
         }
 

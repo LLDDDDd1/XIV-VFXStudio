@@ -522,6 +522,19 @@ namespace VfxEditor.FileManager {
         // ==========================
 
         protected virtual void DisplayFileControls() {
+            using( var blueBtn = ImRaii.PushColor( ImGuiCol.Button, Standalone.Gui.Accent ) )
+            using( var blueHov = ImRaii.PushColor( ImGuiCol.ButtonHovered, Standalone.Gui.AeBlueActive ) ) {
+                if( ImGui.Button( Standalone.Gui.T( $"读取游戏 .{Extension}¦Load game .{Extension}" ) + "##DocLoadGame" ) ) Manager.ShowSource();
+            }
+            UiUtils.Tooltip( Standalone.Gui.T( $"从 FFXIV 游戏数据、Penumbra 模组或本地加载 .{Extension} 文件¦Browse and load a .{Extension} file from game data, Penumbra or local disk" ) );
+
+            if( Standalone.Core.BlankFiles.CanCreate( Extension ) ) {
+                ImGui.SameLine( 0, 4 );
+                if( ImGui.Button( Standalone.Gui.T( "+ 空白¦+ Blank" ) + "##DocBlank" ) ) CreateBlank();
+                UiUtils.Tooltip( Standalone.Gui.T( $"新建空白 .{Extension} 文件¦Create a new blank .{Extension} file" ) );
+            }
+
+            ImGui.SameLine( 0, 4 );
             if( UiUtils.OkButton( "UPDATE" ) ) Update();
 
             using( var spacing = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, ImGui.GetStyle().ItemInnerSpacing ) ) {

@@ -105,6 +105,7 @@ internal static unsafe class Program {
 
         var preview = new PreviewWindow( Device, Hwnd );
         Ui = new HostUi( gamePath, Hwnd, firstRun, preview, DpiScale, args.Contains( "--modern" ) ? true : args.Contains( "--classic" ) ? false : null );
+        if( int.TryParse( GetArg( args, "--workspace" ), out var wsIdx ) ) Ui.UseWorkspace( wsIdx );
         foreach( var file in args.Where( ( a, i ) => !a.StartsWith( "--" ) && ( i == 0 || args[i - 1] is not ("--capture" or "--export") ) && File.Exists( a ) ) ) OpenDropped( file );
         // --open a|b opens several files
         var opening = 0;

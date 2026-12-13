@@ -37,12 +37,18 @@ namespace VfxEditor.FileManager {
                 ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 2 );
             }
 
-            if( ActiveDocument == null ) { // No documents, make it clear how to add a new one
-                var btnW = 150f;
+            if( ActiveDocument == null ) { // No documents, make it clear how to load from game or create blank
+                var btnW = 160f;
                 var canBlank = Standalone.Core.BlankFiles.CanCreate( Extension );
                 var totalW = canBlank ? btnW * 2 + 12f : btnW;
                 ImGui.SetCursorPos( ImGui.GetCursorPos() + new Vector2( System.MathF.Max( 0, ( ImGui.GetContentRegionAvail().X - totalW ) / 2f ), 25f ) );
-                if( ImGui.Button( UiText.Label( "NEW" ), new( btnW, 35 ) ) ) AddDocument();
+                using( var blueBtn = ImRaii.PushColor( ImGuiCol.Button, Standalone.Gui.Accent ) )
+                using( var blueHov = ImRaii.PushColor( ImGuiCol.ButtonHovered, Standalone.Gui.AeBlueActive ) ) {
+                    if( ImGui.Button( Standalone.Gui.T( $"从游戏读取 .{Extension}¦Load game .{Extension}" ) + "##EmptyLoadGame", new( btnW, 35 ) ) ) {
+                        AddDocument();
+                        ShowSource();
+                    }
+                }
                 if( canBlank ) {
                     ImGui.SameLine( 0, 12f );
                     if( ImGui.Button( Standalone.Gui.T( $"新建空白 .{Extension}¦New blank .{Extension}" ), new( btnW, 35 ) ) ) AddBlankDocument();

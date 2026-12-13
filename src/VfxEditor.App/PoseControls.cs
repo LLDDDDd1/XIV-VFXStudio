@@ -44,13 +44,13 @@ internal sealed partial class PoseWindow {
 
     /// <summary>Where a bone points: to its first child that is not an extra (as the motion paths take it).</summary>
     private int ChildOf( Standalone.Core.HavokSkeleton skeleton, int bone ) {
-        if( ChildrenOf != skeleton || FirstChild == null ) {
+        if( ChildrenOf != skeleton || FirstChild == null || FirstChild.Length != skeleton.Count ) {
             FirstChild = Enumerable.Repeat( -1, skeleton.Count ).ToArray();
-            for( var i = 0; i < skeleton.Count; i++ )
-                if( skeleton.Parents[i] is var p and >= 0 && FirstChild[p] < 0 && PoseTools.PageOf( skeleton.Names[i] ) is not ( PoseTools.Page.Extra or PoseTools.Page.Ivcs ) ) FirstChild[p] = i;
+            for( var i = 0; i < skeleton.Count && i < skeleton.Parents.Length; i++ )
+                if( skeleton.Parents[i] is var p and >= 0 && p < FirstChild.Length && FirstChild[p] < 0 && PoseTools.PageOf( skeleton.Names[i] ) is not ( PoseTools.Page.Extra or PoseTools.Page.Ivcs ) ) FirstChild[p] = i;
             ChildrenOf = skeleton;
         }
-        return FirstChild[bone];
+        return bone >= 0 && bone < FirstChild.Length ? FirstChild[bone] : -1;
     }
 
     /// <summary>Draws the controllers and handles the mouse on them; true when the mouse is theirs this frame.</summary>
@@ -67,7 +67,7 @@ internal sealed partial class PoseWindow {
             if( ControllersOnPage && Page != PoseTools.Page.All && !PoseTools.OnPage( name, Page ) && !Chosen.Contains( name ) ) continue;
             var at = pose[i].Translation;
             var child = ChildOf( skeleton, i );
-            var along = child >= 0 ? pose[child].Translation - at : Vector3.Zero;
+            var along = child >= 0 && child < pose.Length ? pose[child].Translation - at : Vector3.Zero;
             if( LookOf( name, along.Length() ) is not { } shape ) continue;
             // Round the bone, a little way along it; the flat ring lies level; the whole body's lies on the ground
             Vector3 normal, centre = at;

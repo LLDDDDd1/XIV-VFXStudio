@@ -260,6 +260,11 @@ namespace VfxEditor.Formats.MtrlFormat {
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
 
+            if( ColorTableEnabled && Table != null ) {
+                using var tab = ImRaii.TabItem( UiText.Label( "Color Table" ) );
+                if( tab ) Table?.Draw();
+            }
+
             using( var tab = ImRaii.TabItem( UiText.Label( "Parameters" ) ) ) {
                 if( tab ) DrawParameters();
             }
@@ -274,11 +279,6 @@ namespace VfxEditor.Formats.MtrlFormat {
 
             using( var tab = ImRaii.TabItem( UiText.Label( "Color Sets" ) ) ) {
                 if( tab ) ColorSetView.Draw();
-            }
-
-            if( ColorTableEnabled && Table != null ) {
-                using var tab = ImRaii.TabItem( UiText.Label( "Color Table" ) );
-                if( tab ) Table?.Draw();
             }
         }
 
@@ -305,7 +305,7 @@ namespace VfxEditor.Formats.MtrlFormat {
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Keys" ) ) ) {
+            using( var tab = ImRaii.TabItem( UiText.Label( "Shader Keys" ) ) ) {
                 if( tab ) KeyView.Draw();
             }
 

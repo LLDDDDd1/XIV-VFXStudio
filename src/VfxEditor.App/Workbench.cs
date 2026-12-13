@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json;
+using Dalamud.Interface;
 using Hexa.NET.ImGui;
 using VfxEditor.FileManager;
 using DalamudWindow = global::Dalamud.Interface.Windowing.Window;
@@ -24,15 +25,18 @@ internal sealed unsafe class Workbench {
         public bool Seconds { get; set; }
     }
 
-    /// <summary>Workspaces, as in After Effects: the same panels, sized for one kind of work. Front = the bottom tab brought forward.</summary>
-    public static readonly (string Name, string Tip, float Editors, float Left, float Bottom, string Front)[] Workspaces = [
-        ("标准¦Standard", "预览、参数和下方面板各占一块¦Preview, settings and the panels below share the room", 0, 0.18f, 0.46f, NodeGraphWindow.Title),
-        ("动画¦Animation", "时间轴放大，用来调关键帧和曲线¦A tall timeline, for keyframes and curves", 0.30f, 0.15f, 0.60f, TimelineWindow.Title),
-        ("预览¦Preview", "预览尽量大，其余面板收窄¦The preview as large as can be, the other panels narrow", 0.27f, 0.13f, 0.26f, TimelineWindow.Title),
+    /// <summary>4 AE-style task workspaces matching the Figma redesign. Each workspace has its own layout & panels.</summary>
+    public static readonly (FontAwesomeIcon Icon, string Name, string Tip, float Editors, float Left, float Bottom, string Front, bool FullBottom)[] Workspaces = [
+        (FontAwesomeIcon.Magic, "特效 VFX¦VFX", "AE 全宽图层合成时间轴 + 左侧大纲 + 右侧特效/贴图编辑器¦Full-width AE layer timeline, Outliner, 3D preview and AVFX/TEX editors", 0.28f, 0.19f, 0.35f, TimelineWindow.Title, true),
+        (FontAwesomeIcon.Bone, "动作与骨骼¦Pose & Rig", "左侧完整骨骼与动作属性 + 中间 3D 视口与动作时间轴 + 右侧 PAP/SKLB/PHYB¦Full-height Pose & IK/Physics studio, center 3D + Pose Timeline, PAP/SKLB/PHYB editors", 0.27f, 0.24f, 0.31f, PoseTimeline.Title, false),
+        (FontAwesomeIcon.Palette, "材质与着色器¦Material & Shader", "左侧灯光控制 + 全高 3D 材质球视口 + 右侧 MTRL/SHPK/MDL/TEX 检查器¦Studio lights, full-height 3D LookDev viewport, and MTRL/SHPK/MDL/TEX editors", 0.39f, 0.17f, 0f, "", false),
+        (FontAwesomeIcon.Film, "技能与模组¦Skill & Mod", "宽屏 3D 技能预览 + 全宽多轨技能排布 + 右侧 TMB/SCD/ULD/替换/导出¦Wide 3D skill preview, full-width skill arrangement, and TMB/SCD/ULD/Mod tools", 0.35f, 0f, 0.36f, ArrangeWindow.Title, true),
     ];
 
     /// <summary>Brings a window's tab forward (set by the host).</summary>
     public Action<string> Front = _ => { };
+    /// <summary>Called when the user switches one of the 4 top task modes.</summary>
+    public Action<int> OnModeChanged = _ => { };
     private string? FrontNext;
 
     private static readonly string FilePath = Path.Combine( Dalamud.PluginInterface.ConfigDirectory.ToString(), "interface.json" );
@@ -94,12 +98,13 @@ internal sealed unsafe class Workbench {
 
     private uint DockOf( string title ) => Place( title switch {
         OutlinerWindow.Title or PoseWindow.Title => Now.Left,
-        PreviewWindow.Title => Now.Center,
+        PreviewWindow.Title or TexViewer.Title => Now.Center,
         NodeGraphWindow.Title or TimelineWindow.Title or ArrangeWindow.Title => Now.Bottom,
         CurvesWindow.Title or PresetsWindow.Title => Now.Bottom,
         // The pose timeline under the preview; when that panel has gone (nothing left in it), it is made again
         PoseTimeline.Title => Gui.Redock.Contains( title ) ? Below() : Now.Bottom,
-        _ when title.EndsWith( "###ExportMod" ) || title.EndsWith( "###EffectMod" ) || title.EndsWith( "###Lights" ) || title.EndsWith( "###Motions" ) || title.EndsWith( "###ReplaceSkill" ) => Now.Right,
+        _ when title.EndsWith( "###Lights" ) => Now.Workspace == 2 && Now.Left != 0 ? Now.Left : Now.Right,
+        _ when title.EndsWith( "###ExportMod" ) || title.EndsWith( "###EffectMod" ) || title.EndsWith( "###Motions" ) || title.EndsWith( "###ReplaceSkill" ) => Now.Right,
         _ => 0,
     } );
 
@@ -148,56 +153,74 @@ internal sealed unsafe class Workbench {
         Rebuild = false;
         ImGui.DockSpace( root, Vector2.Zero, ImGuiDockNodeFlags.None );
         ImGui.End();
-        if( FrontNext != null ) { Front( FrontNext ); FrontNext = null; }
+        if( !string.IsNullOrEmpty( FrontNext ) ) { Front( FrontNext ); FrontNext = null; }
     }
 
     private void Build( uint root, Vector2 size ) {
         ImGuiP.DockBuilderRemoveNode( root );
         ImGuiP.DockBuilderAddNode( root, ( ImGuiDockNodeFlags )( 1 << 10 ) ); // a dock space
         ImGuiP.DockBuilderSetNodeSize( root, size );
-        uint left, right, bottom, rest = root;
-        // Half of the width for the preview; on small screens the editors keep what their pages need.
+        uint left = 0, right = 0, bottom = 0, rest = root;
         var space = Workspaces[Math.Clamp( Now.Workspace, 0, Workspaces.Length - 1 )];
-        var editors = space.Editors > 0 ? space.Editors : Math.Clamp( 560 * Scale / size.X, 0.315f, 0.42f );
-        ImGuiP.DockBuilderSplitNode( rest, ImGuiDir.Right, editors, &right, &rest );
-        ImGuiP.DockBuilderSplitNode( rest, ImGuiDir.Left, space.Left / ( 1 - editors ), &left, &rest );
-        ImGuiP.DockBuilderSplitNode( rest, ImGuiDir.Down, space.Bottom, &bottom, &rest );
+        var editors = space.Editors > 0 ? space.Editors : Math.Clamp( 520 * Scale / size.X, 0.27f, 0.38f );
+        if( space.FullBottom ) {
+            // True After Effects layout: full-width bottom timeline across the entire window width.
+            if( space.Bottom > 0 ) ImGuiP.DockBuilderSplitNode( rest, ImGuiDir.Down, space.Bottom, &bottom, &rest );
+            ImGuiP.DockBuilderSplitNode( rest, ImGuiDir.Right, editors, &right, &rest );
+            if( space.Left > 0 ) ImGuiP.DockBuilderSplitNode( rest, ImGuiDir.Left, space.Left / ( 1 - editors ), &left, &rest );
+        }
+        else {
+            ImGuiP.DockBuilderSplitNode( rest, ImGuiDir.Right, editors, &right, &rest );
+            if( space.Left > 0 ) ImGuiP.DockBuilderSplitNode( rest, ImGuiDir.Left, space.Left / ( 1 - editors ), &left, &rest );
+            if( space.Bottom > 0 ) ImGuiP.DockBuilderSplitNode( rest, ImGuiDir.Down, space.Bottom, &bottom, &rest );
+        }
         FrontNext = space.Front;
         (Now.Left, Now.Center, Now.Right, Now.Bottom) = (left, rest, right, bottom);
         // Windows that were open before go back to their places too.
-        ImGuiP.DockBuilderDockWindow( Gui.Window( OutlinerWindow.Title ), left );
-        ImGuiP.DockBuilderDockWindow( Gui.Window( PoseWindow.Title ), left ); // the pose studio a tab beside the outliner
+        var leftOrRight = left != 0 ? left : right;
+        var bottomOrRest = bottom != 0 ? bottom : rest;
+        ImGuiP.DockBuilderDockWindow( Gui.Window( OutlinerWindow.Title ), leftOrRight );
+        ImGuiP.DockBuilderDockWindow( Gui.Window( PoseWindow.Title ), leftOrRight );
         ImGuiP.DockBuilderDockWindow( Gui.Window( PreviewWindow.Title ), rest );
-        // The curves' tab right beside the timeline's
-        foreach( var title in new[] { NodeGraphWindow.Title, TimelineWindow.Title, CurvesWindow.Title, ArrangeWindow.Title, PresetsWindow.Title, PoseTimeline.Title } ) ImGuiP.DockBuilderDockWindow( Gui.Window( title ), bottom );
+        ImGuiP.DockBuilderDockWindow( Gui.Window( TexViewer.Title ), rest );
+        foreach( var title in new[] { NodeGraphWindow.Title, TimelineWindow.Title, CurvesWindow.Title, ArrangeWindow.Title, PresetsWindow.Title, PoseTimeline.Title } ) ImGuiP.DockBuilderDockWindow( Gui.Window( title ), bottomOrRest );
         foreach( var manager in HostUi.Managers() ) ImGuiP.DockBuilderDockWindow( Gui.Window( manager.WindowName ), right );
-        if( Plugin.TextureManager != null ) ImGuiP.DockBuilderDockWindow( Gui.Window( Plugin.TextureManager.WindowName ), right ); // the texture editor is a window of its own kind
-        foreach( var id in new[] { "ExportMod", "EffectMod", "Motions", "ReplaceSkill", "Lights" } ) ImGuiP.DockBuilderDockWindow( $"###{id}@docked", right );
+        if( Plugin.TextureManager != null ) ImGuiP.DockBuilderDockWindow( Gui.Window( Plugin.TextureManager.WindowName ), right );
+        ImGuiP.DockBuilderDockWindow( "###Lights@docked", Now.Workspace == 2 && left != 0 ? left : right );
+        foreach( var id in new[] { "ExportMod", "EffectMod", "Motions", "ReplaceSkill" } ) ImGuiP.DockBuilderDockWindow( $"###{id}@docked", right );
         ImGuiP.DockBuilderFinish( root );
         // Tabs have their own close buttons.
-        foreach( var id in new[] { left, rest, right, bottom } ) ImGuiP.DockBuilderGetNode( id ).LocalFlags |= ( ImGuiDockNodeFlags )( 1 << 14 | 1 << 15 );
+        foreach( var id in new[] { left, rest, right, bottom } ) if( id != 0 ) ImGuiP.DockBuilderGetNode( id ).LocalFlags |= ( ImGuiDockNodeFlags )( 1 << 14 | 1 << 15 );
         Save();
     }
 
     public int Workspace => Now.Workspace;
 
-    /// <summary>Lays the panels out for another workspace (each has its proportions; panels open stay open).</summary>
+    /// <summary>Lays the panels out for another workspace and switches to its dedicated UI panel set.</summary>
     public void UseWorkspace( int index ) {
-        Now.Workspace = index;
-        ResetLayout();
+        Now.Workspace = Math.Clamp( index, 0, Workspaces.Length - 1 );
+        Rebuild = true;
+        Save();
+        OnModeChanged( Now.Workspace );
     }
 
-    /// <summary>The workspaces as tabs in the menu bar.</summary>
+    /// <summary>The 4 AE-style task mode pills in the top menu bar.</summary>
     public void DrawSwitcher() {
         if( !Now.Modern ) return;
-        Gui.TextDisabled( "工作区¦Workspace" );
+        ImGui.PushStyleVar( ImGuiStyleVar.FrameRounding, 4 * Scale );
+        ImGui.PushStyleVar( ImGuiStyleVar.FramePadding, new Vector2( 9, 2 ) * Scale );
         for( var i = 0; i < Workspaces.Length; i++ ) {
             var on = i == Now.Workspace;
-            if( on ) ImGui.PushStyleColor( ImGuiCol.Text, 0xFF6CD8FF );
-            if( ImGui.MenuItem( $"{Gui.T( Workspaces[i].Name )}###space{i}", "", false ) ) UseWorkspace( i );
-            if( on ) ImGui.PopStyleColor();
+            ImGui.PushStyleColor( ImGuiCol.Button, on ? Gui.Accent : Gui.AeViewportBg );
+            ImGui.PushStyleColor( ImGuiCol.ButtonHovered, on ? Gui.AeBlueActive : Gui.AeCardBg );
+            ImGui.PushStyleColor( ImGuiCol.ButtonActive, Gui.AeBlueActive );
+            ImGui.PushStyleColor( ImGuiCol.Text, on ? new Vector4( 1, 1, 1, 1 ) : new Vector4( 0.70f, 0.70f, 0.70f, 1 ) );
+            if( ImGui.Button( $"{Workspaces[i].Icon.ToIconString()} {Gui.T( Workspaces[i].Name )}###space{i}" ) ) UseWorkspace( i );
+            ImGui.PopStyleColor( 4 );
             if( ImGui.IsItemHovered() ) Gui.SetTooltip( Workspaces[i].Tip );
+            if( i + 1 < Workspaces.Length ) ImGui.SameLine( 0, 3 * Scale );
         }
+        ImGui.PopStyleVar( 2 );
     }
 
     public void DrawMenu() {

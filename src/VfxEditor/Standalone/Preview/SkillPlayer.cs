@@ -16,7 +16,11 @@ namespace VfxEditor.Standalone.Preview {
         public readonly List<AvfxRuntime> Effects = [];
         /// <summary>Frames played so far (30 per second).</summary>
         public float Time { get; private set; }
-        public bool Finished => Time >= Skill.Length + 90 || Time >= Skill.Length && Effects.All( e => e.Particles.Count == 0 );
+        /// <summary>Optional user-defined playback upper limit (in frames). Null uses Skill.Length.</summary>
+        public int? CustomLength { get; set; }
+        public bool Finished => CustomLength is { } cap
+            ? Time >= cap
+            : Time >= Skill.Length + 90 || Time >= Skill.Length && Effects.All( e => e.Particles.Count == 0 );
 
         /// <summary>Lets an editor supply the file it has open for an effect path, so edits show while the skill plays.</summary>
         public Func<string, AvfxFile> OpenFile;
@@ -85,7 +89,8 @@ namespace VfxEditor.Standalone.Preview {
             foreach( var effect in Effects ) effect.Step();
             Effects.RemoveAll( e => e.Finished );
             Time += 1;
-            if( Endless && Time >= Skill.Length ) Time -= Skill.Length;
+            var limit = CustomLength is { } cap ? ( float )cap : Skill.Length;
+            if( Endless && limit > 0 && Time >= limit ) Time -= limit;
         }
 
         private void Start( SkillTimeline.Effect e ) {

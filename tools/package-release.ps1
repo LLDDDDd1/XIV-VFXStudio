@@ -61,12 +61,33 @@ if (Test-Path $appRuntimes) {
 
 # 3. Copy isolated .NET 10 Microsoft.NETCore.App runtime (shared by both GUI and CLI)
 Write-Host "[4/6] Bundling isolated .NET 10 runtime..."
-$dotnetRoot = Split-Path -Parent (Get-Command dotnet).Source
+$candidates = @(
+    $env:DOTNET_ROOT,
+    (Split-Path -Parent (Get-Command dotnet).Source),
+    "C:\Program Files\dotnet"
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
+
+$dotnetRoot = $null
+$fxrVer = $null
+$rtVer = $null
+foreach ($cand in $candidates) {
+    $fxrDir = Join-Path $cand "host\fxr"
+    $ncDir = Join-Path $cand "shared\Microsoft.NETCore.App"
+    if ((Test-Path $fxrDir) -and (Test-Path $ncDir)) {
+        $f = (Get-ChildItem $fxrDir -Directory | Where-Object { $_.Name -like "10.*" } | Sort-Object Name -Descending | Select-Object -First 1).Name
+        $r = (Get-ChildItem $ncDir -Directory | Where-Object { $_.Name -like "10.*" } | Sort-Object Name -Descending | Select-Object -First 1).Name
+        if ($f -and $r) {
+            $dotnetRoot = $cand
+            $fxrVer = $f
+            $rtVer = $r
+            break
+        }
+    }
+}
+if (-not $dotnetRoot) { throw "Could not find installed .NET 10 runtime in: $($candidates -join ', ')" }
 $hostFxrBase = Join-Path $dotnetRoot "host\fxr"
 $netCoreBase = Join-Path $dotnetRoot "shared\Microsoft.NETCore.App"
-$fxrVer = (Get-ChildItem $hostFxrBase -Directory | Where-Object { $_.Name -like "10.*" } | Sort-Object Name -Descending | Select-Object -First 1).Name
-$rtVer = (Get-ChildItem $netCoreBase -Directory | Where-Object { $_.Name -like "10.*" } | Sort-Object Name -Descending | Select-Object -First 1).Name
-if (-not $fxrVer -or -not $rtVer) { throw "Could not find installed .NET 10 runtime under $dotnetRoot" }
+Write-Host "  Using .NET runtime $rtVer (fxr $fxrVer) from $dotnetRoot"
 
 New-Item -ItemType Directory -Path (Join-Path $runtimeDir "host\fxr\$fxrVer"), (Join-Path $runtimeDir "shared\Microsoft.NETCore.App\$rtVer") -Force | Out-Null
 Copy-Item -Path (Join-Path $hostFxrBase "$fxrVer\*") -Destination (Join-Path $runtimeDir "host\fxr\$fxrVer") -Recurse -Force

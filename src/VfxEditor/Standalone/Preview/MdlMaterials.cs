@@ -206,7 +206,7 @@ namespace VfxEditor.Standalone.Preview {
                 var hashKey = $"{idPath}|{basePath}|{Stamp( idLocal )}|{Stamp( baseLocal )}|v3";
                 var hash = Convert.ToHexString( System.Security.Cryptography.SHA1.HashData( [.. data, .. Encoding.UTF8.GetBytes( hashKey )] ) )[..20];
                 var gamePath = $"vfxstudio/baked/{hash}.tex";
-                var folder = Path.Combine( Environment.GetFolderPath( Environment.SpecialFolder.LocalApplicationData ), "VfxEditorStandalone", "Baked" );
+                var folder = VfxEditor.Standalone.Core.StudioPaths.BakedCacheDir;
                 var local = Path.Combine( folder, hash + ".tex" );
                 if( !File.Exists( local ) ) {
                     if( Load( idPath ) is not { } id ) return null;

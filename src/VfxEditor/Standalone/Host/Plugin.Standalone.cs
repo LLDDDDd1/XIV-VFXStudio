@@ -126,10 +126,13 @@ namespace VfxEditor {
             WindowSystem = new();
             var savedConfig = Dalamud.PluginInterface.GetPluginConfig() as Configuration;
             Configuration = savedConfig ?? new Configuration();
-            // Upstream defaults its temp/write folder to the XIVLauncher plugin directory; keep standalone files in our own folder.
-            if( savedConfig == null || Configuration.WriteLocation.Contains( Path.Combine( "pluginConfigs", "VFXEditor" ), System.StringComparison.OrdinalIgnoreCase ) )
-                Configuration.WriteLocation = Path.Combine( options.ConfigDirectory, "Temp" );
+            // Keep standalone temp writes in the portable folder (<InstallRoot>\data\cache\docs)
+            // instead of Roaming AppData or XIVLauncher pluginConfigs. Preserve user-customized directories.
+            if( savedConfig == null || VfxEditor.Standalone.Core.StudioPaths.IsLegacyDefaultWriteLocation( Configuration.WriteLocation, options.ConfigDirectory ) ) {
+                Configuration.WriteLocation = VfxEditor.Standalone.Core.StudioPaths.DocsTempDir;
+            }
             Configuration.Setup();
+            System.Threading.Tasks.Task.Run( () => VfxEditor.Standalone.Core.StudioPaths.CleanupStaleTempFiles() );
             if( !Headless ) ConfigWindow = new( Configuration );
 
             // Upstream builds GPU preview resources (gradients, model previews) while parsing files, so a D3D11
@@ -322,7 +325,7 @@ namespace VfxEditor {
 
         /// <summary>Opens a .vfxworkspace made in VFXEditor. Nothing is written next to it.</summary>
         public static void HostOpenWorkspace( string path, bool reset ) {
-            var temp = Path.Combine( Path.GetTempPath(), $"vfx-workspace-{System.Guid.NewGuid():N}" );
+            var temp = Path.Combine( VfxEditor.Standalone.Core.StudioPaths.WorkTempDir, $"vfx-workspace-{System.Guid.NewGuid():N}" );
             try {
                 System.IO.Compression.ZipFile.ExtractToDirectory( path, temp );
                 if( !OpenWorkspaceFolder( temp, reset ) ) throw new InvalidDataException( "不是 VFXEditor 的工程 / not a VFXEditor workspace" );

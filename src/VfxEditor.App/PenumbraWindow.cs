@@ -361,7 +361,7 @@ internal sealed class PenumbraWindow( nint owner, Action<string> openMod, Func<L
     /// <summary>A copy of the mod's file opens in its editor; writing it back goes to the option it came from.</summary>
     private void Edit( ModFolder.Entry entry ) {
         try {
-            var copy = Path.Combine( Path.GetTempPath(), "ffxiv-vfx-mods", Safe( Path.GetFileName( Chosen!.Folder ) ), Safe( entry.Option.Label ), entry.GamePath.Replace( '/', Path.DirectorySeparatorChar ) );
+            var copy = Path.Combine( VfxEditor.Standalone.Core.StudioPaths.ModsTempDir, Safe( Path.GetFileName( Chosen!.Folder ) ), Safe( entry.Option.Label ), entry.GamePath.Replace( '/', Path.DirectorySeparatorChar ) );
             Directory.CreateDirectory( Path.GetDirectoryName( copy )! );
             File.Copy( Path.Combine( Chosen.Folder, entry.Relative ), copy, true );
             OpenedFrom[entry.GamePath] = entry.Option;
@@ -374,7 +374,7 @@ internal sealed class PenumbraWindow( nint owner, Action<string> openMod, Func<L
     private void PutInPreview( ModFolder.Entry entry ) {
         try {
             // A copy where the game path is, so its materials are found beside it
-            var copy = Path.Combine( Path.GetTempPath(), "ffxiv-vfx-mods", Safe( Path.GetFileName( Chosen!.Folder ) ), Safe( entry.Option.Label ), entry.GamePath.Replace( '/', Path.DirectorySeparatorChar ) );
+            var copy = Path.Combine( VfxEditor.Standalone.Core.StudioPaths.ModsTempDir, Safe( Path.GetFileName( Chosen!.Folder ) ), Safe( entry.Option.Label ), entry.GamePath.Replace( '/', Path.DirectorySeparatorChar ) );
             Directory.CreateDirectory( Path.GetDirectoryName( copy )! );
             File.Copy( Path.Combine( Chosen.Folder, entry.Relative ), copy, true );
             var prop = VfxEditor.Standalone.Preview.SceneProps.Add( copy );

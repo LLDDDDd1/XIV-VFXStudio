@@ -622,7 +622,7 @@ internal sealed unsafe class HostUi {
             return false;
         };
         var name = Safe( Path.GetFileNameWithoutExtension( Session.OpenDocuments.FirstOrDefault( d => d.Id == id )?.SourcePath ?? "effect" ) ) + ( keep != null ? "_part" : "" );
-        var output = Path.Combine( Path.GetTempPath(), "ffxiv-vfx-bridge", name, name + ".json" );
+        var output = Path.Combine( StudioPaths.BridgeTempDir, name, name + ".json" );
         var result = Session.ExportSpec( id, output, 300, true, keep );
         if( result["ok"]?.GetValue<bool>() != true ) throw new ArgumentException( result["error"]?["message"]?.ToString() ?? "导出失败 / failed" );
         var link = $"effect{++SentCount}";
@@ -640,7 +640,7 @@ internal sealed unsafe class HostUi {
         var gamePath = File.Exists( source ) ? SkillReplace.GamePathOf( source ) ?? Path.GetFileName( source ) : source;
         if( string.IsNullOrWhiteSpace( gamePath ) ) gamePath = kind switch { "animation" => "animation.pap", "model" => "model.mdl", _ => "skeleton.sklb" };
         var link = $"{kind}{++SentCount}";
-        var folder = Path.Combine( Path.GetTempPath(), "ffxiv-vfx-bridge", link );
+        var folder = Path.Combine( StudioPaths.BridgeTempDir, link );
         var copy = Path.Combine( folder, gamePath.Replace( '/', Path.DirectorySeparatorChar ) );
         Directory.CreateDirectory( Path.GetDirectoryName( copy )! );
         File.WriteAllBytes( copy, file.ToBytes() );
@@ -993,11 +993,19 @@ internal sealed unsafe class HostUi {
                 ImGui.SetClipboardText( StartPage.QqGroup );
                 Notify( $"已复制讨论 QQ 群号：{StartPage.QqGroup}¦Copied QQ Group: {StartPage.QqGroup}" );
             }
+            if( Gui.MenuItem( "打开缓存与备份目录…¦Open Cache & Backups Folder…" ) ) StudioPaths.OpenDataFolder();
+            if( Gui.MenuItem( "清理临时缓存¦Clear Temp Cache" ) ) {
+                var (freed, count) = StudioPaths.ClearCache();
+                Notify( count > 0
+                    ? $"已清理 {count} 个临时文件，释放 {UpdateService.FormatBytes( freed )}¦Cleared {count} temp file(s), freed {UpdateService.FormatBytes( freed )}"
+                    : "临时缓存已为空¦Temp cache is already empty" );
+            }
             if( Gui.MenuItem( "关于与 MIT 开源协议…¦About & MIT License…" ) ) Start.ShowLicenseModal = true;
             ImGui.Separator();
             Gui.TextDisabled( $"XIV-VFXStudio v{UpdateService.CurrentVersion} (MIT)" );
             Gui.TextDisabled( $"游戏目录：{GamePath ?? "-"}¦Game: {GamePath ?? "-"}" );
             Gui.TextDisabled( $"配置: {Dalamud.PluginInterface?.ConfigDirectory}¦Config: {Dalamud.PluginInterface?.ConfigDirectory}" );
+            Gui.TextDisabled( $"缓存与备份: {StudioPaths.LocalRoot}¦Data: {StudioPaths.LocalRoot}" );
             ImGui.EndMenu();
         }
 

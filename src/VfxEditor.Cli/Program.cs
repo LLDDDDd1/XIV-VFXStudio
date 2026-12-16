@@ -249,6 +249,9 @@ switch( command ) {
             ["version"] = UpdateService.CurrentVersion,
             ["installRoot"] = install.InstallRoot,
             ["canSelfUpdate"] = install.CanSelfUpdate,
+            ["cacheDir"] = StudioPaths.CacheRoot,
+            ["autosaveDir"] = StudioPaths.AutosaveDir,
+            ["modBackupsDir"] = StudioPaths.ModBackupsDir,
             ["gamePath"] = gamePath,
             ["gameVersion"] = gamePath == null ? null : GameLocator.GameVersion( gamePath ),
             ["language"] = GameLocator.GuessLanguage( gamePath ).ToString(),
@@ -939,7 +942,7 @@ switch( command ) {
                 Console.WriteLine( $"{Ok( MathF.Abs( added - 30 ) < 0.1f && MathF.Abs( halfAdded - 25 ) < 0.1f )}  an additive layer of 10° over a base of 20° makes 30° (at half weight {halfAdded:F1}°)" );
                 Console.WriteLine( $"{Ok( MathF.Abs( replaced - 10 ) < 0.1f && MathF.Abs( halfReplaced - 15 ) < 0.1f )}  an override layer of 10° replaces the 20° below ({replaced:F1}°; at half weight {halfReplaced:F1}°)" );
                 Console.WriteLine( $"{Ok( MathF.Abs( muted - 20 ) < 0.1f && MathF.Abs( solo - 10 ) < 0.1f )}  muting the top layer leaves {muted:F1}°; soloing it plays it alone ({solo:F1}°)" );
-                var layersFile = Path.Combine( Path.GetTempPath(), "vfx-layers-check.json" );
+                var layersFile = Path.Combine( StudioPaths.WorkTempDir, "vfx-layers-check.json" );
                 VfxEditor.Standalone.Preview.PoseLayer.Save( layersFile );
                 VfxEditor.Standalone.Preview.PoseLayer.Clear();
                 VfxEditor.Standalone.Preview.PoseLayer.Load( layersFile );
@@ -982,7 +985,7 @@ switch( command ) {
                 VfxEditor.Standalone.Preview.PoseLayer.Clear();
                 VfxEditor.Standalone.Preview.PoseLayer.Set( "j_ude_a_l", 0, new System.Numerics.Vector3( 0, 0, 40 ), default, false );
                 VfxEditor.Standalone.Preview.PoseLayer.Set( "j_kubi", 0, new System.Numerics.Vector3( 20, 0, 0 ), default, false );
-                var kept = Path.Combine( Path.GetTempPath(), "vfx-library-check.pose" );
+                var kept = Path.Combine( StudioPaths.WorkTempDir, "vfx-library-check.pose" );
                 VfxEditor.Standalone.Preview.PoseTools.ExportPose( kept, skeleton, VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, standing, 0 ), "check" );
                 VfxEditor.Standalone.Preview.PoseLayer.Clear();
                 var (libraryPose, _, _) = VfxEditor.Standalone.Preview.PoseLayer.ReadPose( kept, skeleton, standing );
@@ -1059,7 +1062,7 @@ switch( command ) {
                 var keptAgainst = MathF.Abs( Between( l0, r0 ) - Between( l1, r1 ) );
                 Console.WriteLine( $"{Ok( MathF.Abs( rightTurned - 45 ) < 1 && keptAgainst < 0.5f )}  copy turn: the right hand turns {rightTurned:F1}° with the left one's 45°" );
                 // Saved with the pose and read back
-                var constraintsFile = Path.Combine( Path.GetTempPath(), "vfx-constraints-check.json" );
+                var constraintsFile = Path.Combine( StudioPaths.WorkTempDir, "vfx-constraints-check.json" );
                 VfxEditor.Standalone.Preview.PoseLayer.Save( constraintsFile );
                 VfxEditor.Standalone.Preview.PoseLayer.Clear();
                 VfxEditor.Standalone.Preview.PoseLayer.Load( constraintsFile );
@@ -1101,7 +1104,7 @@ switch( command ) {
                 // FBX through Blender (only when asked: it runs Blender): the same motion made into an FBX by Blender, then read back
                 if( Option( "--blender" ) is { } blenderAsked ) {
                     var blenderExe = VfxEditor.Standalone.Preview.FbxImport.FindBlender( blenderAsked == "auto" ? null : blenderAsked );
-                    var work = Path.Combine( Path.GetTempPath(), "vfx-fbx-check" );
+                    var work = Path.Combine( StudioPaths.WorkTempDir, "vfx-fbx-check" );
                     Directory.CreateDirectory( work );
                     var bvhFile = Path.Combine( work, "check.bvh" );
                     var fbxFile = Path.Combine( work, "check.fbx" );

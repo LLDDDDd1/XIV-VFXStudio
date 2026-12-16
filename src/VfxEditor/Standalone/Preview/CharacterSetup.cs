@@ -209,7 +209,7 @@ namespace VfxEditor.Standalone.Preview {
             var info = new FileInfo( path );
             var key = $"{info.FullName.ToLowerInvariant()}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
             var hash = Convert.ToHexString( System.Security.Cryptography.SHA1.HashData( System.Text.Encoding.UTF8.GetBytes( key ) ) )[..16];
-            return System.IO.Path.Combine( Environment.GetFolderPath( Environment.SpecialFolder.LocalApplicationData ), "VfxEditorStandalone", "Mcdf", hash );
+            return System.IO.Path.Combine( VfxEditor.Standalone.Core.StudioPaths.McdfCacheDir, hash );
         }
 
         /// <summary>Opens the character file named by <see cref="Mcdf"/> and lets its files stand in for the game's.</summary>

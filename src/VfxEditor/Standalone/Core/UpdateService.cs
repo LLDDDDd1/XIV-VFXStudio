@@ -327,7 +327,7 @@ namespace VfxEditor.Standalone.Core {
                 return (false, "当前为开发构建目录，请前往 GitHub Releases 下载正式发行包¦Running from a development build directory; download the release package from GitHub Releases");
             }
 
-            var workRoot = Path.Combine( Path.GetTempPath(), "XIV-VFXStudio-Update", NormalizeVersionString( update.LatestVersion ) );
+            var workRoot = Path.Combine( StudioPaths.UpdateTempDir, NormalizeVersionString( update.LatestVersion ) );
             var zipPath = Path.Combine( workRoot, string.IsNullOrWhiteSpace( update.AssetName ) ? "update.zip" : update.AssetName );
             var stageDir = Path.Combine( workRoot, "stage" );
 
@@ -536,7 +536,7 @@ namespace VfxEditor.Standalone.Core {
                 $relaunch = '{{Esc( relaunchExe )}}'
                 $callerPid = {{callerPid}}
                 $workRoot = '{{Esc( workRoot )}}'
-                $logPath = Join-Path $env:TEMP 'xiv-vfxstudio-update.log'
+                $logPath = Join-Path '{{Esc( StudioPaths.CacheRoot )}}' 'xiv-vfxstudio-update.log'
 
                 function Write-Log([string]$msg) {
                     $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')

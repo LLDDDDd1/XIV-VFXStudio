@@ -92,7 +92,7 @@ namespace VfxEditor.Standalone.Core {
         // ===== Backups =====
 
         /// <summary>Where backups go; outside the mods, so Penumbra never sees them.</summary>
-        public static string BackupRoot = Path.Combine( Environment.GetFolderPath( Environment.SpecialFolder.LocalApplicationData ), "VfxEditorStandalone", "ModBackups" );
+        public static string BackupRoot = StudioPaths.ModBackupsDir;
         private const int KeepBackups = 40;
 
         public sealed record Backup( string Folder, string Mod, DateTime Time, string Reason, int Files );

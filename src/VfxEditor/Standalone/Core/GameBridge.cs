@@ -38,7 +38,7 @@ namespace VfxEditor.Standalone.Core {
         /// one the game sees (an editor started from a packaged app writes its Roaming somewhere else).
         /// </summary>
         private static string Store( string gamePath, byte[] data ) {
-            var file = Path.Combine( Path.GetTempPath(), "ffxiv-vfx-game", Convert.ToHexString( System.Security.Cryptography.SHA256.HashData( data ) )[..16], Path.GetFileName( gamePath ) );
+            var file = Path.Combine( StudioPaths.GameTempDir, Convert.ToHexString( System.Security.Cryptography.SHA256.HashData( data ) )[..16], Path.GetFileName( gamePath ) );
             Directory.CreateDirectory( Path.GetDirectoryName( file )! );
             if( !File.Exists( file ) ) File.WriteAllBytes( file, data );
             return file;

@@ -369,7 +369,7 @@ namespace VfxEditor.Standalone.Core {
             var source = Path.Combine( folder, image );
             if( !File.Exists( source ) ) throw new FileNotFoundException( $"找不到贴图 / no such texture: {image}" );
             if( Path.GetExtension( source ).ToLowerInvariant() is not (".png" or ".dds" or ".atex" or ".tex") ) throw new ArgumentException( $"贴图要用 png、dds 或 atex / unsupported image: {image}" );
-            var temp = Path.Combine( Path.GetTempPath(), $"vfx-{Guid.NewGuid():N}.atex" );
+            var temp = Path.Combine( StudioPaths.WorkTempDir, $"vfx-{Guid.NewGuid():N}.atex" );
             try {
                 new TextureReplace( gamePath, temp ).ImportFile( source );
                 if( !File.Exists( temp ) || new FileInfo( temp ).Length < 80 ) throw new ArgumentException( $"贴图转换失败 / could not convert {image}" );

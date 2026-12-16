@@ -36,7 +36,7 @@ namespace VfxEditor.Standalone.Core {
         private static string Version => GameLocator.GameVersion( Dalamud.DataManager.GamePath );
 
         public static void Record( string mod, IEnumerable<string> paths ) {
-            if( Dalamud.DataManager == null || mod.StartsWith( Path.GetFullPath( Path.GetTempPath() ), StringComparison.OrdinalIgnoreCase ) ) return;
+            if( Dalamud.DataManager == null || StudioPaths.IsTemporaryPath( mod ) ) return;
             lock( Lock ) {
                 var exports = Load();
                 exports.RemoveAll( e => e.Mod.Equals( mod, StringComparison.OrdinalIgnoreCase ) );

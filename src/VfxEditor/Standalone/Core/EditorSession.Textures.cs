@@ -51,7 +51,7 @@ namespace VfxEditor.Standalone.Core {
             var path = $"vfx/common/texture/studio/{name.ToLowerInvariant()}_{hash}.atex";
             var texture = file.Main.Textures.FirstOrDefault( t => t.PathTrimmed == path );
             if( texture == null ) {
-                var temp = Path.Combine( Path.GetTempPath(), $"vfx-{Guid.NewGuid():N}.png" );
+                var temp = Path.Combine( StudioPaths.WorkTempDir, $"vfx-{Guid.NewGuid():N}.png" );
                 try {
                     File.WriteAllBytes( temp, png );
                     Texture( temp, "", path );

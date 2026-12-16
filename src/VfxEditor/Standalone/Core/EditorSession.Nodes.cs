@@ -52,7 +52,7 @@ namespace VfxEditor.Standalone.Core {
             var nodes = NodesOf( file, kind );
             var before = Kinds.ToDictionary( k => k, k => NodesOf( file, k ).Count );
             if( !string.IsNullOrEmpty( fromId ) ) {
-                var temp = Path.Combine( Path.GetTempPath(), $"vfx-{Guid.NewGuid():N}.vfxedit2" );
+                var temp = Path.Combine( StudioPaths.WorkTempDir, $"vfx-{Guid.NewGuid():N}.vfxedit2" );
                 try {
                     AvfxFile.Export( NodesOf( Effect( fromId ), kind )[Math.Max( 0, copyOf )], temp, true );
                     file.Import( temp );

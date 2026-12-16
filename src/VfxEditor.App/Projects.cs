@@ -12,7 +12,7 @@ internal sealed class Projects( EditorSession session, nint owner, Action<string
     private const int Copies = 8;
     private const double Every = 60; // seconds
 
-    private readonly string Folder = Path.Combine( Dalamud.PluginInterface.ConfigDirectory.ToString(), "autosave" );
+    private readonly string Folder = StudioPaths.AutosaveDir;
     private string Running => Path.Combine( Folder, "running" ); // holds the process id while the editor is open
     private string Current = "", Recover = "";
     private double Next;

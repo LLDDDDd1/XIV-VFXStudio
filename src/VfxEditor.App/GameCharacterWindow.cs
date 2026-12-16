@@ -195,7 +195,7 @@ internal sealed class GameCharacterWindow( Action<string> openGame, Action<strin
         if( file.Modded ) {
             // A copy: the mod's own file changes only when written back through the mod browser.
             try {
-                var copy = Path.Combine( Path.GetTempPath(), "ffxiv-vfx-game", file.GamePath.Replace( '/', Path.DirectorySeparatorChar ) );
+                var copy = Path.Combine( VfxEditor.Standalone.Core.StudioPaths.GameTempDir, file.GamePath.Replace( '/', Path.DirectorySeparatorChar ) );
                 Directory.CreateDirectory( Path.GetDirectoryName( copy )! );
                 System.IO.File.Copy( file.Actual, copy, true );
                 openModFile( copy, file.GamePath );

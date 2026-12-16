@@ -60,7 +60,7 @@ print("VFXSTUDIO: done", int(start), int(end))
         /// <summary>Turns an FBX into a BVH in the temp folder with Blender, and reads it.</summary>
         public static BvhImport.Motion Read( string fbx, string blender ) {
             if( blender == null || !File.Exists( blender ) ) throw new FileNotFoundException( "导入 FBX 需要 Blender：没有找到 blender.exe / importing FBX needs Blender: blender.exe not found" );
-            var folder = Path.Combine( Path.GetTempPath(), "vfxstudio-fbx" );
+            var folder = VfxEditor.Standalone.Core.StudioPaths.FbxTempDir;
             Directory.CreateDirectory( folder );
             var script = Path.Combine( folder, "fbx_to_bvh.py" );
             var bvh = Path.Combine( folder, $"{Guid.NewGuid():N}.bvh" );

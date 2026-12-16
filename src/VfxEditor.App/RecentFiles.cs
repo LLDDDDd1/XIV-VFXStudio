@@ -82,7 +82,7 @@ internal sealed class RecentFiles {
         var norm = path.Replace( '/', '\\' );
         if( norm.Contains( "\\autosave\\", StringComparison.OrdinalIgnoreCase ) ) return;
         if( norm.EndsWith( "\\Files\\default_vfx.avfx", StringComparison.OrdinalIgnoreCase ) ) return;
-        if( norm.StartsWith( Path.GetTempPath(), StringComparison.OrdinalIgnoreCase ) ) return;
+        if( VfxEditor.Standalone.Core.StudioPaths.IsTemporaryPath( norm ) ) return;
 
         EnsureLoaded();
         var ext = Path.GetExtension( path ).TrimStart( '.' ).ToLowerInvariant();

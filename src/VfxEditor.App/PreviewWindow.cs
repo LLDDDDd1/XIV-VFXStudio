@@ -84,6 +84,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         Hwnd = hwnd;
         Tools = new ViewportTools( Selection, Camera ) { Seen = place => Renderer.Pick( Runtime, Camera, place ) };
         Transform = new TransformPanel( Selection, Tools );
+        MdlMaterials.OpenMtrl = OpenMaterialBytes;
     }
 
     public nint Output => Renderer.Output;
@@ -278,8 +279,8 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             Accumulator = 0;
         }
         else if( Playing ) {
-            Accumulator += deltaSeconds * FramesPerSecond * Speed;
-            var steps = Math.Min( ( int )Accumulator, 8 );
+            Accumulator += Math.Clamp( deltaSeconds, 0f, 0.1f ) * FramesPerSecond * Speed;
+            var steps = Math.Min( ( int )Accumulator, 4 );
             var length = Length;
             Accumulator -= ( int )Accumulator;
             if( Playback.Wrap( Runtime.Time ) is { } back ) { SeekTarget = back; return; }
@@ -581,7 +582,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
 
     private void DrawStatus() {
         if( Skill != null ) {
-            Gui.TextDisabled( $"{SkillPath} · {Skill.Time:0}/{Skill.Skill.Length:0} ({Skill.Time / FramesPerSecond:0.00}s) · 特效 {Skill.Effects.Count} · 粒子 {Skill.Effects.Sum( e => e.Particles.Count )}¦{SkillPath} · {Skill.Time:0}/{Skill.Skill.Length:0} ({Skill.Time / FramesPerSecond:0.00}s) · effects {Skill.Effects.Count} · particles {Skill.Effects.Sum( e => e.Particles.Count )}" );
+            Gui.TextDisabled( $"{SkillPath} · {Skill.Time:0}/{Length} ({Skill.Time / FramesPerSecond:0.00}s) · 特效 {Skill.Effects.Count} · 粒子 {Skill.Effects.Sum( e => e.Particles.Count )}¦{SkillPath} · {Skill.Time:0}/{Length} ({Skill.Time / FramesPerSecond:0.00}s) · effects {Skill.Effects.Count} · particles {Skill.Effects.Sum( e => e.Particles.Count )}" );
             if( Skill.Skill.Notes.Count > 0 ) {
                 ImGui.SameLine();
                 Gui.TextColored( new Vector4( 1, 0.75f, 0.4f, 1 ), $"{Skill.Skill.Notes.Count} 项提示¦{Skill.Skill.Notes.Count} notes" );
@@ -838,52 +839,135 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             }
         }
         else if( front == ( object? )Plugin.MdlManager ) ShowModelFile();
-        if( front != ( object? )Plugin.MdlManager && ModelShown != null ) PutModelAway();
+        else if( front == ( object? )Plugin.MtrlManager ) ShowMaterialModelFile();
+        if( front != ( object? )Plugin.MdlManager && front != ( object? )Plugin.MtrlManager && ModelShown != null ) PutModelAway();
         if( front == ( object? )Plugin.AvfxManager && came && ( Physics.Path.Length > 0 || SkeletonShown.Length > 0 ) ) {
             CloseSkill();
             SkeletonShown = "";
         }
     }
 
-    // ===== A model file on its own =====
+    // ===== A model file on its own (or paired with an open .mtrl) =====
 
     private SceneProp? ModelShown;
-    private (int File, string Source, string Mod) ModelKey;
+    private (int File, string Source, string Mod, int MtrlStamp) ModelKey;
     private bool ActorsWereHidden;
     public string ModelNote = "";
+    private double LastMtrlProbe;
+    private int MtrlStamp;
+    private int LastMtrlCmdHash;
+
+    /// <summary>Returns live bytes of a .mtrl currently open in the material editor if its game/replace path or filename matches.</summary>
+    private static byte[]? OpenMaterialBytes( string path ) {
+        if( Plugin.MtrlManager == null || string.IsNullOrEmpty( path ) ) return null;
+        var norm = path.Replace( '\\', '/' ).TrimStart( '/' );
+        var fileName = System.IO.Path.GetFileName( norm );
+        foreach( var manager in Plugin.MtrlManager.Managers ) {
+            foreach( var doc in manager.Documents ) {
+                if( doc?.File == null ) continue;
+                var sum = doc.AutomationSummary();
+                var rep = ( sum["replace"]?.ToString() ?? "" ).Replace( '\\', '/' ).TrimStart( '/' );
+                var src = ( sum["source"]?.ToString() ?? "" ).Replace( '\\', '/' ).TrimStart( '/' );
+                if( rep.Equals( norm, StringComparison.OrdinalIgnoreCase ) || src.Equals( norm, StringComparison.OrdinalIgnoreCase )
+                    || ( fileName.Length > 0 && ( System.IO.Path.GetFileName( rep ).Equals( fileName, StringComparison.OrdinalIgnoreCase ) || System.IO.Path.GetFileName( src ).Equals( fileName, StringComparison.OrdinalIgnoreCase ) ) ) ) {
+                    try { return doc.File.ToBytes(); }
+                    catch { return null; }
+                }
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Detects edits to open .mtrl files (throttled ~4Hz) so 3D equipment models hot-reload their material colors.</summary>
+    private void PollMtrlEdits() {
+        var now = ImGui.GetTime();
+        if( now - LastMtrlProbe < 0.25 ) return;
+        LastMtrlProbe = now;
+        var h = 17;
+        if( Plugin.MtrlManager != null ) {
+            foreach( var manager in Plugin.MtrlManager.Managers ) {
+                foreach( var doc in manager.Documents ) {
+                    if( doc?.File == null ) continue;
+                    h = unchecked( h * 31 + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( doc.File ) );
+                    var bytes = doc.File.ToBytes();
+                    h = unchecked( h * 31 + bytes.Length );
+                    // Sample color table & header bytes cheaply for live color slider feedback
+                    for( var i = 0; i < bytes.Length; i += 17 ) h = unchecked( h * 31 + bytes[i] );
+                }
+            }
+        }
+        if( h != LastMtrlCmdHash ) {
+            LastMtrlCmdHash = h;
+            MtrlStamp++;
+            MdlMaterials.Forget();
+        }
+    }
 
     /// <summary>
     /// The .mdl open in the model editor, shown by itself where the character stands (the character steps aside while
     /// it is), with its materials' colours; the camera turns to it when another is opened.
     /// </summary>
     private void ShowModelFile() {
+        PollMtrlEdits();
         var doc = Plugin.MdlManager.Managers.Select( m => m.ActiveDocument ).FirstOrDefault( d => d?.File != null );
         if( doc?.File is not { } file ) { if( ModelShown != null ) PutModelAway(); return; }
         var summary = doc.AutomationSummary();
         var replace = summary["replace"]?.ToString();
         var source = !string.IsNullOrEmpty( replace ) ? replace : ( summary["source"]?.ToString() ?? "model.mdl" );
         var mod = EffectMod.Current?.Source ?? "";
-        var key = (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( file ), source, mod);
+        var key = (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( file ), source, mod, MtrlStamp);
         if( key == ModelKey && ModelShown != null ) return;
+        var reframe = ModelShown == null || ModelKey.File != key.Item1 || ModelKey.Source != key.Item2;
+        DisplayModelProp( source, file.ToBytes(), key, reframe, liveMtrl: false );
+    }
+
+    /// <summary>When editing a .mtrl, automatically previews its matching .mdl equipment/weapon model with live material edits.</summary>
+    private void ShowMaterialModelFile() {
+        PollMtrlEdits();
+        var doc = Plugin.MtrlManager?.Managers.Select( m => m.ActiveDocument ).FirstOrDefault( d => d?.File != null );
+        if( doc?.File == null ) { if( ModelShown != null ) PutModelAway(); return; }
+        var summary = doc.AutomationSummary();
+        var replace = summary["replace"]?.ToString();
+        var mtrlPath = !string.IsNullOrEmpty( replace ) ? replace : ( summary["source"]?.ToString() ?? "" );
+        var mdlPath = MdlMaterials.ModelForMaterial( mtrlPath );
+        if( string.IsNullOrEmpty( mdlPath ) ) { if( ModelShown != null ) PutModelAway(); return; }
+        var mod = EffectMod.Current?.Source ?? "";
+        var key = (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( doc.File ), mdlPath, mod, MtrlStamp);
+        if( key == ModelKey && ModelShown != null ) return;
+        var reframe = ModelShown == null || ModelKey.Source != mdlPath;
+        byte[]? data = null;
+        try {
+            var local = EffectMod.Resolve( mdlPath ) ?? GameOverlay.Resolve( mdlPath );
+            data = local != null ? System.IO.File.ReadAllBytes( local ) : Dalamud.GameFileExists( mdlPath ) ? Dalamud.DataManager.GetFile( mdlPath )?.Data : null;
+        }
+        catch { data = null; }
+        if( data == null ) { if( ModelShown != null ) PutModelAway(); return; }
+        DisplayModelProp( mdlPath, data, key, reframe, liveMtrl: true );
+    }
+
+    private void DisplayModelProp( string source, byte[] data, (int File, string Source, string Mod, int MtrlStamp) key, bool reframe, bool liveMtrl ) {
         var first = ModelShown == null;
         RemoveModelProp();
         ModelKey = key;
         try {
-            ModelShown = SceneProps.Add( source, file.ToBytes() );
+            ModelShown = SceneProps.Add( source, data );
             ModelShown.Position = Vector3.Zero;
-            if( Gui.Modern ) Gui.ToFront( Title );
+            if( !liveMtrl && Gui.Modern ) Gui.ToFront( Title );
             if( first ) ActorsWereHidden = Stage.HideActors;
             Stage.HideActors = true;
-            // Frame it: its middle, far enough to see all of it
             var model = ModelShown.Model;
             var low = new Vector3( float.MaxValue );
             var high = new Vector3( float.MinValue );
             foreach( var (p, _) in model.Triangles ) { low = Vector3.Min( low, p ); high = Vector3.Max( high, p ); }
-            var extent = Math.Max( 0.05f, ( high - low ).Length() );
-            Camera.Target = ( low + high ) / 2;
-            Camera.Distance = extent * 1.4f + 0.2f;
-            ModelNote = $"{System.IO.Path.GetFileName( source )}：{model.TriangleCount} 个三角形，{model.Parts.Count} 个材质，{( high - low ).X:0.00}×{( high - low ).Y:0.00}×{( high - low ).Z:0.00} m"
-                + $"¦{System.IO.Path.GetFileName( source )}: {model.TriangleCount} triangles, {model.Parts.Count} materials, {( high - low ).X:0.00}×{( high - low ).Y:0.00}×{( high - low ).Z:0.00} m";
+            if( reframe ) {
+                var extent = Math.Max( 0.05f, ( high - low ).Length() );
+                Camera.Target = ( low + high ) / 2;
+                Camera.Distance = extent * 1.4f + 0.2f;
+            }
+            var prefix = liveMtrl ? "实时材质联动预览 " : "";
+            var prefixEn = liveMtrl ? "Live material preview: " : "";
+            ModelNote = $"{prefix}{System.IO.Path.GetFileName( source )}：{model.TriangleCount} 个三角形，{model.Parts.Count} 个材质，{( high - low ).X:0.00}×{( high - low ).Y:0.00}×{( high - low ).Z:0.00} m"
+                + $"¦{prefixEn}{System.IO.Path.GetFileName( source )}: {model.TriangleCount} triangles, {model.Parts.Count} materials, {( high - low ).X:0.00}×{( high - low ).Y:0.00}×{( high - low ).Z:0.00} m";
         }
         catch( Exception e ) {
             ModelShown = null;
@@ -907,6 +991,13 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     /// <summary>The animation (file and name) and the skill timeline last shown by themselves, so they start once.</summary>
     private (int File, string Clip) ClipShown;
     private string TimelineShown = "";
+
+    /// <summary>Stands the default character in idle stance when entering Pose Mode with nothing loaded yet.</summary>
+    public void EnsureIdleCharacter() {
+        if( Caster != null ) return;
+        Renderer.ShowCharacters = true;
+        StandFor( "idle" );
+    }
 
     private void StandFor( string source ) {
         SkeletonShown = source;

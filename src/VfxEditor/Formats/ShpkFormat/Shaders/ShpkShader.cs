@@ -220,16 +220,16 @@ namespace VfxEditor.Formats.ShpkFormat.Shaders {
                 var code = preComment.TrimStart();
                 var whitespace = preComment.Length - code.Length;
 
-                ImGui.Text( UiText.Text( preComment[0..whitespace] ) );
+                ImGui.TextUnformatted( preComment[0..whitespace] );
 
                 DrawCode( code );
 
                 if( split.Length > 1 ) {
                     using var commentColor = ImRaii.PushColor( ImGuiCol.Text, ImGui.GetColorU32( ImGuiCol.TextDisabled ) );
-                    ImGui.SameLine();
-                    ImGui.Text( UiText.Text( "//" ) );
-                    ImGui.SameLine();
-                    ImGui.Text( UiText.Text( split[1] ) );
+                    ImGui.SameLine( 0, 0 );
+                    ImGui.TextUnformatted( "//" );
+                    ImGui.SameLine( 0, 0 );
+                    ImGui.TextUnformatted( split[1] );
                 }
             }
         }
@@ -240,13 +240,13 @@ namespace VfxEditor.Formats.ShpkFormat.Shaders {
             var split = code.Split( " ", 2 );
 
             using( var color = ImRaii.PushColor( ImGuiCol.Text, 0xFF66FFFF ) ) {
-                ImGui.SameLine();
-                ImGui.Text( UiText.Text( split[0] ) );
+                ImGui.SameLine( 0, 0 );
+                ImGui.TextUnformatted( split[0] );
             }
 
             if( split.Length > 1 ) {
-                ImGui.SameLine();
-                ImGui.Text( UiText.Text( $" {split[1]}" ) );
+                ImGui.SameLine( 0, 0 );
+                ImGui.TextUnformatted( $" {split[1]}" );
             }
         }
 

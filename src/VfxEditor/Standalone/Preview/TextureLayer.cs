@@ -10,14 +10,14 @@ namespace VfxEditor.Standalone.Preview {
     /// <summary>A layer's animated UV set: scale about the centre, rotate, then scroll.</summary>
     public struct UvTransform {
         public Vector2 Scale, Scroll;
-        public float Rotation;
-        public bool ByPixel; // starts from the place on screen instead of the mesh's coordinates
-        public static readonly UvTransform Identity = new() { Scale = Vector2.One };
+        public float Rotation, Cos, Sin;
+        public bool ByPixel, IsIdentity; // starts from the place on screen instead of the mesh's coordinates
+        public static readonly UvTransform Identity = new() { Scale = Vector2.One, Cos = 1, Sin = 0, IsIdentity = true };
 
         /// <summary>Takes coordinates relative to the texture centre (as AVFX models store them).</summary>
         public readonly Vector2 Apply( Vector2 centred ) {
-            float c = MathF.Cos( Rotation ), s = MathF.Sin( Rotation );
-            return new Vector2( Scale.X * ( c * centred.X - s * centred.Y ), Scale.Y * ( s * centred.X + c * centred.Y ) ) + Scroll + new Vector2( 0.5f );
+            if( IsIdentity ) return new Vector2( centred.X + 0.5f, centred.Y + 0.5f );
+            return new Vector2( Scale.X * ( Cos * centred.X - Sin * centred.Y ) + Scroll.X + 0.5f, Scale.Y * ( Sin * centred.X + Cos * centred.Y ) + Scroll.Y + 0.5f );
         }
     }
 
@@ -37,26 +37,22 @@ namespace VfxEditor.Standalone.Preview {
                 p.Layers[0] = new( true, index, tc1.UseScreenCopy.On(), tc1.ColorToAlpha.On(), ( int )tc1.TextureCalculateColor.Value, ( int )tc1.TextureCalculateAlpha.Value, ( int )tc1.TextureBorderU.Value, ( int )tc1.TextureBorderV.Value );
                 p.UvSets[0] = Uv( node, p, tc1.UvSetIdx, t, rng, out p.UvIndex[0] );
             }
-            var i = 1;
-            foreach( var tc in new[] { node.TC2, node.TC3, node.TC4 } ) {
-                p.Layers[i] = default;
-                // Powder and windmill particles only have the first layer.
-                if( p.Kind is not (ParticleType.Powder or ParticleType.Windmill) && tc.IsAssigned() && tc.Enabled.On() ) {
-                    p.Layers[i] = new( true, tc.TextureIdx.IsAssigned() ? tc.TextureIdx.Value : -1, tc.UseScreenCopy.On(), tc.ColorToAlpha.On(), ( int )tc.TextureCalculateColor.Value, ( int )tc.TextureCalculateAlpha.Value, ( int )tc.TextureBorderU.Value, ( int )tc.TextureBorderV.Value );
-                    p.UvSets[i] = Uv( node, p, tc.UvSetIdx, t, rng, out p.UvIndex[i] );
-                }
-                i++;
-            }
+            var allowExtra = p.Kind is not (ParticleType.Powder or ParticleType.Windmill);
+            EvalExtraLayer( node, p, node.TC2, 1, allowExtra, t, rng );
+            EvalExtraLayer( node, p, node.TC3, 2, allowExtra, t, rng );
+            EvalExtraLayer( node, p, node.TC4, 3, allowExtra, t, rng );
+
             var td = node.TD;
             p.Distortion = default;
             p.DistortPower = 0;
-            if( p.Kind is not (ParticleType.Powder or ParticleType.Windmill) && td.IsAssigned() && td.Enabled.On() && td.TextureIdx.IsAssigned() && td.TextureIdx.Value >= 0 ) {
+            if( allowExtra && td.IsAssigned() && td.Enabled.On() && td.TextureIdx.IsAssigned() && td.TextureIdx.Value >= 0 ) {
                 p.Distortion = new( true, td.TextureIdx.Value, false, false, 0, 0, ( int )td.TextureBorderU.Value, ( int )td.TextureBorderV.Value );
                 p.DistortPower = CurveEval.Eval( td.DPow, t, 0 );
                 p.UvSets[4] = Uv( node, p, td.UvSetIdx, t, rng, out p.UvIndex[4] );
                 // The switches name UV sets; layers follow the set they read.
-                bool[] sets = [td.TargetUv1.On(), td.TargetUv2.On(), td.TargetUv3.On(), td.TargetUv4.On()];
-                p.Distorted = new( sets[p.UvIndex[0]] ? 1 : 0, sets[p.UvIndex[1]] ? 1 : 0, sets[p.UvIndex[2]] ? 1 : 0, sets[p.UvIndex[3]] ? 1 : 0 );
+                bool s0 = td.TargetUv1.On(), s1 = td.TargetUv2.On(), s2 = td.TargetUv3.On(), s3 = td.TargetUv4.On();
+                static float Pick( int idx, bool b0, bool b1, bool b2, bool b3 ) => ( idx switch { 0 => b0, 1 => b1, 2 => b2, _ => b3 } ) ? 1f : 0f;
+                p.Distorted = new( Pick( p.UvIndex[0], s0, s1, s2, s3 ), Pick( p.UvIndex[1], s0, s1, s2, s3 ), Pick( p.UvIndex[2], s0, s1, s2, s3 ), Pick( p.UvIndex[3], s0, s1, s2, s3 ) );
             }
             var tn = node.TN;
             p.Normal = default;
@@ -78,22 +74,43 @@ namespace VfxEditor.Standalone.Preview {
                 p.PaletteOffset = CurveEval.EvalWithRandom( tp.Offset, tp.OffsetRandom, t, 0, p.RandomUnit, rng );
             }
             p.PixelUv = false;
-            for( var n = 0; n < 4; n++ ) p.PixelUv |= p.Layers[n].On && p.UvSets[n].ByPixel;
+            p.HasScreenCopy = false;
+            for( var n = 0; n < 4; n++ ) {
+                var layer = p.Layers[n];
+                if( layer.On ) {
+                    p.PixelUv |= p.UvSets[n].ByPixel;
+                    p.HasScreenCopy |= layer.ScreenCopy;
+                }
+            }
             p.PixelUv |= p.Distortion.On && p.UvSets[4].ByPixel || p.Normal.On && p.UvSets[5].ByPixel;
             var main = node.File.Main;
             p.SoftRange = node.IsSoftParticle.On() && main.SoftParticleFadeRange.IsAssigned() ? main.SoftParticleFadeRange.Value : 0;
+        }
+
+        private static void EvalExtraLayer( AvfxParticle node, ParticleState p, AvfxParticleTextureColor2 tc, int slot, bool allowExtra, float t, Random rng ) {
+            p.Layers[slot] = default;
+            if( allowExtra && tc.IsAssigned() && tc.Enabled.On() ) {
+                p.Layers[slot] = new( true, tc.TextureIdx.IsAssigned() ? tc.TextureIdx.Value : -1, tc.UseScreenCopy.On(), tc.ColorToAlpha.On(), ( int )tc.TextureCalculateColor.Value, ( int )tc.TextureCalculateAlpha.Value, ( int )tc.TextureBorderU.Value, ( int )tc.TextureBorderV.Value );
+                p.UvSets[slot] = Uv( node, p, tc.UvSetIdx, t, rng, out p.UvIndex[slot] );
+            }
         }
 
         private static UvTransform Uv( AvfxParticle node, ParticleState p, AvfxInt set, float t, Random rng, out int index ) {
             index = set.IsAssigned() ? Math.Clamp( set.Value, 0, 3 ) : 0;
             if( index >= node.UvSets.Count || p.Kind is ParticleType.Powder or ParticleType.Windmill ) return UvTransform.Identity; // powder has no UV sets
             var uv = node.UvSets[index];
+            var scale = CurveEval.Eval2( uv.Scale, t, CurveEval.Has( uv.Scale.X ) || CurveEval.Has( uv.Scale.Y ) ? Vector2.Zero : Vector2.One );
+            var scroll = CurveEval.Eval2( uv.Scroll, t, Vector2.Zero );
+            var rot = CurveEval.EvalWithRandom( uv.Rot, uv.RotRandom, t, 0, p.RandomUnit, rng );
+            var isId = scale == Vector2.One && scroll == Vector2.Zero && rot == 0;
             return new UvTransform {
                 ByPixel = uv.CalculateUVType.IsAssigned() && uv.CalculateUVType.Value == TextureCalculateUV.ByPixelPosition,
-                // Once a scale is authored, its unassigned axis counts as 0.
-                Scale = CurveEval.Eval2( uv.Scale, t, CurveEval.Has( uv.Scale.X ) || CurveEval.Has( uv.Scale.Y ) ? Vector2.Zero : Vector2.One ),
-                Scroll = CurveEval.Eval2( uv.Scroll, t, Vector2.Zero ),
-                Rotation = CurveEval.EvalWithRandom( uv.Rot, uv.RotRandom, t, 0, p.RandomUnit, rng ),
+                Scale = scale,
+                Scroll = scroll,
+                Rotation = rot,
+                Cos = isId ? 1f : MathF.Cos( rot ),
+                Sin = isId ? 0f : MathF.Sin( rot ),
+                IsIdentity = isId,
             };
         }
 

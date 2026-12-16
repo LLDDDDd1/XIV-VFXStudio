@@ -62,11 +62,137 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
           vfx character --mcdf <file.mcdf>    dress the preview character from a Mare file
           vfx pose [--race c0101] [--load x.pose|x.json] [--turn bone=x,y,z] [--ik bone=x,y,z --depth 2] [--mirror l|r|flip] [--export out.pose] [--pages] [--check]
           vfx render <avfx> ... [--ground] [--no-occlude] [--ground-height m]   the ground and what it hides
+          vfx update [--check|--apply|--open|--skip]   check GitHub Releases or update GUI & CLI together
+          vfx version                         print version
 
         options: --game <install dir>  --json  --use-mod <pmp> (its files replace the game's)
         Paths that are not local files are read from the game install (Lumina).
         """ );
     return 0;
+}
+
+if( argList[0] is "version" or "--version" or "-v" ) {
+    var installInfo = UpdateService.DetectInstall();
+    if( json ) {
+        Console.WriteLine( new JsonObject {
+            ["version"] = UpdateService.CurrentVersion,
+            ["repository"] = UpdateService.Repository,
+            ["installRoot"] = installInfo.InstallRoot,
+            ["separatedLayout"] = installInfo.IsSeparatedLayout,
+            ["canSelfUpdate"] = installInfo.CanSelfUpdate,
+        }.ToJsonString( new JsonSerializerOptions { WriteIndented = true } ) );
+    }
+    else {
+        Console.WriteLine( $"XIV-VFXStudio v{UpdateService.CurrentVersion}" );
+    }
+    return 0;
+}
+
+if( argList[0] == "update" ) {
+    var apply = Flag( "--apply" );
+    var openPage = Flag( "--open" );
+    var skip = Flag( "--skip" );
+    var checkOnly = Flag( "--check" );
+    var relaunch = Flag( "--relaunch" );
+    var targetOverride = Option( "--target" );
+    var res = await UpdateService.CheckForUpdatesAsync( force: true );
+    var installInfo = UpdateService.DetectInstall();
+
+    if( skip && res.HasUpdate ) {
+        UpdateService.IgnoreVersion( res.LatestVersion );
+    }
+    if( openPage ) {
+        UpdateService.OpenReleasesPage( res.ReleaseUrl );
+    }
+
+    if( apply ) {
+        if( !res.HasUpdate ) {
+            if( json ) {
+                Console.WriteLine( new JsonObject {
+                    ["ok"] = true,
+                    ["updated"] = false,
+                    ["status"] = res.Status.ToString(),
+                    ["currentVersion"] = res.CurrentVersion,
+                    ["latestVersion"] = res.LatestVersion,
+                }.ToJsonString( new JsonSerializerOptions { WriteIndented = true } ) );
+            }
+            else {
+                Console.WriteLine( res.Status == UpdateStatus.NoReleaseYet
+                    ? $"No published GitHub Release found yet (current v{res.CurrentVersion})."
+                    : $"Already up to date (v{res.CurrentVersion})." );
+            }
+            return 0;
+        }
+        var (ok, msg) = await UpdateService.DownloadAndApplyUpdateAsync(
+            res,
+            relaunchGui: relaunch,
+            progress: json ? null : ( text, frac ) => Console.Error.WriteLine( $"[{frac * 100:F0}%] {text.Split( '¦' )[^1]}" ),
+            installRootOverride: targetOverride );
+        if( json ) {
+            Console.WriteLine( new JsonObject {
+                ["ok"] = ok,
+                ["updated"] = ok,
+                ["currentVersion"] = res.CurrentVersion,
+                ["latestVersion"] = res.LatestVersion,
+                ["installRoot"] = string.IsNullOrWhiteSpace( targetOverride ) ? installInfo.InstallRoot : Path.GetFullPath( targetOverride ),
+                ["message"] = msg.Split( '¦' )[^1],
+            }.ToJsonString( new JsonSerializerOptions { WriteIndented = true } ) );
+        }
+        else {
+            Console.WriteLine( msg.Split( '¦' )[^1] );
+        }
+        return ok ? 0 : 1;
+    }
+
+    if( json ) {
+        Console.WriteLine( new JsonObject {
+            ["status"] = res.Status.ToString(),
+            ["currentVersion"] = res.CurrentVersion,
+            ["latestVersion"] = res.LatestVersion,
+            ["hasUpdate"] = res.HasUpdate,
+            ["canAutoDownload"] = res.CanAutoDownload,
+            ["canSelfUpdate"] = installInfo.CanSelfUpdate,
+            ["installRoot"] = installInfo.InstallRoot,
+            ["releaseUrl"] = res.ReleaseUrl,
+            ["assetName"] = res.AssetName,
+            ["assetUrl"] = res.AssetUrl,
+            ["assetSize"] = res.AssetSize,
+            ["releaseNotes"] = res.ReleaseNotes,
+            ["error"] = string.IsNullOrEmpty( res.ErrorMessage ) ? null : res.ErrorMessage,
+        }.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
+        return res.Status == UpdateStatus.Error ? 1 : 0;
+    }
+
+    Console.WriteLine( $"Current version : v{res.CurrentVersion}" );
+    Console.WriteLine( $"Repository      : {UpdateService.Repository}" );
+    Console.WriteLine( $"Install folder  : {installInfo.InstallRoot}" );
+    switch( res.Status ) {
+        case UpdateStatus.UpdateAvailable:
+            Console.WriteLine( $"Latest version  : v{res.LatestVersion} (UPDATE AVAILABLE)" );
+            if( !string.IsNullOrEmpty( res.AssetName ) ) {
+                Console.WriteLine( $"Unified package : {res.AssetName} ({UpdateService.FormatBytes( res.AssetSize )})" );
+            }
+            Console.WriteLine( $"Release page    : {res.ReleaseUrl}" );
+            if( !string.IsNullOrWhiteSpace( res.ReleaseNotes ) ) {
+                Console.WriteLine( "\nRelease notes:\n" + res.ReleaseNotes.Trim() );
+            }
+            if( !checkOnly ) {
+                Console.WriteLine( installInfo.CanSelfUpdate && res.CanAutoDownload
+                    ? "\nRun 'vfx update --apply' to update both GUI (XIV-VFXStudio.exe) and CLI (vfx.exe) together."
+                    : "\nRun 'vfx update --open' to download the latest release from GitHub." );
+            }
+            return 0;
+        case UpdateStatus.UpToDate:
+            Console.WriteLine( $"Latest version  : v{res.LatestVersion} (up to date)" );
+            return 0;
+        case UpdateStatus.NoReleaseYet:
+            Console.WriteLine( "Status          : No published GitHub Release found yet." );
+            Console.WriteLine( $"Releases page   : {res.ReleaseUrl}" );
+            return 0;
+        default:
+            Console.Error.WriteLine( $"Update check failed: {res.ErrorMessage.Split( '¦' )[^1]}" );
+            return 1;
+    }
 }
 
 Plugin.Initialize( new StandaloneOptions {
@@ -81,6 +207,15 @@ if( useMod != null ) EffectMod.Use( useMod );
 
 var command = argList[0];
 var rest = argList.Skip( 1 ).ToList();
+
+// Non-blocking cached update notice on stderr (never touches stdout, JSON, or MCP stdio)
+if( command != "mcp" && !json && Environment.GetEnvironmentVariable( "VFXSTUDIO_NO_UPDATE_NOTICE" ) != "1" && UpdateService.AutoCheckEnabled ) {
+    var cachedUpd = UpdateService.GetCachedResult();
+    if( cachedUpd.HasUpdate && !cachedUpd.IsIgnored ) {
+        Console.Error.WriteLine( $"[update] XIV-VFXStudio v{cachedUpd.LatestVersion} available (current v{cachedUpd.CurrentVersion}). Run 'vfx update --apply' to update GUI & CLI together." );
+    }
+    _ = UpdateService.CheckForUpdatesAsync( force: false );
+}
 
 switch( command ) {
     case "mcp": {
@@ -102,14 +237,18 @@ switch( command ) {
         builder.Logging.SetMinimumLevel( LogLevel.Warning );
         builder.Services.AddSingleton<EditorSession>();
         builder.Services
-            .AddMcpServer( o => o.ServerInfo = new() { Name = "vfx-editor-standalone", Version = "0.1.0" } )
+            .AddMcpServer( o => o.ServerInfo = new() { Name = "vfx-editor-standalone", Version = UpdateService.CurrentVersion } )
             .WithStdioServerTransport()
             .WithTools<VfxEditor.Cli.McpTools>();
         await builder.Build().RunAsync();
         return 0;
     }
     case "doctor": {
+        var install = UpdateService.DetectInstall();
         var info = new JsonObject {
+            ["version"] = UpdateService.CurrentVersion,
+            ["installRoot"] = install.InstallRoot,
+            ["canSelfUpdate"] = install.CanSelfUpdate,
             ["gamePath"] = gamePath,
             ["gameVersion"] = gamePath == null ? null : GameLocator.GameVersion( gamePath ),
             ["language"] = GameLocator.GuessLanguage( gamePath ).ToString(),

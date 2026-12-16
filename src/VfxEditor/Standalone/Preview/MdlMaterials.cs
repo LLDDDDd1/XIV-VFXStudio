@@ -13,6 +13,38 @@ namespace VfxEditor.Standalone.Preview {
     public static class MdlMaterials {
         private static readonly Dictionary<string, string> Known = new( StringComparer.OrdinalIgnoreCase );
         private static readonly Regex Name = new( @"^mt_([cdmw])(\d{4})([abefhtwzd])(\d{4})", RegexOptions.IgnoreCase );
+        /// <summary>Live bytes of a .mtrl currently open in the material editor, so edits show immediately on 3D models.</summary>
+        public static Func<string, byte[]> OpenMtrl;
+
+        /// <summary>Infers the matching .mdl game path for a character/equipment/weapon .mtrl path, or null when none exists.</summary>
+        public static string ModelForMaterial( string mtrlPath ) {
+            if( string.IsNullOrEmpty( mtrlPath ) ) return null;
+            var norm = mtrlPath.Replace( '\\', '/' ).TrimStart( '/' );
+            var file = Path.GetFileName( norm );
+            if( !file.EndsWith( ".mtrl", StringComparison.OrdinalIgnoreCase ) ) return null;
+            var stem = file.StartsWith( "mt_", StringComparison.OrdinalIgnoreCase ) ? file[3..^5] : file[..^5];
+            // Strip material variant suffix (_a, _b, _c, ...)
+            var noVar = Regex.Replace( stem, @"_[a-z]$", "", RegexOptions.IgnoreCase );
+            var candidates = new List<string>();
+            var matIdx = norm.IndexOf( "/material/", StringComparison.OrdinalIgnoreCase );
+            if( matIdx > 0 ) {
+                var root = norm[..matIdx];
+                candidates.Add( $"{root}/model/{noVar}.mdl" );
+                var noPart = Regex.Replace( noVar, @"_[a-z]{3}$", "", RegexOptions.IgnoreCase );
+                if( noPart != noVar ) candidates.Add( $"{root}/model/{noPart}.mdl" );
+            }
+            var m = Name.Match( file );
+            if( m.Success ) {
+                var (kind, id, part, number) = (m.Groups[1].Value.ToLowerInvariant(), m.Groups[2].Value, m.Groups[3].Value.ToLowerInvariant(), m.Groups[4].Value);
+                if( kind == "c" && part == "e" ) candidates.Add( $"chara/equipment/e{number}/model/{noVar}.mdl" );
+                else if( kind == "c" && part == "a" ) candidates.Add( $"chara/accessory/a{number}/model/{noVar}.mdl" );
+                else if( kind == "w" ) candidates.Add( $"chara/weapon/w{id}/obj/body/b{number}/model/{noVar}.mdl" );
+            }
+            foreach( var c in candidates.Distinct( StringComparer.OrdinalIgnoreCase ) ) {
+                if( Core.EffectMod.Resolve( c ) != null || Core.GameOverlay.Resolve( c ) != null || Dalamud.GameFileExists( c ) ) return c;
+            }
+            return null;
+        }
 
         /// <summary>The colour texture's game path, or null.</summary>
         /// <param name="material">As the model names it.</param>
@@ -101,6 +133,7 @@ namespace VfxEditor.Standalone.Preview {
         public static void Forget() => Known.Clear();
 
         private static byte[] Read( string path ) {
+            if( OpenMtrl?.Invoke( path ) is { } live ) return live;
             if( File.Exists( path ) ) return File.ReadAllBytes( path );
             if( Core.EffectMod.Resolve( path ) is { } modLocal ) return File.ReadAllBytes( modLocal );
             if( Core.GameOverlay.Resolve( path ) is { } local ) return File.ReadAllBytes( local );

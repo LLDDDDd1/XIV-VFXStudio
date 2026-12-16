@@ -3,7 +3,7 @@
 param( [string]$Blender = "blender" )
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
-$exe = Join-Path $root "src/VfxEditor.App/bin/x64/Debug/net10.0-windows/FFXIV-VFX-Studio.exe"
+$exe = Join-Path $root "src/VfxEditor.App/bin/x64/Debug/net10.0-windows/XIV-VFXStudio.exe"
 $work = Join-Path ([IO.Path]::GetTempPath()) "vfx-bridge-test-$PID"
 New-Item -ItemType Directory -Force $work | Out-Null
 $env:FFXIV_VFX_BRIDGE = Join-Path $work "link"   # not the real link folder: a running editor or Blender is left alone
@@ -23,7 +23,7 @@ foreach( $case in $cases ) {
     for( $i = 0; $i -lt 60 -and -not ( Test-Path "$env:FFXIV_VFX_BRIDGE/blender.json" ); $i++ ) { Start-Sleep -Milliseconds 500 }
     & $exe --config $config --open $case.Open --capture (Join-Path $work "$($case.Name).png") --frames 2400 --input "200 key Ctrl+B" | Out-Null
     $side.WaitForExit()
-    $notes = Get-Content (Join-Path $config "FFXIV-VFX-Studio.log") -Encoding UTF8 | Where-Object { $_ -match "\[notice\]" }
+    $notes = Get-Content (Join-Path $config "XIV-VFXStudio.log") -Encoding UTF8 | Where-Object { $_ -match "\[notice\]" }
     if( $notes -match [regex]::Escape( $case.Expect ) ) { Write-Host "ok   $($case.Name)" }
     else { $failed++; Write-Host "FAIL $($case.Name)"; $notes | Write-Host; if( Test-Path $log ) { Get-Content $log -Encoding UTF8 | Write-Host } }
 }

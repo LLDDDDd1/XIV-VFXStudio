@@ -118,6 +118,7 @@ namespace VfxEditor.Standalone.Preview {
                 Units = new Vector3( NextUnit(), NextUnit(), NextUnit() ),
             };
             Emitters.Add( state );
+            if( link?.Parent != null ) link.Parent.AliveChildren++;
             return state;
         }
 
@@ -160,7 +161,7 @@ namespace VfxEditor.Standalone.Preview {
             }
 
             e.Age += 1;
-            if( e.Ended && !Particles.Any( p => p.Owner == e ) && !Emitters.Any( c => c.Link?.Parent == e && !c.Dead ) ) e.Dead = true;
+            if( e.Ended && e.AliveChildren <= 0 ) e.Dead = true;
         }
 
         /// <summary>Creates the children that answer an event: 1 = the emitter's birth, 0 = its interval, 2 = its end. The
@@ -168,7 +169,6 @@ namespace VfxEditor.Standalone.Preview {
         private void Fire( AvfxMain main, EmitterState e, int when, float t, int count ) {
             // How many children may be there at once. The game's own effects give exactly what they need: 120 for 120, 240 for 240.
             var limit = IgnoreLimits ? -1 : Int( e.Node.ChildLimit, -1 );
-            var alive = limit > 0 ? Particles.Count( p => p.Owner == e ) + Emitters.Count( c => c.Link?.Parent == e && !c.Dead ) : 0;
             for( var i = 0; i < e.Created.Length; i++ ) {
                 var isParticle = i < e.Node.Particles.Count;
                 var item = isParticle ? e.Node.Particles[i] : e.Node.Emitters[i - e.Node.Particles.Count];
@@ -178,8 +178,7 @@ namespace VfxEditor.Standalone.Preview {
                 var total = count >= 0 ? count : Int( item.CreateCount, 1 );
                 for( var n = 0; n < total; n++ ) {
                     if( Int( item.CreateProbability, 100 ) < 100 && Rng.Next( 100 ) >= item.CreateProbability.Value ) continue;
-                    if( limit > 0 && alive >= limit ) { Held[e.Node] = limit; break; }
-                    alive++;
+                    if( limit > 0 && e.AliveChildren >= limit ) { Held[e.Node] = limit; break; }
                     var ordinal = e.Created[i]++;
                     var link = new ChildLink {
                         Parent = e, Item = item, BirthColor = e.Color,
@@ -293,6 +292,7 @@ namespace VfxEditor.Standalone.Preview {
                 RandomUnit = NextUnit(),
                 Seed = Seed * 7919 + SeedCounter++,
             } );
+            if( link.Parent != null ) link.Parent.AliveChildren++;
         }
 
         /// <summary>Places a particle for its frame. Returns its time on its own clock.</summary>

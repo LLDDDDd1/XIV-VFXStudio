@@ -38,7 +38,7 @@ internal static unsafe class Program {
         catch( Exception e ) {
             var log = Path.Combine( AppContext.BaseDirectory, "crash.log" );
             File.WriteAllText( log, e.ToString() );
-            MessageBox( 0, e.Message + "\n\n" + log, "FFXIV VFX Studio", 0x10 );
+            MessageBox( 0, e.Message + "\n\n" + log, "XIV-VFXStudio", 0x10 );
             return 1;
         }
     }
@@ -89,7 +89,7 @@ internal static unsafe class Program {
         // Editor core: shares our device, uses our texture service and key state.
         var gamePath = GetArg( args, "--game" ) ?? GameLocator.Find();
         Dalamud.TextureProvider = new D3DTextureProvider( Device );
-        var logPath = Path.Combine( configDir, "FFXIV-VFX-Studio.log" );
+        var logPath = Path.Combine( configDir, "XIV-VFXStudio.log" );
         File.WriteAllText( logPath, $"=== {DateTime.Now:O}\n" );
         var logLock = new object();
         Dalamud.OnLog += ( level, message ) => { lock( logLock ) File.AppendAllText( logPath, $"{DateTime.Now:HH:mm:ss.fff} [{level}] {message}\n" ); };
@@ -106,7 +106,11 @@ internal static unsafe class Program {
         var preview = new PreviewWindow( Device, Hwnd );
         Ui = new HostUi( gamePath, Hwnd, firstRun, preview, DpiScale, args.Contains( "--modern" ) ? true : args.Contains( "--classic" ) ? false : null );
         if( int.TryParse( GetArg( args, "--workspace" ), out var wsIdx ) ) Ui.UseWorkspace( wsIdx );
-        foreach( var file in args.Where( ( a, i ) => !a.StartsWith( "--" ) && ( i == 0 || args[i - 1] is not ("--capture" or "--export") ) && File.Exists( a ) ) ) OpenDropped( file );
+        var droppedAny = false;
+        foreach( var file in args.Where( ( a, i ) => !a.StartsWith( "--" ) && ( i == 0 || args[i - 1] is not ("--capture" or "--export" or "--config" or "--game" or "--workspace" or "--frames" or "--camera" or "--input" or "--open" or "--skill" or "--set" or "--replace" or "--spec" or "--lights" or "--pose" or "--pose-bone" or "--pose-card" or "--pose-frame" or "--library") ) && File.Exists( a ) ) ) {
+            OpenDropped( file );
+            droppedAny = true;
+        }
         // --open a|b opens several files
         var opening = 0;
         foreach( var openGame in GetArg( args, "--open" )?.Split( '|', StringSplitOptions.RemoveEmptyEntries ) ?? [] ) {
@@ -148,6 +152,14 @@ internal static unsafe class Program {
         if( args.Contains( "--outliner" ) ) Ui.ToggleOutliner();
         if( args.Contains( "--graph" ) ) Ui.OpenGraph();
         if( args.Contains( "--curves" ) ) Ui.OpenCurves();
+
+        var hasStartupTarget = droppedAny || opening > 0
+            || args.Contains( "--workspace" ) || args.Contains( "--show-source" ) || args.Contains( "--materials" )
+            || args.Contains( "--skill" ) || args.Contains( "--replace" ) || args.Contains( "--spec" )
+            || args.Contains( "--lights" ) || args.Contains( "--pose" ) || args.Contains( "--arrange" )
+            || args.Contains( "--library" ) || args.Contains( "--export" ) || args.Contains( "--input" )
+            || args.Contains( "--outliner" ) || args.Contains( "--graph" ) || args.Contains( "--curves" );
+        Ui.ConfigureStartupHub( hasStartupTarget, args.Contains( "--start-page" ), args.Contains( "--first-run" ) );
 
         Win32.ShowWindow( Hwnd, Win32.SW_SHOWMAXIMIZED );
         Win32.UpdateWindow( Hwnd );
@@ -192,8 +204,10 @@ internal static unsafe class Program {
                 ImGui.UpdatePlatformWindows();
                 ref var windows = ref ImGui.GetPlatformIO().Viewports;
                 for( var i = 1; i < windows.Size; i++ ) {
-                    Win32.DarkTitle( ( nint )windows.Data[i].PlatformHandleRaw );
-                    Win32.TakeText( ( nint )windows.Data[i].PlatformHandleRaw );
+                    var vh = ( nint )windows.Data[i].PlatformHandleRaw;
+                    Win32.DarkTitle( vh );
+                    Win32.TakeText( vh );
+                    Win32.ApplyAppIcon( vh );
                 }
                 ImGui.RenderPlatformWindowsDefault();
             }
@@ -228,6 +242,7 @@ internal static unsafe class Program {
     }
 
     private static void OpenDropped( string path ) {
+        Ui.DismissStartPage();
         if( Ui.DropOnLibrary( path ) ) return;
         if( path.EndsWith( ".pmp", StringComparison.OrdinalIgnoreCase ) ) Ui.OpenMod( path );
         else if( path.EndsWith( ".vfxproj", StringComparison.OrdinalIgnoreCase ) ) Ui.Projects.Open( path );
@@ -245,18 +260,22 @@ internal static unsafe class Program {
         WndProcDelegate = WndProc;
         var instance = Win32.GetModuleHandle( null );
         var className = Marshal.StringToHGlobalUni( "VfxEditorStandalone" );
+        var (bigIcon, smallIcon) = Win32.LoadAppIcons();
         var wc = new Win32.WNDCLASSEX {
             cbSize = ( uint )sizeof( Win32.WNDCLASSEX ),
             style = Win32.CS_CLASSDC,
             lpfnWndProc = Marshal.GetFunctionPointerForDelegate( WndProcDelegate ),
             hInstance = instance,
+            hIcon = bigIcon,
+            hIconSm = smallIcon,
             hCursor = Win32.LoadCursor( 0, Win32.IDC_ARROW ),
             lpszClassName = className,
         };
         if( Win32.RegisterClassEx( ref wc ) == 0 ) throw new InvalidOperationException( "RegisterClassEx failed" );
-        Hwnd = Win32.CreateWindowEx( 0, "VfxEditorStandalone", "FFXIV VFX Studio", Win32.WS_OVERLAPPEDWINDOW,
+        Hwnd = Win32.CreateWindowEx( 0, "VfxEditorStandalone", "XIV-VFXStudio", Win32.WS_OVERLAPPEDWINDOW,
             Win32.CW_USEDEFAULT, Win32.CW_USEDEFAULT, 1600, 960, 0, 0, instance, 0 );
         if( Hwnd == 0 ) throw new InvalidOperationException( "CreateWindowEx failed" );
+        Win32.ApplyAppIcon( Hwnd );
         Win32.DragAcceptFiles( Hwnd, true );
         Win32.DarkTitle( Hwnd );
     }

@@ -157,7 +157,47 @@ internal sealed class CurveGraph( EffectSelection selection ) {
     }
 
     /// <summary>The colour of a node's curve in the graph (the first of its lines, for a colour's red, green and blue).</summary>
-    internal static uint ColourOf( AvfxNode node, AvfxCurveData curve ) => ChannelsOf( node ).FindIndex( c => c.Curve == curve ) is var i and >= 0 ? Hue( i ) : 0xFFC8C8C8;
+    internal static uint ColourOf( AvfxNode node, AvfxCurveData curve ) {
+        var idx = 0;
+        foreach( var section in Sections( node ) ) {
+            foreach( var item in section.Items ) {
+                if( item is AvfxCurveData data ) {
+                    if( !CurveEval.Has( data ) ) continue;
+                    if( ReferenceEquals( data, curve ) ) return Hue( idx );
+                    idx += data.IsColor ? 3 : 1;
+                }
+                else {
+                    foreach( var part in EffectBatch.Children( item ).OfType<AvfxCurveData>() ) {
+                        if( !CurveEval.Has( part ) ) continue;
+                        if( ReferenceEquals( part, curve ) ) return Hue( idx );
+                        idx += part.IsColor ? 3 : 1;
+                    }
+                }
+            }
+        }
+        return 0xFFC8C8C8;
+    }
+
+    /// <summary>Fills the graph colour for every assigned curve on a node in a single O(N) pass.</summary>
+    internal static void FillColours( AvfxNode node, List<Section> sections, Dictionary<AvfxCurveData, uint> target ) {
+        var idx = 0;
+        foreach( var section in sections ) {
+            foreach( var item in section.Items ) {
+                if( item is AvfxCurveData data ) {
+                    if( !CurveEval.Has( data ) ) continue;
+                    target[data] = Hue( idx );
+                    idx += data.IsColor ? 3 : 1;
+                }
+                else {
+                    foreach( var part in EffectBatch.Children( item ).OfType<AvfxCurveData>() ) {
+                        if( !CurveEval.Has( part ) ) continue;
+                        target[part] = Hue( idx );
+                        idx += part.IsColor ? 3 : 1;
+                    }
+                }
+            }
+        }
+    }
 
     private static uint Hue( int index ) {
         var h = index * 0.618034f % 1 * 6;

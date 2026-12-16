@@ -55,6 +55,7 @@ internal sealed partial class PoseWindow {
     public void ShowTimeline( bool curves = false ) => (Timeline.IsOpen, Timeline.Graph) = (true, curves);
     public void EnsureTimelineOpen() => Timeline.IsOpen = true;
     public void CloseTimeline() => Timeline.IsOpen = false;
+    public bool TimelineOpen => IsOpen && Timeline.IsOpen;
 
     public void Say( string text, bool bad = false ) => (Status, StatusBad) = (Gui.T( text ), bad);
 
@@ -162,7 +163,9 @@ internal sealed partial class PoseWindow {
             if( PendingFrame is { } goTo && Playback.Host is { } host ) { host.Playing = false; host.Seek( goTo ); PendingFrame = null; }
         }
         if( preview.Caster is not { Skeleton: { } skeleton } caster ) {
-            Modern.Hint( FontAwesomeIcon.InfoCircle, "预览里的角色还没有骨架：在“角色”里选一个种族，或播放一个技能¦The preview character has no skeleton yet: choose a race under Actors, or play a skill", Modern.Amber );
+            Modern.Hint( FontAwesomeIcon.InfoCircle, "预览里还没有站立角色。点下方按钮立即加载默认待机角色，即可开始摆姿势、使用 IK 与物理模拟。¦No character is standing in the preview yet. Click below to load the default idle character and start posing.", Modern.Amber );
+            ImGui.Spacing();
+            if( Modern.Primary( FontAwesomeIcon.User, "加载默认角色开始摆姿势¦Load default character to pose", Modern.Blue ) ) preview.EnsureIdleCharacter();
             return;
         }
         Toolbar( caster, skeleton );

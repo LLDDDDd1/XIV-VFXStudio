@@ -37,10 +37,12 @@ namespace VfxEditor.Standalone.Preview {
         public TextureLayer Normal, Reflection, Palette;
         public float NormalPower, ReflectionRate, PaletteOffset;
         public bool PixelUv;             // some of its coordinates come from where it is on screen
+        public bool HasScreenCopy;       // cached from Layers so Special never allocates LINQ
         /// <summary>Uses something the renderer sets up for one particle at a time.</summary>
         public int Lit;                  // solid models in the light: 1 Lambert, 2 softer
         public bool DepthWrite;          // hides what is behind it, itself included
-        public bool Special => Lit > 0 || PixelUv || Normal.On || Reflection.On || Palette.On || Layers.Any( l => l.On && l.ScreenCopy );
+        public bool Special => Lit > 0 || PixelUv || Normal.On || Reflection.On || Palette.On || HasScreenCopy;
+        public float SortDistSq;         // scratch distance squared to camera for in-place sorting
         public Vector4 Distorted;        // which layers, 0 or 1
         public float SoftRange;          // metres over which it fades into what is behind it; 0 = hard
         public readonly int[] UvIndex = new int[6];  // which of a model's UV channels each layer reads
@@ -89,6 +91,7 @@ namespace VfxEditor.Standalone.Preview {
         public int Depth;
         public AvfxBinder Binder;
         public float BindScale = 1;
+        public int AliveChildren;     // O(1) count of live child particles + child emitters
     }
 
     /// <summary>
@@ -173,12 +176,24 @@ namespace VfxEditor.Standalone.Preview {
         }
 
         /// <summary>Particle type from its data block (AvfxParticleDataQuad -> Quad; no data -> Parameter).</summary>
-        public static ParticleType KindOf( AvfxParticle node ) {
-            var data = node?.GetData();
-            if( data == null ) return ParticleType.Parameter;
-            var name = data.GetType().Name.Replace( "AvfxParticleData", "" );
-            return Enum.TryParse<ParticleType>( name, out var kind ) ? kind : ParticleType.Parameter;
-        }
+        public static ParticleType KindOf( AvfxParticle node ) => node?.GetData() switch {
+            null => ParticleType.Parameter,
+            AvfxParticleDataQuad => ParticleType.Quad,
+            AvfxParticleDataModel => ParticleType.Model,
+            AvfxParticleDataPowder => ParticleType.Powder,
+            AvfxParticleDataWindmill => ParticleType.Windmill,
+            AvfxParticleDataLine => ParticleType.Line,
+            AvfxParticleDataPolyline => ParticleType.Polyline,
+            AvfxParticleDataPolygon => ParticleType.Polygon,
+            AvfxParticleDataDecal => ParticleType.Decal,
+            AvfxParticleDataDecalRing => ParticleType.DecalRing,
+            AvfxParticleDataDisc => ParticleType.Disc,
+            AvfxParticleDataLightModel => ParticleType.LightModel,
+            AvfxParticleDataLaser => ParticleType.Laser,
+            AvfxParticleDataModelSkin => ParticleType.ModelSkin,
+            AvfxParticleDataDissolve => ParticleType.Dissolve,
+            var data => Enum.TryParse<ParticleType>( data.GetType().Name.Replace( "AvfxParticleData", "" ), out var kind ) ? kind : ParticleType.Parameter,
+        };
 
         public PreviewScene Scene { get; }
         /// <summary>Called with the file and number of every sound an emitter starts.</summary>
@@ -220,10 +235,28 @@ namespace VfxEditor.Standalone.Preview {
             UpdateEvents();
 
             for( var i = 0; i < Emitters.Count; i++ ) UpdateEmitter( main, Emitters[i] );
-            Emitters.RemoveAll( x => x.Dead );
+            var eWrite = 0;
+            for( var i = 0; i < Emitters.Count; i++ ) {
+                var e = Emitters[i];
+                if( e.Dead ) {
+                    if( e.Link?.Parent != null ) e.Link.Parent.AliveChildren--;
+                    continue;
+                }
+                Emitters[eWrite++] = e;
+            }
+            if( eWrite < Emitters.Count ) Emitters.RemoveRange( eWrite, Emitters.Count - eWrite );
 
-            foreach( var p in Particles ) UpdateParticle( main, p );
-            Particles.RemoveAll( x => x.Dead );
+            for( var i = 0; i < Particles.Count; i++ ) UpdateParticle( main, Particles[i] );
+            var pWrite = 0;
+            for( var i = 0; i < Particles.Count; i++ ) {
+                var p = Particles[i];
+                if( p.Dead ) {
+                    if( p.Owner != null ) p.Owner.AliveChildren--;
+                    continue;
+                }
+                Particles[pWrite++] = p;
+            }
+            if( pWrite < Particles.Count ) Particles.RemoveRange( pWrite, Particles.Count - pWrite );
 
             Time += 1;
         }

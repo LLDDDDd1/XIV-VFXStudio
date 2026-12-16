@@ -8,7 +8,7 @@ using ImGuiHelpers = global::Dalamud.Interface.Utility.ImGuiHelpers;
 namespace VfxEditor.App;
 
 /// <summary>Saving and opening projects, and keeping copies by itself so that work survives a crash or a forgotten save.</summary>
-internal sealed class Projects( EditorSession session, nint owner, Action<string> notify ) {
+internal sealed class Projects( EditorSession session, nint owner, Action<string> notify, Action<string>? onUsed = null ) {
     private const int Copies = 8;
     private const double Every = 60; // seconds
 
@@ -27,7 +27,10 @@ internal sealed class Projects( EditorSession session, nint owner, Action<string
 
     public void Save( bool ask ) {
         var path = !ask && Current.Length > 0 ? Current : NativeDialogs.SaveFile( owner, "特效工程¦VFX project", "vfxproj", Current.Length > 0 ? Path.GetFileNameWithoutExtension( Current ) : "我的特效" );
-        if( path != null && Do( session.SaveProject( path, true ), $"工程已保存: {path}¦Saved: {path}" ) ) Current = path;
+        if( path != null && Do( session.SaveProject( path, true ), $"工程已保存: {path}¦Saved: {path}" ) ) {
+            Current = path;
+            onUsed?.Invoke( path );
+        }
     }
 
     public void Open( string path ) {
@@ -36,6 +39,7 @@ internal sealed class Projects( EditorSession session, nint owner, Action<string
             try {
                 Plugin.HostOpenWorkspace( path, true );
                 Current = ""; // saved as a project of its own
+                onUsed?.Invoke( path );
                 notify( $"已打开 VFXEditor 工程: {path}¦Opened VFXEditor workspace: {path}" );
             }
             catch( Exception e ) { notify( $"打不开工程: {e.Message}¦Could not open: {e.Message}" ); }
@@ -44,6 +48,7 @@ internal sealed class Projects( EditorSession session, nint owner, Action<string
         var result = session.OpenProject( path );
         if( !Do( result, $"已打开工程: {path}¦Opened: {path}" ) ) return;
         Current = path.StartsWith( Folder, StringComparison.OrdinalIgnoreCase ) ? "" : path;
+        if( Current.Length > 0 ) onUsed?.Invoke( Current );
         if( result["data"]!["problems"]!.AsArray() is { Count: > 0 } problems ) notify( string.Join( "；", problems.Select( p => p!.ToString() ) ) );
     }
 

@@ -21,6 +21,7 @@ public sealed class D3DTextureWrap : IDalamudTextureWrap {
     public int Width { get; }
     public int Height { get; }
     public ImTextureID Handle => new( View?.NativePointer ?? 0 );
+    public ShaderResourceView ResourceView => View;
 
     public D3DTextureWrap( Device device, int width, int height, int pitch, Format format, ReadOnlySpan<byte> data ) {
         Width = width;

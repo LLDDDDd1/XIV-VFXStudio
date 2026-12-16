@@ -210,7 +210,7 @@ namespace VfxEditor.Standalone.Preview {
                 ["Position"] = "0, 0, 0",
                 ["Rotation"] = "0, 0, 0, 1",
                 ["Scale"] = "1, 1, 1",
-                ["Author"] = "FFXIV VFX Studio",
+                ["Author"] = "XIV-VFXStudio",
                 ["Description"] = description,
                 ["Version"] = "1",
                 ["Tags"] = new[] { "VFX Studio" },

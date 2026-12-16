@@ -595,7 +595,12 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             DrawnParticles = 0;
             Ctx.OutputMerger.SetRenderTargets( DepthReadView, HdrView );
             Ctx.PixelShader.SetShaderResource( 5, DepthSrv );
-            if( runtimes.Any( r => r.Particles.Any( p => p.Layers.Any( l => l.On && l.ScreenCopy ) ) ) ) Ctx.CopyResource( HdrTexture, BehindTexture );
+            var needBehind = false;
+            for( var r = 0; r < runtimes.Count && !needBehind; r++ ) {
+                var list = runtimes[r].Particles;
+                for( var i = 0; i < list.Count; i++ ) if( list[i].HasScreenCopy ) { needBehind = true; break; }
+            }
+            if( needBehind ) Ctx.CopyResource( HdrTexture, BehindTexture );
             Ctx.PixelShader.SetShaderResource( 9, BehindSrv );
             Ctx.PixelShader.SetSampler( 9, Samplers[4] );
             Ctx.PixelShader.SetSampler( 7, Samplers[4] );
@@ -708,6 +713,13 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             Draw( viewProj, PrimitiveTopology.LineList, Blends[DrawMode.Blend], DepthRead );
         }
 
+        private readonly List<ParticleState> VisibleParticles = [];
+        private ShaderResourceView[] FrameTextures = [];
+        private readonly List<NVector3> StripScratch = [];
+
+        private static bool SameLayers( TextureLayer[] a, TextureLayer[] b ) =>
+            a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3];
+
         private int DrawParticles( AvfxRuntime runtime, OrbitCamera camera, NMatrix viewProj ) {
             var view = camera.View;
             var right = new NVector3( view.M11, view.M21, view.M31 );
@@ -717,22 +729,36 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
 
             // Painter's order: draw priority, then far to near. Unsupported types are counted, not drawn.
             var models = runtime.File.Main.Models;
-            var visible = new List<ParticleState>();
-            foreach( var p in runtime.Particles ) {
+            var visible = VisibleParticles;
+            visible.Clear();
+            var allParticles = runtime.Particles;
+            for( var i = 0; i < allParticles.Count; i++ ) {
+                var p = allParticles[i];
                 if( p.Color.W <= 0.001f || Only != null && p.Node != Only ) continue;
                 if( !IsSupported( p ) ) { Skipped[p.Kind] = Skipped.GetValueOrDefault( p.Kind ) + 1; continue; }
                 if( GroundOccludes && p.DepthTest && Only == null && p.Position.Y < GroundHeight - 0.01f ) BelowGround[p.Node] = BelowGround.GetValueOrDefault( p.Node ) + 1;
+                p.SortDistSq = NVector3.DistanceSquared( p.Position, eye );
                 visible.Add( p );
             }
-            visible = visible.OrderBy( p => p.Priority ).ThenByDescending( p => NVector3.DistanceSquared( p.Position, eye ) ).ToList();
+            if( visible.Count == 0 ) return 0;
+            visible.Sort( static ( a, b ) => {
+                var c = a.Priority.CompareTo( b.Priority );
+                return c != 0 ? c : b.SortDistSq.CompareTo( a.SortDistSq );
+            } );
+
+            // Resolve every texture in this AVFX once per frame instead of per batch via reflection.
+            if( FrameTextures.Length < textures.Count ) FrameTextures = new ShaderResourceView[textures.Count];
+            for( var i = 0; i < textures.Count; i++ ) FrameTextures[i] = TextureSrv( textures[i].Path.Value );
 
             var count = 0;
             var batchStart = 0;
             while( batchStart < visible.Count ) {
                 var first = visible[batchStart];
+                var firstSpecial = first.Special;
                 var batchEnd = batchStart;
                 Vertices.Clear();
-                while( batchEnd < visible.Count && ( batchEnd == batchStart || !first.Special && !visible[batchEnd].Special ) && visible[batchEnd].Layers.AsSpan().SequenceEqual( first.Layers ) && visible[batchEnd].Distortion == first.Distortion
+                while( batchEnd < visible.Count && ( batchEnd == batchStart || !firstSpecial && !visible[batchEnd].Special )
+                    && SameLayers( visible[batchEnd].Layers, first.Layers ) && visible[batchEnd].Distortion == first.Distortion
                     && visible[batchEnd].Distorted == first.Distorted && visible[batchEnd].SoftRange == first.SoftRange && visible[batchEnd].Mode == first.Mode
                     && visible[batchEnd].DepthTest == first.DepthTest && visible[batchEnd].DepthWrite == first.DepthWrite && visible[batchEnd].IsBillboard == first.IsBillboard ) {
                     var before = Vertices.Count;
@@ -744,27 +770,27 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 // An enabled layer without a texture samples nothing (0), which hides the particle, as in the game.
                 for( var i = 0; i < 4; i++ ) {
                     var layer = first.Layers[i];
-                    var srv = layer.On && layer.Texture >= 0 && layer.Texture < textures.Count ? TextureView( textures[layer.Texture].Path.Value ) : 0;
-                    Ctx.PixelShader.SetShaderResource( i, srv == 0 ? null : new ShaderResourceView( srv ) ); // borrowed, owned by the texture manager
+                    var srv = layer.On && layer.Texture >= 0 && layer.Texture < textures.Count ? FrameTextures[layer.Texture] : null;
+                    Ctx.PixelShader.SetShaderResource( i, srv );
                     Ctx.PixelShader.SetSampler( i, Samplers[Math.Clamp( layer.WrapU, 0, 2 ) * 3 + Math.Clamp( layer.WrapV, 0, 2 )] );
                 }
-                var bend = first.Distortion.On && first.Distortion.Texture < textures.Count ? TextureView( textures[first.Distortion.Texture].Path.Value ) : 0;
-                Ctx.PixelShader.SetShaderResource( 4, bend == 0 ? null : new ShaderResourceView( bend ) );
+                var bend = first.Distortion.On && first.Distortion.Texture >= 0 && first.Distortion.Texture < textures.Count ? FrameTextures[first.Distortion.Texture] : null;
+                Ctx.PixelShader.SetShaderResource( 4, bend );
                 Ctx.PixelShader.SetSampler( 4, Samplers[Math.Clamp( first.Distortion.WrapU, 0, 2 ) * 3 + Math.Clamp( first.Distortion.WrapV, 0, 2 )] );
-                if( first.Special ) {
+                if( firstSpecial ) {
                     void Bind( int slot, TextureLayer layer ) {
-                        var srv = layer.On && layer.Texture < textures.Count ? TextureView( textures[layer.Texture].Path.Value ) : 0;
-                        Ctx.PixelShader.SetShaderResource( slot, srv == 0 ? null : new ShaderResourceView( srv ) );
+                        var srv = layer.On && layer.Texture >= 0 && layer.Texture < textures.Count ? FrameTextures[layer.Texture] : null;
+                        Ctx.PixelShader.SetShaderResource( slot, srv );
                         Ctx.PixelShader.SetSampler( slot, Samplers[Math.Clamp( layer.WrapU, 0, 2 ) * 3 + Math.Clamp( layer.WrapV, 0, 2 )] );
                     }
                     Bind( 6, first.Normal );
                     Bind( 8, first.Palette with { WrapV = first.Palette.WrapU } );
-                    var cube = first.Reflection.On && first.Reflection.Texture < textures.Count ? Cubes.Get( textures[first.Reflection.Texture].Path.Value ) : null;
+                    var cube = first.Reflection.On && first.Reflection.Texture >= 0 && first.Reflection.Texture < textures.Count ? Cubes.Get( textures[first.Reflection.Texture].Path.Value ) : null;
                     if( cube == null ) first.Reflection = default;
                     Ctx.PixelShader.SetShaderResource( 7, cube );
                 }
                 // Untextured billboards draw as soft dots so their positions stay readable.
-                var untextured = !first.Layers.Any( l => l.On );
+                var untextured = !( first.Layers[0].On || first.Layers[1].On || first.Layers[2].On || first.Layers[3].On );
                 var multiply = first.Mode is DrawMode.Multiply or DrawMode.Unknown_Multiply_9;
                 var flags = new NVector4( untextured && first.IsBillboard ? 1 : 0, first.Mode is DrawMode.Screen or DrawMode.Unknown_Screen_12 ? 1 : 0, multiply ? 1 : 0, 0 );
                 if( !Blends.TryGetValue( first.Mode, out var blend ) ) blend = Blends[DrawMode.Blend];
@@ -774,7 +800,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                     Ctx.PixelShader.SetShaderResource( 5, null );
                     Ctx.OutputMerger.SetRenderTargets( DepthView, HdrView );
                 }
-                Draw( viewProj, PrimitiveTopology.TriangleList, blend, solid ? DepthReadWrite : first.DepthTest ? DepthRead : DepthOff, flags, first.Layers, bend == 0 ? default : first.Distorted, first.DepthTest ? first.SoftRange : 0, first.Special ? first : null, eye );
+                Draw( viewProj, PrimitiveTopology.TriangleList, blend, solid ? DepthReadWrite : first.DepthTest ? DepthRead : DepthOff, flags, first.Layers, bend == null ? default : first.Distorted, first.DepthTest ? first.SoftRange : 0, firstSpecial ? first : null, eye );
                 if( solid ) {
                     Ctx.OutputMerger.SetRenderTargets( DepthReadView, HdrView );
                     Ctx.PixelShader.SetShaderResource( 5, DepthSrv );
@@ -800,10 +826,16 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
 
         private static Uvs Uv( ParticleState p, float x, float y ) {
             var uv = p.UvRect;
-            var point = new NVector2( uv.X + ( uv.Z - uv.X ) * x, uv.Y + ( uv.W - uv.Y ) * y ) - new NVector2( 0.5f );
-            var result = new Uvs();
-            for( var i = 0; i < 5; i++ ) result[i] = p.UvSets[i].Apply( point );
-            result.Power = p.DistortPower;
+            var point = new NVector2( uv.X + ( uv.Z - uv.X ) * x - 0.5f, uv.Y + ( uv.W - uv.Y ) * y - 0.5f );
+            var result = new Uvs { Power = p.DistortPower };
+            var sets = p.UvSets;
+            var layers = p.Layers;
+            if( layers[0].On ) result.A = sets[0].Apply( point );
+            else result.A = new NVector2( x, y ); // untextured soft billboard dots still read uv.xy
+            if( layers[1].On ) result.B = sets[1].Apply( point );
+            if( layers[2].On ) result.C = sets[2].Apply( point );
+            if( layers[3].On ) result.D = sets[3].Apply( point );
+            if( p.Distortion.On ) result.Distortion = sets[4].Apply( point );
             return result;
         }
 
@@ -891,27 +923,66 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
 
         /// <summary>The small particles of a "simple animation" burst: camera-facing (or flat) sprites, or short lines.</summary>
         private void AddSparks( ParticleState p, NVector3 right, NVector3 up, NVector3 eye ) {
-            var scale = p.Simple.ScaledByParent ? new NVector2( p.Scale3.X, p.Scale3.Y ) : NVector2.One;
-            foreach( ref readonly var spark in p.Simple.Sparks.AsSpan() ) {
+            var simple = p.Simple;
+            var sparks = simple.Sparks;
+            var scale = simple.ScaledByParent ? new NVector2( p.Scale3.X, p.Scale3.Y ) : NVector2.One;
+            var pivot = simple.Pivot;
+            var gravity = simple.Gravity;
+            var bound = simple.IsBound;
+            var ramp = simple.GetColorRamp();
+            var (uvU, uvV) = simple.UvGrid;
+            float invU = 1f / uvU, invV = 1f / uvV;
+            var isLine = p.Kind == ParticleType.Line;
+            var (r, u) = simple.Facing switch { 1 => (NVector3.UnitX, -NVector3.UnitZ), 2 => (NVector3.UnitX, NVector3.UnitY), _ => (right, up) };
+            var forward = NVector3.Cross( r, u );
+            var world = p.World;
+            var pColor = p.Color;
+
+            if( !isLine ) Vertices.EnsureCapacity( Vertices.Count + sparks.Length * 6 );
+            for( var i = 0; i < sparks.Length; i++ ) {
+                ref readonly var spark = ref sparks[i];
                 if( !spark.Live ) continue;
-                var at = p.Simple.WorldPosition( spark, p.World );
-                var tint = p.Simple.Color( spark.Age );
-                var color = tint * p.Color;
-                if( p.Kind == ParticleType.Line ) {
-                    var direction = p.Simple.WorldVelocity( spark, p.World );
+                var localPos = spark.Position + gravity * ( spark.Age * spark.Age * 0.5f );
+                var at = bound ? NVector3.Transform( localPos, world ) : localPos;
+                var tint = ramp.Eval( spark.Age );
+                var color = tint * pColor;
+                if( isLine ) {
+                    var localVel = spark.Velocity + gravity * spark.Age;
+                    var direction = bound ? NVector3.TransformNormal( localVel, world ) : localVel;
                     if( direction.LengthSquared() < 1e-12f ) continue;
                     AddStrip( p, at, at - NVector3.Normalize( direction ) * spark.Length, eye, 0.01f, 0.01f, 0.01f, tint * p.ColorBegin, tint * p.ColorCenter, tint * p.ColorEnd, 2 );
                     continue;
                 }
-                var (r, u) = p.Simple.Facing switch { 1 => (NVector3.UnitX, -NVector3.UnitZ), 2 => (NVector3.UnitX, NVector3.UnitY), _ => (right, up) };
-                var turn = NMatrix.CreateRotationZ( spark.Angles.Z ) * NMatrix.CreateRotationX( spark.Angles.X ) * NMatrix.CreateRotationY( spark.Angles.Y );
-                var forward = NVector3.Cross( r, u );
-                Vertex Corner( in SimpleParticles.Spark s, float x, float y, float tu, float tv ) {
-                    var local = NVector3.Transform( new NVector3( ( x + p.Simple.Pivot.X ) * s.Size.X * scale.X, ( y + p.Simple.Pivot.Y ) * s.Size.Y * scale.Y, 0 ), turn );
-                    var uv = p.Simple.Uv( s, tu, tv );
-                    return new Vertex( at + r * local.X + u * local.Y + forward * local.Z, new Uvs { A = uv, B = uv, C = uv, D = uv }, color );
+                float sx = spark.Size.X * scale.X, sy = spark.Size.Y * scale.Y;
+                NVector3 wx, wy;
+                var ang = spark.Angles;
+                if( ang.X == 0f && ang.Y == 0f ) {
+                    if( ang.Z == 0f ) {
+                        wx = r * sx;
+                        wy = u * sy;
+                    }
+                    else {
+                        var (sz, cz) = MathF.SinCos( ang.Z );
+                        wx = ( r * cz + u * sz ) * sx;
+                        wy = ( -r * sz + u * cz ) * sy;
+                    }
                 }
-                Vertex tl = Corner( spark, -1, 1, 0, 0 ), tr = Corner( spark, 1, 1, 1, 0 ), bl = Corner( spark, -1, -1, 0, 1 ), br = Corner( spark, 1, -1, 1, 1 );
+                else {
+                    var turn = NMatrix.CreateRotationZ( ang.Z ) * NMatrix.CreateRotationX( ang.X ) * NMatrix.CreateRotationY( ang.Y );
+                    wx = ( r * turn.M11 + u * turn.M12 + forward * turn.M13 ) * sx;
+                    wy = ( r * turn.M21 + u * turn.M22 + forward * turn.M23 ) * sy;
+                }
+                var center = pivot == NVector2.Zero ? at : at + wx * pivot.X + wy * pivot.Y;
+                int cx = spark.Cell % uvU, cy = spark.Cell / uvU;
+                float u0 = ( cx + ( spark.Reverse ? 1 : 0 ) ) * invU;
+                float u1 = ( cx + ( spark.Reverse ? 0 : 1 ) ) * invU;
+                float v0 = cy * invV;
+                float v1 = ( cy + 1 ) * invV;
+                NVector2 uvTl = new( u0, v0 ), uvTr = new( u1, v0 ), uvBl = new( u0, v1 ), uvBr = new( u1, v1 );
+                var tl = new Vertex( center - wx + wy, new Uvs { A = uvTl, B = uvTl, C = uvTl, D = uvTl }, color );
+                var tr = new Vertex( center + wx + wy, new Uvs { A = uvTr, B = uvTr, C = uvTr, D = uvTr }, color );
+                var bl = new Vertex( center - wx - wy, new Uvs { A = uvBl, B = uvBl, C = uvBl, D = uvBl }, color );
+                var br = new Vertex( center + wx - wy, new Uvs { A = uvBr, B = uvBr, C = uvBr, D = uvBr }, color );
                 Vertices.Add( tl ); Vertices.Add( tr ); Vertices.Add( bl );
                 Vertices.Add( tr ); Vertices.Add( br ); Vertices.Add( bl );
             }
@@ -969,7 +1040,11 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
 
         private void AddStrip( ParticleState p, NVector3 start, NVector3 end, NVector3 eye, float w0, float w1, float w2, NVector4 c0, NVector4 c1, NVector4 c2, int segments ) {
             if( NVector3.DistanceSquared( start, end ) < 1e-10f ) return;
-            AddStrip( p, [.. Enumerable.Range( 0, segments + 1 ).Select( i => start + ( end - start ) * ( i / ( float )segments ) )], eye, w0, w1, w2, c0, c1, c2 );
+            StripScratch.Clear();
+            var delta = end - start;
+            var invSeg = 1f / segments;
+            for( var i = 0; i <= segments; i++ ) StripScratch.Add( start + delta * ( i * invSeg ) );
+            AddStrip( p, StripScratch, eye, w0, w1, w2, c0, c1, c2 );
         }
 
         private void AddStrip( ParticleState p, List<NVector3> points, NVector3 eye, float w0, float w1, float w2, NVector4 c0, NVector4 c1, NVector4 c2 ) {
@@ -1062,10 +1137,10 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                     Ctx.PixelShader.SetSampler( 0, Samplers[0] );
                     foreach( var (start, count, texture, _) in model.Parts ) {
                         var flat = MdlMaterials.FlatColour( texture );
-                        var srv = texture == null || flat != null ? 0 : TextureView( texture );
-                        constants.Flags = flat is { } colour ? new( -1, colour.X, colour.Y, colour.Z ) : new( srv != 0 ? 1 : 0, 0, 0, 0 );
+                        var srv = texture == null || flat != null ? null : TextureSrv( texture );
+                        constants.Flags = flat is { } colour ? new( -1, colour.X, colour.Y, colour.Z ) : new( srv != null ? 1 : 0, 0, 0, 0 );
                         Ctx.UpdateSubresource( ref constants, ConstantBuffer );
-                        Ctx.PixelShader.SetShaderResource( 1, srv == 0 ? null : new ShaderResourceView( srv ) ); // borrowed
+                        Ctx.PixelShader.SetShaderResource( 1, srv );
                         Ctx.Draw( count, start );
                     }
                     Ctx.PixelShader.SetShaderResource( 1, null );
@@ -1103,32 +1178,52 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             if( p.ModelIndex < 0 || p.ModelIndex >= models.Count ) return;
             var model = models[p.ModelIndex];
             var vertices = model.Vertexes.Vertexes;
-            Vertex Make( int index ) {
-                var v = vertices[index];
-                var local = new NVector3( v.Position.X, v.Position.Y, v.Position.Z );
-                var color = new NVector4( v.Color[0], v.Color[1], v.Color[2], v.Color[3] ) / 255f;
-                var position = NVector3.Transform( local, p.World );
-                if( p.Fresnel != FresnelType.None && !p.Special ) {
-                    var normal = NVector3.TransformNormal( new NVector3( v.Normal[0], v.Normal[1], v.Normal[2] ), p.World );
+            var indexes = model.Indexes.Indexes;
+            if( vertices.Count == 0 || indexes.Count == 0 ) return;
+
+            var world = p.World;
+            var tint = p.Color;
+            var special = p.Special;
+            var doFresnel = p.Fresnel != FresnelType.None && !special;
+            var on0 = p.Layers[0].On;
+            var on1 = p.Layers[1].On;
+            var on2 = p.Layers[2].On;
+            var on3 = p.Layers[3].On;
+            var on4 = p.Distortion.On;
+            var uvSets = p.UvSets;
+            var uvIdx = p.UvIndex;
+            var distortPower = p.DistortPower;
+            const float inv255 = 1f / 255f;
+
+            // Each vertex once (they are shared by several triangles), then the triangles take them by index
+            if( ModelScratch.Length < vertices.Count ) ModelScratch = new Vertex[vertices.Count * 2];
+            for( var i = 0; i < vertices.Count; i++ ) {
+                var v = vertices[i];
+                var position = NVector3.Transform( new NVector3( v.Position.X, v.Position.Y, v.Position.Z ), world );
+                var color = new NVector4( v.Color[0] * inv255, v.Color[1] * inv255, v.Color[2] * inv255, v.Color[3] * inv255 );
+                if( doFresnel ) {
+                    var normal = NVector3.TransformNormal( new NVector3( v.Normal[0], v.Normal[1], v.Normal[2] ), world );
                     var axis = p.Fresnel == FresnelType.Camera ? eye - position : p.FresnelAxis;
                     var facing = MathF.Abs( NVector3.Dot( normal, axis ) ) / MathF.Max( 1e-6f, normal.Length() * axis.Length() );
                     color *= NVector4.Lerp( p.ColorBegin, p.ColorEnd, MathF.Pow( MathF.Max( facing, 1e-5f ), p.FresnelPower ) );
                 }
-                var uvs = new Uvs();
-                uvs.Power = p.DistortPower;
-                for( var i = 0; i < 5; i++ ) uvs[i] = p.UvSets[i].Apply( p.UvIndex[i] switch { 0 => v.Uv1, 1 => v.Uv2, 2 => v.Uv3, _ => v.Uv4 } );
-                var vertex = new Vertex( position, uvs, p.Color * color );
-                if( p.Special ) {
-                    vertex.Normal = NVector3.TransformNormal( new NVector3( v.Normal[0], v.Normal[1], v.Normal[2] ), p.World );
-                    vertex.Tangent = NVector3.TransformNormal( new NVector3( v.Tangent[0], v.Tangent[1], v.Tangent[2] ), p.World );
-                    vertex.NormalUv = p.UvSets[5].Apply( p.UvIndex[5] switch { 0 => v.Uv1, 1 => v.Uv2, 2 => v.Uv3, _ => v.Uv4 } );
+                var uvs = new Uvs { Power = distortPower };
+                if( on0 ) uvs.A = uvSets[0].Apply( uvIdx[0] switch { 0 => v.Uv1, 1 => v.Uv2, 2 => v.Uv3, _ => v.Uv4 } );
+                if( on1 ) uvs.B = uvSets[1].Apply( uvIdx[1] switch { 0 => v.Uv1, 1 => v.Uv2, 2 => v.Uv3, _ => v.Uv4 } );
+                if( on2 ) uvs.C = uvSets[2].Apply( uvIdx[2] switch { 0 => v.Uv1, 1 => v.Uv2, 2 => v.Uv3, _ => v.Uv4 } );
+                if( on3 ) uvs.D = uvSets[3].Apply( uvIdx[3] switch { 0 => v.Uv1, 1 => v.Uv2, 2 => v.Uv3, _ => v.Uv4 } );
+                if( on4 ) uvs.Distortion = uvSets[4].Apply( uvIdx[4] switch { 0 => v.Uv1, 1 => v.Uv2, 2 => v.Uv3, _ => v.Uv4 } );
+                var vertex = new Vertex( position, uvs, tint * color );
+                if( special ) {
+                    vertex.Normal = NVector3.TransformNormal( new NVector3( v.Normal[0], v.Normal[1], v.Normal[2] ), world );
+                    vertex.Tangent = NVector3.TransformNormal( new NVector3( v.Tangent[0], v.Tangent[1], v.Tangent[2] ), world );
+                    vertex.NormalUv = uvSets[5].Apply( uvIdx[5] switch { 0 => v.Uv1, 1 => v.Uv2, 2 => v.Uv3, _ => v.Uv4 } );
                 }
-                return vertex;
+                ModelScratch[i] = vertex;
             }
-            // Each vertex once (they are shared by several triangles), then the triangles take them by index
-            if( ModelScratch.Length < vertices.Count ) ModelScratch = new Vertex[vertices.Count * 2];
-            for( var i = 0; i < vertices.Count; i++ ) ModelScratch[i] = Make( i );
-            foreach( var tri in model.Indexes.Indexes ) {
+            Vertices.EnsureCapacity( Vertices.Count + indexes.Count * 3 );
+            for( var i = 0; i < indexes.Count; i++ ) {
+                var tri = indexes[i];
                 if( tri.I1 >= vertices.Count || tri.I2 >= vertices.Count || tri.I3 >= vertices.Count ) continue;
                 Vertices.Add( ModelScratch[tri.I1] ); Vertices.Add( ModelScratch[tri.I2] ); Vertices.Add( ModelScratch[tri.I3] );
             }
@@ -1231,7 +1326,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
         public readonly HashSet<string> Missing = [];
         private ShaderResourceView White;
 
-        private nint WhiteView( string path ) {
+        private ShaderResourceView WhiteSrv( string path ) {
             Missing.Add( path.Trim( '\0' ) );
             if( White == null ) {
                 using var pixel = DataStream.Create( new[] { 0xFFFFFFFFu }, true, false );
@@ -1240,20 +1335,23 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 }, new DataRectangle( pixel.DataPointer, 4 ) );
                 White = new ShaderResourceView( Device, texture );
             }
-            return White.NativePointer;
+            return White;
         }
 
-        private nint TextureView( string path ) {
+        private ShaderResourceView TextureSrv( string path ) {
             try {
                 var drawable = Plugin.TextureManager?.GetTexture( path );
-                if( drawable is TextureMissing ) return WhiteView( path );
+                if( drawable is TextureMissing ) return WhiteSrv( path );
                 var preview = drawable as TexturePreview ?? GetPreviewMethod?.Invoke( drawable, null ) as TexturePreview;
-                return preview?.Wrap?.Handle.Handle is { } handle ? ( nint )handle : 0;
+                if( preview?.Wrap is Host.D3DTextureWrap d3d ) return d3d.ResourceView;
+                return preview?.Wrap?.Handle.Handle is { } handle && handle != 0 ? new ShaderResourceView( ( nint )handle ) : null;
             }
             catch( Exception ) {
-                return 0;
+                return null;
             }
         }
+
+        private nint TextureView( string path ) => TextureSrv( path )?.NativePointer ?? 0;
 
         public void Dispose() {
             foreach( var blend in Blends.Values.Distinct() ) blend.Dispose();

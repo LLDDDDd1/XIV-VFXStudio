@@ -102,9 +102,15 @@ internal static unsafe partial class Win32 {
     public const uint WM_SIZE = 0x0005;
     public const uint WM_CLOSE = 0x0010;
     public const uint WM_QUIT = 0x0012;
+    public const uint WM_SETICON = 0x0080;
     public const uint WM_SYSCOMMAND = 0x0112;
     public const uint WM_DPICHANGED = 0x02E0;
     public const uint WM_DROPFILES = 0x0233;
+    public const nuint ICON_SMALL = 0, ICON_BIG = 1;
+    public const uint IMAGE_ICON = 1;
+    public const uint LR_LOADFROMFILE = 0x0010, LR_DEFAULTSIZE = 0x0040, LR_SHARED = 0x8000;
+    public const int SM_CXICON = 11, SM_CYICON = 12, SM_CXSMICON = 49, SM_CYSMICON = 50;
+    public const int IDI_APPICON = 32512;
     public const uint SC_KEYMENU = 0xF100;
     public const uint CS_HREDRAW = 0x0002, CS_VREDRAW = 0x0001, CS_CLASSDC = 0x0040;
     public const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
@@ -147,6 +153,50 @@ internal static unsafe partial class Win32 {
 
     [LibraryImport( "user32.dll", EntryPoint = "LoadCursorW" )]
     public static partial nint LoadCursor( nint instance, nint name );
+
+    [LibraryImport( "user32.dll", EntryPoint = "LoadImageW" )]
+    public static partial nint LoadImageResource( nint instance, nint name, uint type, int cx, int cy, uint flags );
+
+    [LibraryImport( "user32.dll", EntryPoint = "LoadImageW", StringMarshalling = StringMarshalling.Utf16 )]
+    public static partial nint LoadImageFile( nint instance, string name, uint type, int cx, int cy, uint flags );
+
+    [LibraryImport( "user32.dll" )]
+    public static partial int GetSystemMetrics( int index );
+
+    [LibraryImport( "user32.dll", EntryPoint = "SendMessageW" )]
+    public static partial nint SendMessage( nint hWnd, uint msg, nuint wParam, nint lParam );
+
+    private static nint CachedBigIcon, CachedSmallIcon;
+    private static bool IconsLoaded;
+
+    /// <summary>Loads the embedded Vfx app icon (big + small) from Win32 resource #32512 or Assets\app.ico fallback.</summary>
+    public static (nint Big, nint Small) LoadAppIcons() {
+        if( IconsLoaded ) return (CachedBigIcon, CachedSmallIcon);
+        IconsLoaded = true;
+        var instance = GetModuleHandle( null );
+        int cxBig = Math.Max( 32, GetSystemMetrics( SM_CXICON ) );
+        int cyBig = Math.Max( 32, GetSystemMetrics( SM_CYICON ) );
+        int cxSm = Math.Max( 16, GetSystemMetrics( SM_CXSMICON ) );
+        int cySm = Math.Max( 16, GetSystemMetrics( SM_CYSMICON ) );
+
+        CachedBigIcon = LoadImageResource( instance, IDI_APPICON, IMAGE_ICON, cxBig, cyBig, LR_SHARED );
+        CachedSmallIcon = LoadImageResource( instance, IDI_APPICON, IMAGE_ICON, cxSm, cySm, LR_SHARED );
+
+        var icoFile = Path.Combine( AppContext.BaseDirectory, "Assets", "app.ico" );
+        if( File.Exists( icoFile ) ) {
+            if( CachedBigIcon == 0 ) CachedBigIcon = LoadImageFile( 0, icoFile, IMAGE_ICON, cxBig, cyBig, LR_LOADFROMFILE );
+            if( CachedSmallIcon == 0 ) CachedSmallIcon = LoadImageFile( 0, icoFile, IMAGE_ICON, cxSm, cySm, LR_LOADFROMFILE );
+        }
+        return (CachedBigIcon, CachedSmallIcon);
+    }
+
+    /// <summary>Applies the Vfx app icon to a Win32 window (title bar, taskbar, Alt+Tab).</summary>
+    public static void ApplyAppIcon( nint hWnd ) {
+        if( hWnd == 0 ) return;
+        var (big, small) = LoadAppIcons();
+        if( big != 0 ) SendMessage( hWnd, WM_SETICON, ICON_BIG, big );
+        if( small != 0 ) SendMessage( hWnd, WM_SETICON, ICON_SMALL, small );
+    }
 
     [LibraryImport( "user32.dll" )]
     [return: MarshalAs( UnmanagedType.Bool )]

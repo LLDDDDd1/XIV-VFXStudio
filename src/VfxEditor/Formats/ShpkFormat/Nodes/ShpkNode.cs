@@ -91,7 +91,7 @@ namespace VfxEditor.Formats.ShpkFormat.Nodes {
                 if( tab ) PassView.Draw();
             }
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Keys" ) ) ) {
+            using( var tab = ImRaii.TabItem( UiText.Label( "Shader Keys" ) ) ) {
                 if( tab ) DrawKeys();
             }
 

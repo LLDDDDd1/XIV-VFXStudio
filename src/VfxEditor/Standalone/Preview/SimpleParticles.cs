@@ -81,6 +81,12 @@ namespace VfxEditor.Standalone.Preview {
         /// <summary>Advances one frame, in tenths, as the game does.</summary>
         public void Step( Matrix4x4 world ) {
             var damping = new Vector3( Source.CoordAccuracyX.Value, Source.CoordAccuracyY.Value, Source.CoordAccuracyZ.Value );
+            var scaleCurve = MathF.Max( 0, Source.ScaleCurve.Value );
+            var scaleStart = new Vector2( Source.ScaleXStart.Value, Source.ScaleYStart.Value );
+            var scaleEnd = new Vector2( Source.ScaleXEnd.Value, Source.ScaleYEnd.Value );
+            var cells = Math.Max( 1, Source.UvCellU.Value ) * Math.Max( 1, Source.UvCellV.Value );
+            var uvInterval = Source.UvInterval.Value;
+            var invLife = 1f / Life;
             Finished = !Repeat;
             for( var i = 0; i < Sparks.Length; i++ ) {
                 ref var p = ref Sparks[i];
@@ -97,11 +103,10 @@ namespace VfxEditor.Standalone.Preview {
                 }
                 if( !p.Dead ) Finished = false;
                 if( !p.Live ) continue;
-                var u = MathF.Pow( Math.Clamp( p.Age / Life, 0, 1 ), MathF.Max( 0, Source.ScaleCurve.Value ) );
-                p.Size = Vector2.Lerp( new( Source.ScaleXStart.Value, Source.ScaleYStart.Value ), new( Source.ScaleXEnd.Value, Source.ScaleYEnd.Value ), u ) * p.RandomScale;
+                var u = scaleCurve == 1f ? Math.Clamp( p.Age * invLife, 0, 1 ) : MathF.Pow( Math.Clamp( p.Age * invLife, 0, 1 ), scaleCurve );
+                p.Size = Vector2.Lerp( scaleStart, scaleEnd, u ) * p.RandomScale;
                 p.Angles = p.StartAngles + p.Spin * p.Age;
-                var cells = Math.Max( 1, Source.UvCellU.Value ) * Math.Max( 1, Source.UvCellV.Value );
-                p.Cell = ( p.FirstCell + ( Source.UvInterval.Value > 0 ? ( int )( p.Age / Source.UvInterval.Value ) : 0 ) ) % cells;
+                p.Cell = ( p.FirstCell + ( uvInterval > 0 ? ( int )( p.Age / uvInterval ) : 0 ) ) % cells;
             }
         }
 
@@ -119,15 +124,30 @@ namespace VfxEditor.Standalone.Preview {
         public bool ScaledByParent => Source.ScaleByParent.On();
         public int Facing => Source.BaseDirectionType.Value; // 0 camera, 1 flat, 2 upright
         public Vector2 Pivot => new( Source.PivotX.Value, Source.PivotY.Value );
+        public bool IsBound => Bound;
+        public Vector3 Gravity => new( Source.CoordGraX.Value, Source.CoordGraY.Value, Source.CoordGraZ.Value );
+        public (int U, int V) UvGrid => (Math.Max( 1, Source.UvCellU.Value ), Math.Max( 1, Source.UvCellV.Value ));
+
+        public readonly struct ColorRamp {
+            public readonly float F0, F1, F2, F3;
+            public readonly Vector4 C0, C1, C2, C3;
+            public ColorRamp( AvfxParticleSimple s ) {
+                F0 = s.Frames.Frame1.Value; F1 = s.Frames.Frame2.Value; F2 = s.Frames.Frame3.Value; F3 = s.Frames.Frame4.Value;
+                C0 = s.Colors.Color1.Value; C1 = s.Colors.Color2.Value; C2 = s.Colors.Color3.Value; C3 = s.Colors.Color4.Value;
+            }
+            public Vector4 Eval( float age ) {
+                if( age <= F0 ) return C0;
+                if( age < F1 && F1 > F0 ) return Vector4.Lerp( C0, C1, ( age - F0 ) / ( F1 - F0 ) );
+                if( age < F2 && F2 > F1 ) return Vector4.Lerp( C1, C2, ( age - F1 ) / ( F2 - F1 ) );
+                if( age < F3 && F3 > F2 ) return Vector4.Lerp( C2, C3, ( age - F2 ) / ( F3 - F2 ) );
+                return C3;
+            }
+        }
+
+        public ColorRamp GetColorRamp() => new( Source );
 
         /// <summary>Colour at an age: four keys, eased between, held outside them.</summary>
-        public Vector4 Color( float age ) {
-            Span<float> frames = [Source.Frames.Frame1.Value, Source.Frames.Frame2.Value, Source.Frames.Frame3.Value, Source.Frames.Frame4.Value];
-            Span<Vector4> colors = [Source.Colors.Color1.Value, Source.Colors.Color2.Value, Source.Colors.Color3.Value, Source.Colors.Color4.Value];
-            if( age <= frames[0] ) return colors[0];
-            for( var i = 1; i < 4; i++ ) if( age < frames[i] && frames[i] > frames[i - 1] ) return Vector4.Lerp( colors[i - 1], colors[i], ( age - frames[i - 1] ) / ( frames[i] - frames[i - 1] ) );
-            return colors[3];
-        }
+        public Vector4 Color( float age ) => new ColorRamp( Source ).Eval( age );
 
         /// <summary>Corner of a spark's cell in its sprite sheet.</summary>
         public Vector2 Uv( in Spark p, float x, float y ) {

@@ -686,7 +686,7 @@ namespace VfxEditor.FileManager {
             ImGui.PopStyleColor();
         }
 
-        private static readonly string WarningText = "DO NOT modify movement abilities (dashes, backflips). Please read a guide before attempting to modify a .tmb or .pap file";
+        private static readonly string WarningText = "请勿修改位移类技能（突进、后跳等）；编辑 .tmb 或 .pap 文件前请先阅读教程说明¦DO NOT modify movement abilities (dashes, backflips). Please read a guide before attempting to modify a .tmb or .pap file";
 
         protected static void DrawAnimationWarning() {
             using var color = ImRaii.PushColor( ImGuiCol.Border, new Vector4( 1, 0, 0, 0.3f ) );
@@ -695,7 +695,8 @@ namespace VfxEditor.FileManager {
             var style = ImGui.GetStyle();
             var iconSize = UiUtils.GetIconSize( FontAwesomeIcon.Globe ) + 2 * style.FramePadding;
             var textWidth = ImGui.GetContentRegionAvail().X - ( 2 * style.WindowPadding.X ) - ( 2 * style.ItemSpacing.X ) - iconSize.X;
-            var textSize = ImGui.CalcTextSize( UiText.Text( WarningText ), wrapWidth: textWidth );
+            var warning = VfxEditor.Standalone.Gui.T( WarningText );
+            var textSize = ImGui.CalcTextSize( warning, wrapWidth: textWidth );
 
             using var child = ImRaii.Child( "Warning", new Vector2( -1, Math.Max( textSize.Y, iconSize.Y ) + ( 2 * style.WindowPadding.Y ) ), true, ImGuiWindowFlags.NoScrollbar );
             using( var _ = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, new Vector2( 0 ) ) ) {
@@ -704,7 +705,7 @@ namespace VfxEditor.FileManager {
             }
 
             using( var textColor = ImRaii.PushColor( ImGuiCol.Text, 0xFF4A67FF ) ) {
-                ImGui.TextWrapped( UiText.Text( WarningText ) );
+                ImGui.TextWrapped( warning );
             }
 
             ImGui.NextColumn();

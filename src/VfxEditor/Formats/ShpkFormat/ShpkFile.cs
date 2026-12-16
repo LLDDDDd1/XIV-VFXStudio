@@ -338,7 +338,7 @@ namespace VfxEditor.Formats.ShpkFormat {
                 if( tab ) ResourceView.Draw();
             }
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Keys" ) ) ) {
+            using( var tab = ImRaii.TabItem( UiText.Label( "Shader Keys" ) ) ) {
                 if( tab ) DrawKeys();
             }
 

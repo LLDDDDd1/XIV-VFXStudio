@@ -18,6 +18,7 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
     public bool IsOpen;
     /// <summary>Something else to list, when that is what the preview shows.</summary>
     public Func<bool>? Instead;
+    public Action? OpenGame, NewEffect;
     private string Query = "", NewName = "";
     private AvfxNode? Renaming;
     private bool FocusRename;
@@ -58,7 +59,13 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         if( Gui.Begin( Title, ref IsOpen ) ) {
             if( Instead?.Invoke() == true ) { }
             else if( selection.File is { } file ) DrawBody( file );
-            else Gui.TextDisabled( "先打开一个 .avfx 特效¦Open an .avfx file first" );
+            else {
+                ImGui.Spacing();
+                Modern.Hint( FontAwesomeIcon.Sitemap, "尚未加载 .avfx 特效。打开游戏里的特效或新建空白特效后，这里会显示完整节点层级与快捷显隐开关。¦No .avfx loaded yet. Open a game effect or create a blank one to inspect its node hierarchy here.", Modern.Blue );
+                ImGui.Spacing();
+                if( OpenGame != null && Modern.Primary( FontAwesomeIcon.FolderOpen, "读取游戏特效 (Ctrl+G)¦Open game VFX (Ctrl+G)", Modern.Blue ) ) OpenGame();
+                if( NewEffect != null && Modern.Secondary( FontAwesomeIcon.Plus, "新建空白特效¦New blank VFX" ) ) NewEffect();
+            }
         }
         ImGui.End();
     }
@@ -80,6 +87,35 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
     private readonly Dictionary<string, bool> Open = []; // what was opened or closed by hand
     private AvfxNode? Seen; // the last active node, to show one chosen elsewhere
     private bool Reveal;
+    private AvfxFile? CachedFile;
+    private int CachedChanges = -1, CachedSelVersion = -1, CachedNodeCount = -1;
+    private string CachedQuery = "";
+    private bool CachedChinese, OutlinerDirty = true;
+    private List<Row> CachedRows = [];
+    private List<AvfxNode> CachedRowNodes = [];
+
+    private List<Row> GetRows( AvfxFile file, Func<AvfxNode, bool> shown ) {
+        var changes = file.Command.Changes;
+        var count = file.Main.Schedulers.Count + file.Main.Timelines.Count + file.Main.Emitters.Count
+            + file.Main.Particles.Count + file.Main.Effectors.Count + file.Main.Binders.Count
+            + file.Main.Textures.Count + file.Main.Models.Count;
+        if( !OutlinerDirty && ReferenceEquals( CachedFile, file ) && CachedChanges == changes
+            && CachedSelVersion == selection.Version && CachedNodeCount == count
+            && CachedQuery == Query && CachedChinese == Gui.Chinese ) {
+            return CachedRows;
+        }
+        CachedFile = file;
+        CachedChanges = changes;
+        CachedSelVersion = selection.Version;
+        CachedNodeCount = count;
+        CachedQuery = Query;
+        CachedChinese = Gui.Chinese;
+        OutlinerDirty = false;
+        var all = EffectBatch.All( file ).ToList();
+        CachedRows = Rows( file, all, shown );
+        CachedRowNodes = CachedRows.ConvertAll( r => r.Node );
+        return CachedRows;
+    }
 
     private static string KeyOf( string above, AvfxNode node ) => $"{above}/{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( node )}";
 
@@ -208,13 +244,12 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         Gui.InputTextWithHint( "##query", "筛选¦Filter", ref Query, 64 );
         bool Shown( AvfxNode n ) => Query.Length == 0 || $"{n.GetText()} {EffectSelection.NameOf( n )} {Detail( n )}".Contains( Query, StringComparison.OrdinalIgnoreCase );
         var building = FrameProfile.Now;
-        var all = EffectBatch.All( file ).ToList();
-        var rows = Rows( file, all, Shown );
+        var rows = GetRows( file, Shown );
         FrameProfile.Add( "  outliner: rows", building );
         if( selection.Active != Seen ) {
             Seen = selection.Active;
             if( Seen != null && !Clicked ) {
-                if( !rows.Any( r => r.Node == Seen ) ) { Show( file, Seen ); rows = Rows( file, all, Shown ); }
+                if( !rows.Any( r => r.Node == Seen ) ) { Show( file, Seen ); OutlinerDirty = true; rows = GetRows( file, Shown ); }
                 Reveal = true;
             }
         }
@@ -222,7 +257,7 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
 
         var panel = selection.Nodes.Count > 0 ? ImGui.GetFrameHeightWithSpacing() * 10.5f : ImGui.GetTextLineHeightWithSpacing() * 3;
         ImGui.BeginChild( "##nodes", new Vector2( 0, -panel ), ImGuiChildFlags.Borders, ImGuiWindowFlags.HorizontalScrollbar );
-        var nodes = rows.ConvertAll( r => r.Node );
+        var nodes = CachedRowNodes;
         var flags = ImGuiMultiSelectFlags.ClearOnEscape | ImGuiMultiSelectFlags.BoxSelect1D | ImGuiMultiSelectFlags.ClearOnClickVoid;
         var multi = ImGui.BeginMultiSelect( flags, selection.Nodes.Count, rows.Count );
         Apply( multi, nodes );
@@ -298,7 +333,7 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
             } );
         }
         catch( Exception e ) { selection.Say( e.Message ); return; }
-        if( moved > 0 ) Open[rows.First( r => r.Node == to ).Key] = true;
+        if( moved > 0 ) { Open[rows.First( r => r.Node == to ).Key] = true; OutlinerDirty = true; }
         selection.Say( moved > 0 ? $"已移到 {EffectSelection.NameOf( to )} 下面¦Moved under {EffectSelection.NameOf( to )}" : "不能放在它下面¦It does not go under that" );
         selection.Touch();
     }
@@ -316,7 +351,7 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         ImGui.SameLine( 0, 4 + row.Depth * 14 * ImGuiHelpers.GlobalScale );
         var side = ImGui.GetFrameHeight();
         var at = ImGui.GetCursorScreenPos();
-        if( ImGui.InvisibleButton( "##open", new Vector2( side * 0.8f, side ) ) && row.Any ) Open[row.Key] = !row.Open;
+        if( ImGui.InvisibleButton( "##open", new Vector2( side * 0.8f, side ) ) && row.Any ) { Open[row.Key] = !row.Open; OutlinerDirty = true; }
         var draw = ImGui.GetWindowDrawList();
         var middle = at + new Vector2( side * 0.4f, side * 0.5f );
         var r = side * 0.2f;

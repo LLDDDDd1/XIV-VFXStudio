@@ -36,7 +36,7 @@ internal sealed unsafe class HostUi {
 
     public HostUi( string gamePath, nint hwnd, bool firstRun, PreviewWindow preview, float scale, bool? modern = null ) {
         FirstRun = firstRun;
-        Bench = new( scale, modern ) { Switched = OnSwitch, Restored = OpenPanels, Front = title => Gui.ToFront( title ), OnModeChanged = ApplyModePanels };
+        Bench = new( scale, modern ) { Switched = OnSwitch, Restored = OpenPanels, Front = title => Gui.ToFront( title ), OnModeChanged = mode => { Start?.Dismiss(); ApplyModePanels( mode ); } };
         Preview = preview;
         global::VfxEditor.Standalone.Editor.PapMotionPanel.Preview = preview.PlayClip;
         global::VfxEditor.Standalone.Editor.PapMotionPanel.PlaySkill = preview.PlaySkill;
@@ -51,7 +51,8 @@ internal sealed unsafe class HostUi {
         global::VfxEditor.Standalone.Preview.PhysicsSway.Opened = () => [.. ( Plugin.PhybManager?.Managers ?? [] ).SelectMany( m => m.Documents ).Where( d => d.File != null )
             .Select( d => (d.AutomationSummary()["source"]?.ToString() ?? "", d.File) )];
         Shared = new SharedSession( this );
-        Projects = new Projects( Shared.Session, hwnd, Notify );
+        Recent = new RecentFiles();
+        Projects = new Projects( Shared.Session, hwnd, Notify, path => { Recent.Record( path, "project" ); Start?.Dismiss(); } );
         try { Blender = new BlenderLink( FromBlender ); }
         catch( Exception e ) { Dalamud.Error( e, "Blender link" ); }
         if( Preview != null ) {
@@ -65,9 +66,11 @@ internal sealed unsafe class HostUi {
             Preview.SetLive = on => { LiveGame = on; if( on ) SyncedChanges = -1; };
             Preview.GamePlays = () => WhatToPlay()?.Label;
         }
-        var start = new StartPage( this );
-        Gui.StartPage = start.Draw;
-        Gui.OpenLocal = OpenLocalFileDialog;
+        Start = new StartPage( this );
+        Updates = new UpdateUi( Notify, () => QuitRequested = true );
+        Updates.StartAutoCheck();
+        Gui.StartPage = Start.DrawEmbedded;
+        Gui.OpenLocal = () => OpenLocalFileDialog();
         global::VfxEditor.Standalone.Preview.PreviewSound.Open = path => Plugin.ScdManager?.Documents.FirstOrDefault( d => d.File != null && Names( d, path ) )?.File;
         if( Preview != null ) Preview.ReplaceSound = ReplaceSound;
         ScdQuick.PickAudio = () => NativeDialogs.OpenFile( Hwnd, "音频¦Audio", "*.wav;*.ogg;*.mp3;*.flac;*.m4a" );
@@ -77,12 +80,94 @@ internal sealed unsafe class HostUi {
         GamePath = gamePath;
         Hwnd = hwnd;
         GameVersion = gamePath == null ? null : GameLocator.GameVersion( gamePath );
-        Win32.SetWindowText( hwnd, $"FFXIV VFX Studio — {( gamePath == null ? "未找到游戏 / no game install" : $"FFXIV {GameVersion}" )}" );
+        Win32.SetWindowText( hwnd, $"XIV-VFXStudio — {( gamePath == null ? "未找到游戏 / no game install" : $"FFXIV {GameVersion}" )}" );
         if( Gui.Modern ) OnSwitch();
         else Plugin.AvfxManager?.Show();
     }
 
     private readonly Workbench Bench;
+    internal readonly RecentFiles Recent;
+    private readonly StartPage Start;
+    internal readonly UpdateUi Updates;
+
+    internal bool HasGameInstall => GamePath != null;
+    internal string GameVersionText => GameVersion ?? "";
+    internal bool BlenderConnected => Blender?.Connected == true;
+    internal Language CurrentLanguage => Bench.Language;
+    internal void SetLanguage( Language lang ) => Bench.Language = lang;
+    internal void ConfirmFirstRunLanguage( Language lang ) => Bench.ConfirmLanguage( lang );
+    internal bool ShowStartPageOnLaunch {
+        get => Bench.ShowStartPageOnLaunch;
+        set => Bench.ShowStartPageOnLaunch = value;
+    }
+
+    /// <summary>Configures initial Start Page & first-run language prompt after CLI startup targets are processed.</summary>
+    public void ConfigureStartupHub( bool hasStartupTarget, bool forceStartPage, bool forceFirstRun ) {
+        if( forceFirstRun ) {
+            Start.ShowFirstRunLanguage = true;
+            Start.Open();
+            return;
+        }
+        if( forceStartPage ) {
+            Start.Open();
+            return;
+        }
+        if( hasStartupTarget ) {
+            Start.Dismiss();
+            return;
+        }
+        if( Bench.NeedsLanguageSetup ) {
+            Start.ShowFirstRunLanguage = true;
+            Start.Open();
+        }
+        else if( Bench.ShowStartPageOnLaunch ) {
+            Start.Open();
+        }
+    }
+
+    public void ShowStartPage() => Start.Open();
+    public void DismissStartPage() => Start.Dismiss();
+
+    internal void OpenRecent( RecentFiles.Entry entry ) {
+        try {
+            if( entry.Source == "project" ) {
+                if( !File.Exists( entry.Path ) ) { Notify( $"找不到文件: {entry.Path}¦File not found: {entry.Path}" ); return; }
+                Projects.Open( entry.Path );
+                return;
+            }
+            if( entry.Source == "mod" ) {
+                if( !File.Exists( entry.Path ) ) { Notify( $"找不到模组: {entry.Path}¦Mod not found: {entry.Path}" ); return; }
+                OpenMod( entry.Path );
+                return;
+            }
+            if( entry.Source == "spec" ) {
+                if( !File.Exists( entry.Path ) ) { Notify( $"找不到文件: {entry.Path}¦File not found: {entry.Path}" ); return; }
+                OpenSpec( entry.Path );
+                return;
+            }
+            if( entry.Source == "game" ) {
+                OpenGameFile( entry.Path );
+                return;
+            }
+            if( !File.Exists( entry.Path ) ) { Notify( $"找不到文件: {entry.Path}¦File not found: {entry.Path}" ); return; }
+            OpenLocalFile( entry.Path );
+        }
+        catch( Exception e ) {
+            Notify( $"打开失败: {e.Message}¦Failed to open: {e.Message}" );
+        }
+    }
+
+    internal bool OpenModDialog() {
+        if( NativeDialogs.OpenFile( Hwnd, "Penumbra 模组¦Penumbra mod", "*.pmp" ) is not { } modPath ) return false;
+        try { OpenMod( modPath ); return true; }
+        catch( Exception e ) { Notify( e.Message ); return false; }
+    }
+
+    internal void CreateBlankByExtension( string ext ) {
+        var group = Plugin.Groups.OfType<FileManagerGroupBase>().FirstOrDefault( g =>
+            g.Extension?.Split( ',', '|', ' ' ).Any( x => x.Trim().TrimStart( '.' ).Equals( ext, StringComparison.OrdinalIgnoreCase ) ) == true );
+        CreateBlankFor( group );
+    }
 
     private (bool Outliner, bool Graph) Classic;
 
@@ -140,7 +225,7 @@ internal sealed unsafe class HostUi {
         PapInFront = mode == 1;
         switch( mode ) {
             case 0: // 特效 VFX: Left=Outliner, Center=Preview, Right=AVFX+TEX, Bottom(full)=Timeline+Presets
-                ( Outliner ??= new( Preview.Selection ) { Instead = Preview.PhysicsPanel } ).IsOpen = true;
+                ( Outliner ??= new( Preview.Selection ) { Instead = Preview.PhysicsPanel, OpenGame = () => OpenGameDialog = true, NewEffect = NewEffect } ).IsOpen = true;
                 ShowPresets( true );
                 ShowTimeline( true );
                 Parked = (false, true, false, true, false);
@@ -153,6 +238,7 @@ internal sealed unsafe class HostUi {
                 if( FirstManager( Plugin.AvfxManager ) is { } avfx ) Gui.ToFront( avfx.WindowName );
                 break;
             case 1: // 动作与骨骼: Left=PoseWindow, CenterTop=Preview, CenterBottom=PoseTimeline, Right=PAP+SKLB+PHYB
+                Preview.EnsureIdleCharacter();
                 OpenPose();
                 Pose?.EnsureTimelineOpen();
                 if( Gui.Modern ) {
@@ -164,9 +250,7 @@ internal sealed unsafe class HostUi {
                 Plugin.PapManager?.Show();
                 if( FirstManager( Plugin.PapManager ) is { } pap ) Gui.ToFront( pap.WindowName );
                 break;
-            case 2: // 材质与着色器: Left=Lights, Center(full-height)=Preview, Right=MTRL+SHPK+MDL+TEX (no bottom dock)
-                Gui.Redock.Add( "灯光¦Lights###Lights" );
-                OpenLights();
+            case 2: // 材质与着色器: Widescreen Center=3D LookDev/Equipment Preview, Right=MTRL+SHPK+MDL+TEX (no left/bottom dock)
                 Plugin.TextureManager?.Show();
                 Plugin.MdlManager?.Show();
                 Plugin.ShpkManager?.Show();
@@ -268,6 +352,7 @@ internal sealed unsafe class HostUi {
             ApplyDefaultLayout( ImGuiCond.FirstUseEver );
             FirstRun = false;
         }
+        Playback.TimelineBelow = Gui.Modern && ( Timeline?.IsOpen == true || Pose?.TimelineOpen == true );
         FrameProfile.Time( "Editors (right)", Plugin.Draw );
         if( Preview != null ) {
             Safely.Draw( "Preview", () => {
@@ -288,6 +373,8 @@ internal sealed unsafe class HostUi {
         HandleGlobalUndo();
         DrawDropTextureDialog();
         DrawOpenGameDialog();
+        Start.DrawOverlay( ImGui.GetFrameHeight() );
+        Updates.DrawModal();
         DrawStatusBar();
         if( Gui.Modern ) Toasts.Draw( ImGui.GetFrameHeight() );
     }
@@ -377,6 +464,7 @@ internal sealed unsafe class HostUi {
         Pose.IsOpen = !toggle || !Pose.IsOpen;
         Pose.Front = 4;
         if( Pose.IsOpen ) {
+            Preview?.EnsureIdleCharacter();
             if( !wasOpen ) Pose.EnsureTimelineOpen();
             if( Gui.Modern ) {
                 Gui.ToFront( PoseWindow.Title );
@@ -401,7 +489,7 @@ internal sealed unsafe class HostUi {
     }
 
     private void ShowTimeline( bool open ) {
-        ( Timeline ??= new( Preview.Selection ) { Transform = Preview.Tools.Begin } ).IsOpen = open;
+        ( Timeline ??= new( Preview.Selection ) { Transform = Preview.Tools.Begin, OpenGame = () => OpenGameDialog = true, NewEffect = NewEffect } ).IsOpen = open;
         if( open ) Gui.ToFront( TimelineWindow.Title );
     }
 
@@ -486,6 +574,8 @@ internal sealed unsafe class HostUi {
             // The new version takes the place of the one before.
             if( before.Length > 0 ) Session.Close( before );
             Specs[path] = (Specs[path].Time, result["data"]!["document"]!["id"]!.ToString());
+            Recent.Record( path, "spec" );
+            Start.Dismiss();
         }
         else Notify( result["error"]!["message"]!.ToString() );
     }
@@ -776,7 +866,11 @@ internal sealed unsafe class HostUi {
         Notify( $"{entry.DisplayName} 移到第 {frame} 帧，在 TMB 编辑器里保存或导出后生效¦{entry.DisplayName} moved to frame {frame}; save or export the TMB to keep it" );
     }
 
-    public void OpenMod( string path ) => ( Mods ??= new( ( file, gamePath ) => OpenModFile( file, gamePath ), path => Preview?.PlaySkill( path ) ) ).Open( path );
+    public void OpenMod( string path ) {
+        ( Mods ??= new( ( file, gamePath ) => OpenModFile( file, gamePath ), path => Preview?.PlaySkill( path ) ) ).Open( path );
+        Recent.Record( path, "mod" );
+        Start.Dismiss();
+    }
 
     /// <summary>A file of the open mod, in its editor, replacing the game path it replaces in the mod.</summary>
     private void OpenModFile( string file, string gamePath ) {
@@ -784,8 +878,10 @@ internal sealed unsafe class HostUi {
             OpenTexture( file, gamePath );
             return;
         }
-        if( OpenInEditor( file, new SelectResult( SelectResultType.Local, Path.GetFileName( file ), $"[MOD] {Path.GetFileName( gamePath )}", file ), false ) is { } manager )
+        if( OpenInEditor( file, new SelectResult( SelectResultType.Local, Path.GetFileName( file ), $"[MOD] {Path.GetFileName( gamePath )}", file ), false, quiet: true ) is { } manager ) {
             manager.SetReplace( new SelectResult( SelectResultType.GamePath, gamePath, $"[GAME] {gamePath}", gamePath ) );
+            Notify( $"已打开 {gamePath}（模组）¦Opened {gamePath} (mod)" );
+        }
     }
 
     // ===== Menu =====
@@ -799,16 +895,29 @@ internal sealed unsafe class HostUi {
     private void DrawMenuBar() {
         if( !ImGui.BeginMainMenuBar() ) return;
 
+        // Official Figma "Vfx" brand icon at top-left of menu bar (click to open Start Page)
+        {
+            var iconSz = MathF.Max( 16f, ImGui.GetFrameHeight() - 4f );
+            var pos = ImGui.GetCursorScreenPos() + new Vector2( 0, ( ImGui.GetFrameHeight() - iconSz ) * 0.5f );
+            if( ImGui.InvisibleButton( "##topBrandIcon", new Vector2( iconSz + 2, ImGui.GetFrameHeight() ) ) ) Start.Open();
+            StartPage.DrawBrandIcon( ImGui.GetWindowDrawList(), pos, iconSz );
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "XIV-VFXStudio · 点击打开启动页¦XIV-VFXStudio · Click to open Start Page" );
+        }
+
         if( Gui.BeginMenu( "文件¦File" ) ) {
-            if( Preview != null && Gui.MenuItem( "新建特效¦New effect" ) ) NewEffect();
+            if( Gui.MenuItem( "启动页 / 工程中心…¦Start Page / Hub…" ) ) Start.Open();
+            ImGui.Separator();
+            if( Preview != null && Gui.MenuItem( "新建特效¦New effect" ) ) { NewEffect(); Start.Dismiss(); }
             if( Gui.BeginMenu( "新建空白文件¦New blank file" ) ) {
-                if( Gui.MenuItem( "特效 (.avfx)¦Effect (.avfx)" ) ) CreateBlankFor( Plugin.AvfxManager );
-                if( Gui.MenuItem( "动作 (.pap)¦Animation (.pap)" ) ) CreateBlankFor( Plugin.PapManager );
-                if( Gui.MenuItem( "技能时间轴 (.tmb)¦Skill timeline (.tmb)" ) ) CreateBlankFor( Plugin.TmbManager );
-                if( Gui.MenuItem( "骨架 (.sklb)¦Skeleton (.sklb)" ) ) CreateBlankFor( Plugin.SklbManager );
-                if( Gui.MenuItem( "物理 (.phyb)¦Physics (.phyb)" ) ) CreateBlankFor( Plugin.PhybManager );
-                if( Gui.MenuItem( "声音 (.scd)¦Sound (.scd)" ) ) CreateBlankFor( Plugin.ScdManager );
-                if( Gui.MenuItem( "绑定点 (.eid)¦Bind points (.eid)" ) ) CreateBlankFor( Plugin.EidManager );
+                if( Gui.MenuItem( "特效 (.avfx)¦Effect (.avfx)" ) ) { CreateBlankFor( Plugin.AvfxManager ); Start.Dismiss(); }
+                if( Gui.MenuItem( "动作 (.pap)¦Animation (.pap)" ) ) { CreateBlankFor( Plugin.PapManager ); Start.Dismiss(); }
+                if( Gui.MenuItem( "技能时间轴 (.tmb)¦Skill timeline (.tmb)" ) ) { CreateBlankFor( Plugin.TmbManager ); Start.Dismiss(); }
+                if( Gui.MenuItem( "骨架 (.sklb)¦Skeleton (.sklb)" ) ) { CreateBlankFor( Plugin.SklbManager ); Start.Dismiss(); }
+                if( Gui.MenuItem( "物理 (.phyb)¦Physics (.phyb)" ) ) { CreateBlankFor( Plugin.PhybManager ); Start.Dismiss(); }
+                if( Gui.MenuItem( "声音 (.scd)¦Sound (.scd)" ) ) { CreateBlankFor( Plugin.ScdManager ); Start.Dismiss(); }
+                if( Gui.MenuItem( "材质 (.mtrl)¦Material (.mtrl)" ) ) { CreateBlankFor( Plugin.MtrlManager ); Start.Dismiss(); }
+                if( Gui.MenuItem( "着色器包 (.shpk)¦Shader package (.shpk)" ) ) { CreateBlankFor( Plugin.ShpkManager ); Start.Dismiss(); }
+                if( Gui.MenuItem( "绑定点 (.eid)¦Bind points (.eid)" ) ) { CreateBlankFor( Plugin.EidManager ); Start.Dismiss(); }
                 ImGui.EndMenu();
             }
             if( Gui.MenuItem( "打开本地文件…¦Open local file", "Ctrl+O" ) ) OpenLocalFileDialog();
@@ -874,7 +983,19 @@ internal sealed unsafe class HostUi {
 
         if( Gui.BeginMenu( "帮助¦Help" ) ) {
             if( Gui.MenuItem( "快捷键¦Shortcuts", "F1" ) ) ShortcutWindow.IsOpen = true;
-            Gui.TextDisabled( "格式代码来自 VFXEditor (MIT)¦format code from VFXEditor (MIT)" );
+            if( Gui.MenuItem( "检查更新…¦Check for Updates…" ) ) Updates.OpenAndCheck( force: true );
+            var autoUpd = UpdateService.AutoCheckEnabled;
+            if( Gui.MenuItem( "启动时自动检查更新¦Auto-check for updates on launch", "", autoUpd ) ) UpdateService.AutoCheckEnabled = !autoUpd;
+            ImGui.Separator();
+            if( Gui.MenuItem( "项目地址 (GitHub)…¦Project Home (GitHub)…" ) ) UpdateService.OpenReleasesPage( StartPage.ProjectUrl );
+            if( Gui.MenuItem( "提交反馈 (GitHub Issues)…¦Report Issue (GitHub Issues)…" ) ) UpdateService.OpenReleasesPage( StartPage.IssuesUrl );
+            if( Gui.MenuItem( $"讨论 QQ 群：{StartPage.QqGroup}（点击复制）¦QQ Group: {StartPage.QqGroup} (Copy)" ) ) {
+                ImGui.SetClipboardText( StartPage.QqGroup );
+                Notify( $"已复制讨论 QQ 群号：{StartPage.QqGroup}¦Copied QQ Group: {StartPage.QqGroup}" );
+            }
+            if( Gui.MenuItem( "关于与 MIT 开源协议…¦About & MIT License…" ) ) Start.ShowLicenseModal = true;
+            ImGui.Separator();
+            Gui.TextDisabled( $"XIV-VFXStudio v{UpdateService.CurrentVersion} (MIT)" );
             Gui.TextDisabled( $"游戏目录：{GamePath ?? "-"}¦Game: {GamePath ?? "-"}" );
             Gui.TextDisabled( $"配置: {Dalamud.PluginInterface?.ConfigDirectory}¦Config: {Dalamud.PluginInterface?.ConfigDirectory}" );
             ImGui.EndMenu();
@@ -889,7 +1010,7 @@ internal sealed unsafe class HostUi {
             ImGui.PushStyleColor( ImGuiCol.Button, Gui.Accent );
             ImGui.PushStyleColor( ImGuiCol.ButtonHovered, Gui.AeBlueActive );
             ImGui.PushStyleColor( ImGuiCol.ButtonActive, Gui.AeBlueActive );
-            if( ImGui.Button( $"{FontAwesomeIcon.FolderOpen.ToIconString()} {Gui.T( "读取游戏文件¦Load game file" )}###topGameLoad" ) ) OpenGameDialog = true;
+            if( ImGui.Button( $"{FontAwesomeIcon.FolderOpen.ToIconString()} {Gui.T( "读取游戏文件¦Load game file" )}###topGameLoad" ) ) { Start?.Dismiss(); OpenGameDialog = true; }
             ImGui.PopStyleColor( 3 );
             if( ImGui.IsItemHovered() ) Gui.SetTooltip( "从 FFXIV 游戏数据读取现有文件（支持全部 17 种格式，Ctrl+G）¦Open an existing FFXIV game file (all 17 formats, Ctrl+G)" );
             ImGui.SameLine( 0, 4 * s );
@@ -904,15 +1025,20 @@ internal sealed unsafe class HostUi {
         ImGui.SameLine( centerStart );
         Bench.DrawSwitcher();
 
-        // Right Delivery Zone: Blender status, Export CTA, Classic toggle
+        // Right Delivery Zone: optional Update badge, Blender status, Export CTA, Classic toggle
         var classicTxt = Gui.T( Gui.Modern ? "经典¦Classic" : "新版¦New UI" );
         var exportTxt = Gui.T( "导出¦Export" );
         var blenderTxt = "Blender";
-        var rightTotal = ImGui.CalcTextSize( classicTxt ).X + ImGui.CalcTextSize( exportTxt ).X + ImGui.CalcTextSize( blenderTxt ).X + 76 * s;
+        var updW = Updates.BadgeWidth( s );
+        var rightTotal = ( updW > 0 ? updW + 6 * s : 0 ) + ImGui.CalcTextSize( classicTxt ).X + ImGui.CalcTextSize( exportTxt ).X + ImGui.CalcTextSize( blenderTxt ).X + 76 * s;
         if( barW - rightTotal > ImGui.GetCursorPosX() + 8 * s ) {
             ImGui.SameLine( barW - rightTotal );
             ImGui.PushStyleVar( ImGuiStyleVar.FrameRounding, 4 * s );
             ImGui.PushStyleVar( ImGuiStyleVar.FramePadding, new Vector2( 7, 2 ) * s );
+            if( updW > 0 ) {
+                Updates.DrawTopBarBadge( s );
+                ImGui.SameLine( 0, 4 * s );
+            }
             if( Blender != null ) {
                 ImGui.PushStyleColor( ImGuiCol.Text, Blender.Connected ? Gui.AeGreen : new Vector4( 0.72f, 0.72f, 0.72f, 1 ) );
                 if( ImGui.Button( $"● {blenderTxt}###topBlender" ) ) SendToBlender();
@@ -975,7 +1101,7 @@ internal sealed unsafe class HostUi {
         ImGui.PopStyleVar( 2 );
     }
 
-    private void Notify( string message ) {
+    internal void Notify( string message ) {
         Dalamud.Log( $"[notice] {message}" );
         Message = message;
         MessageTime = DateTime.Now;
@@ -1126,9 +1252,19 @@ internal sealed unsafe class HostUi {
     }
 
     public void OpenLocalFile( string path, bool newTab = false ) {
-        if( path.EndsWith( ".vfxworkspace", StringComparison.OrdinalIgnoreCase ) ) { Projects.Open( path ); return; }
-        if( IsTexture( path ) ) { OpenTexture( path ); return; }
-        OpenInEditor( path, new SelectResult( SelectResultType.Local, Path.GetFileName( path ), $"[LOCAL] {Path.GetFileName( path )}", path ), newTab );
+        if( path.EndsWith( ".vfxproj", StringComparison.OrdinalIgnoreCase ) || path.EndsWith( ".vfxworkspace", StringComparison.OrdinalIgnoreCase ) ) { Projects.Open( path ); return; }
+        if( path.EndsWith( ".pmp", StringComparison.OrdinalIgnoreCase ) ) { OpenMod( path ); return; }
+        if( path.EndsWith( ".json", StringComparison.OrdinalIgnoreCase ) ) { OpenSpec( path ); return; }
+        if( IsTexture( path ) ) {
+            OpenTexture( path );
+            Recent.Record( path, "local" );
+            Start.Dismiss();
+            return;
+        }
+        if( OpenInEditor( path, new SelectResult( SelectResultType.Local, Path.GetFileName( path ), $"[LOCAL] {Path.GetFileName( path )}", path ), newTab ) != null ) {
+            Recent.Record( path, "local" );
+            Start.Dismiss();
+        }
     }
 
     /// <summary>Opens a game path: the open mod's version of it when there is one.</summary>
@@ -1151,16 +1287,25 @@ internal sealed unsafe class HostUi {
     }
 
     public void OpenGameFile( string gamePath, bool newTab = false ) {
-        if( IsTexture( gamePath ) ) { OpenTexture( gamePath ); return; }
+        if( IsTexture( gamePath ) ) {
+            OpenTexture( gamePath );
+            Recent.Record( gamePath, "game" );
+            Start.Dismiss();
+            return;
+        }
         if( EffectMod.Resolve( gamePath ) is { } modFile ) {
             OpenModFile( modFile, gamePath );
-            Notify( $"已打开 {gamePath}（模组替换版）¦Opened {gamePath} (mod)" );
+            Recent.Record( gamePath, "game" );
+            Start.Dismiss();
         }
         else if( !Dalamud.DataManager.FileExists( gamePath ) ) Notify( $"找不到文件: {gamePath}¦Not found: {gamePath}" );
-        else OpenInEditor( gamePath, new SelectResult( SelectResultType.GamePath, gamePath, $"[GAME] {gamePath}", gamePath ), newTab );
+        else if( OpenInEditor( gamePath, new SelectResult( SelectResultType.GamePath, gamePath, $"[GAME] {gamePath}", gamePath ), newTab ) != null ) {
+            Recent.Record( gamePath, "game" );
+            Start.Dismiss();
+        }
     }
 
-    private FileManagerBase OpenInEditor( string path, SelectResult result, bool newTab ) {
+    private FileManagerBase OpenInEditor( string path, SelectResult result, bool newTab, bool quiet = false ) {
         var ext = Path.GetExtension( path ).TrimStart( '.' ).ToLowerInvariant();
         var group = Plugin.Groups.OfType<FileManagerGroupBase>().FirstOrDefault( g => g.Extension?.Split( ',', '|', ' ' ).Any( x => x.Trim().TrimStart( '.' ).Equals( ext, StringComparison.OrdinalIgnoreCase ) ) == true );
         if( group == null ) {
@@ -1177,7 +1322,10 @@ internal sealed unsafe class HostUi {
         else manager.BringToFront();
         if( ( ( dynamic )manager ).ActiveDocument == null || newTab && ( ( dynamic )manager ).ActiveFile != null ) ( ( dynamic )manager ).AddDocument();
         manager.SetSource( result );
-        Notify( $"已打开 {path}¦Opened {path}" );
+        if( !quiet ) {
+            var shown = !string.IsNullOrEmpty( result.DisplayString ) ? result.DisplayString : Path.GetFileName( path );
+            Notify( $"已打开 {shown}¦Opened {shown}" );
+        }
         return manager;
     }
 
@@ -1189,9 +1337,11 @@ internal sealed unsafe class HostUi {
         return managers.Count > 0 ? managers[0] as FileManagerBase : null;
     }
 
-    internal void OpenLocalFileDialog() {
-        var path = NativeDialogs.OpenFile( Hwnd, "FFXIV 文件¦FFXIV files", "*.avfx;*.vfxworkspace;*.tmb;*.pap;*.scd;*.eid;*.atch;*.uld;*.phyb;*.sklb;*.skp;*.kdb;*.pbd;*.shpk;*.shcd;*.mtrl;*.mdl;*.atex;*.tex" );
-        if( path != null ) OpenLocalFile( path );
+    internal bool OpenLocalFileDialog() {
+        var path = NativeDialogs.OpenFile( Hwnd, "FFXIV 文件与工程¦FFXIV files & projects", "*.vfxproj;*.vfxworkspace;*.pmp;*.avfx;*.tmb;*.pap;*.scd;*.eid;*.atch;*.uld;*.phyb;*.sklb;*.skp;*.kdb;*.pbd;*.shpk;*.shcd;*.mtrl;*.mdl;*.atex;*.tex;*.json" );
+        if( path == null ) return false;
+        OpenLocalFile( path );
+        return true;
     }
 
     private void DrawOpenGameDialog() {

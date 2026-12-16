@@ -17,6 +17,7 @@ internal sealed class TimelineWindow( EffectSelection selection ) {
     private AvfxNode? Seen;
     /// <summary>Starts moving (1), rotating (2) or scaling (3) in the preview.</summary>
     public Action<int>? Transform;
+    public Action? OpenGame, NewEffect;
 
     /// <summary>Layers (bars and keyframes, as After Effects has them), the curves' graph, or the timeline's own settings.</summary>
     private enum View { Layers, Graph, Settings }
@@ -27,7 +28,7 @@ internal sealed class TimelineWindow( EffectSelection selection ) {
     private CurveGraph Graph => graph ??= new CurveGraph( selection );
 
     public void Draw() {
-        Playback.TimelineBelow = Gui.Modern && IsOpen;
+        if( Gui.Modern && IsOpen ) Playback.TimelineBelow = true;
         // The graph is here now: the curve editors in the settings pages send people to it
         Playback.CurvesBelow = Gui.Modern && IsOpen;
         if( !IsOpen ) return;
@@ -45,7 +46,16 @@ internal sealed class TimelineWindow( EffectSelection selection ) {
                     }
                 }
             }
-            else Gui.TextDisabled( "先打开一个特效¦Open an effect first" );
+            else {
+                ImGui.Spacing();
+                Modern.Hint( FontAwesomeIcon.Film, "AE 图层合成时间轴就绪：打开游戏里的 .avfx 特效或新建空白特效后，将自动展开所有发射器与粒子时长条、关键帧轨道。¦AE Layer Composition Timeline is ready: open an .avfx or create a blank one to edit emitter & particle duration bars and keyframes.", Modern.Blue );
+                ImGui.Spacing();
+                if( OpenGame != null && Modern.Primary( FontAwesomeIcon.FolderOpen, "读取游戏特效 (Ctrl+G)¦Open game VFX (Ctrl+G)", Modern.Blue ) ) OpenGame();
+                if( NewEffect != null ) {
+                    ImGui.SameLine();
+                    if( Modern.Secondary( FontAwesomeIcon.Plus, "新建空白特效¦New blank VFX" ) ) NewEffect();
+                }
+            }
         }
         ImGui.End();
     }

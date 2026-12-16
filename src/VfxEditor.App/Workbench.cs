@@ -23,13 +23,15 @@ internal sealed unsafe class Workbench {
         public uint Bottom { get; set; }
         public int Workspace { get; set; }
         public bool Seconds { get; set; }
+        public bool ShowStartPage { get; set; } = true;
+        public bool LanguageChosen { get; set; }
     }
 
     /// <summary>4 AE-style task workspaces matching the Figma redesign. Each workspace has its own layout & panels.</summary>
     public static readonly (FontAwesomeIcon Icon, string Name, string Tip, float Editors, float Left, float Bottom, string Front, bool FullBottom)[] Workspaces = [
         (FontAwesomeIcon.Magic, "特效 VFX¦VFX", "AE 全宽图层合成时间轴 + 左侧大纲 + 右侧特效/贴图编辑器¦Full-width AE layer timeline, Outliner, 3D preview and AVFX/TEX editors", 0.28f, 0.19f, 0.35f, TimelineWindow.Title, true),
         (FontAwesomeIcon.Bone, "动作与骨骼¦Pose & Rig", "左侧完整骨骼与动作属性 + 中间 3D 视口与动作时间轴 + 右侧 PAP/SKLB/PHYB¦Full-height Pose & IK/Physics studio, center 3D + Pose Timeline, PAP/SKLB/PHYB editors", 0.27f, 0.24f, 0.31f, PoseTimeline.Title, false),
-        (FontAwesomeIcon.Palette, "材质与着色器¦Material & Shader", "左侧灯光控制 + 全高 3D 材质球视口 + 右侧 MTRL/SHPK/MDL/TEX 检查器¦Studio lights, full-height 3D LookDev viewport, and MTRL/SHPK/MDL/TEX editors", 0.39f, 0.17f, 0f, "", false),
+        (FontAwesomeIcon.Palette, "材质与着色器¦Material & Shader", "宽屏全高 3D 装备/材质实时预览 + 右侧 MTRL/SHPK/MDL/TEX 检查器¦Widescreen full-height 3D equipment/material LookDev preview and MTRL/SHPK/MDL/TEX editors", 0.43f, 0f, 0f, "", false),
         (FontAwesomeIcon.Film, "技能与模组¦Skill & Mod", "宽屏 3D 技能预览 + 全宽多轨技能排布 + 右侧 TMB/SCD/ULD/替换/导出¦Wide 3D skill preview, full-width skill arrangement, and TMB/SCD/ULD/Mod tools", 0.35f, 0f, 0.36f, ArrangeWindow.Title, true),
     ];
 
@@ -84,6 +86,25 @@ internal sealed unsafe class Workbench {
             else Now.ClassicLanguage = value;
             Save();
         }
+    }
+
+    public bool ShowStartPageOnLaunch {
+        get => Now.ShowStartPage;
+        set {
+            if( Now.ShowStartPage == value ) return;
+            Now.ShowStartPage = value;
+            Save();
+        }
+    }
+
+    public bool NeedsLanguageSetup => !Now.LanguageChosen;
+
+    public void ConfirmLanguage( Language language ) {
+        Now.ModernLanguage = language;
+        Now.ClassicLanguage = language;
+        Now.LanguageChosen = true;
+        Gui.Language = language;
+        Save();
     }
 
     /// <summary>Takes effect before the next frame is drawn.</summary>
@@ -234,6 +255,9 @@ internal sealed unsafe class Workbench {
         if( Now.Modern && Gui.MenuItem( "弹出窗口用独立窗口¦Separate windows for pickers", "", Now.Separate ) ) {
             Gui.Separate = Now.Separate = !Now.Separate;
             Save();
+        }
+        if( Gui.MenuItem( "启动时显示启动页¦Show start page on launch", "", Now.ShowStartPage ) ) {
+            ShowStartPageOnLaunch = !Now.ShowStartPage;
         }
         ImGui.Separator();
         foreach( var (language, name) in new[] { (Language.Chinese, "中文"), (Language.English, "English"), (Language.Both, "中文 / English") } )

@@ -49,6 +49,7 @@ namespace VfxEditor.Standalone.Core {
     public sealed class UpdateInstallInfo {
         public string InstallRoot { get; init; } = "";
         public bool IsSeparatedLayout { get; init; }
+        public bool HasBundledRuntime { get; init; }
         public bool IsDevBuild { get; init; }
         public bool HasGuiLauncher { get; init; }
         public bool HasCliLauncher { get; init; }
@@ -227,7 +228,9 @@ namespace VfxEditor.Standalone.Core {
                 }
 
                 var latest = NormalizeVersionString( release.TagName );
-                var asset = PickUnifiedAsset( release.Assets );
+                var installInfo = DetectInstall();
+                var preferNoRuntime = !installInfo.IsDevBuild && !installInfo.HasBundledRuntime;
+                var asset = PickUnifiedAsset( release.Assets, preferNoRuntime );
                 var shaAsset = PickSha256Asset( release.Assets, asset?.Name );
 
                 lock( StateLock ) {
@@ -284,6 +287,7 @@ namespace VfxEditor.Standalone.Core {
                     return new UpdateInstallInfo {
                         InstallRoot = parent,
                         IsSeparatedLayout = true,
+                        HasBundledRuntime = hasRuntime,
                         IsDevBuild = false,
                         HasGuiLauncher = hasGui,
                         HasCliLauncher = hasCli,
@@ -294,6 +298,7 @@ namespace VfxEditor.Standalone.Core {
             return new UpdateInstallInfo {
                 InstallRoot = baseDir,
                 IsSeparatedLayout = false,
+                HasBundledRuntime = Directory.Exists( Path.Combine( baseDir, "runtime" ) ),
                 IsDevBuild = false,
                 HasGuiLauncher = File.Exists( Path.Combine( baseDir, "XIV-VFXStudio.exe" ) ) || File.Exists( Path.Combine( baseDir, "FFXIV-VFX-Studio.exe" ) ),
                 HasCliLauncher = File.Exists( Path.Combine( baseDir, "vfx.exe" ) ),
@@ -461,7 +466,7 @@ namespace VfxEditor.Standalone.Core {
             return (segs.Length > 0 ? segs : new[] { 0 }, pre);
         }
 
-        private static GitHubAsset? PickUnifiedAsset( List<GitHubAsset>? assets ) {
+        private static GitHubAsset? PickUnifiedAsset( List<GitHubAsset>? assets, bool preferNoRuntime ) {
             if( assets == null || assets.Count == 0 ) return null;
             var zips = assets.Where( a =>
                 !string.IsNullOrWhiteSpace( a.Name )
@@ -473,8 +478,16 @@ namespace VfxEditor.Standalone.Core {
                 && !a.Name.Contains( "plugin", StringComparison.OrdinalIgnoreCase )
             ).ToList();
             if( zips.Count == 0 ) return null;
-            return zips.FirstOrDefault( a => a.Name.Contains( "win-x64", StringComparison.OrdinalIgnoreCase ) && !a.Name.Contains( "cli-only", StringComparison.OrdinalIgnoreCase ) )
-                ?? zips.FirstOrDefault( a => a.Name.Contains( "Studio", StringComparison.OrdinalIgnoreCase ) )
+            static bool IsNoRt( GitHubAsset a ) => a.Name.Contains( "no-runtime", StringComparison.OrdinalIgnoreCase );
+            if( preferNoRuntime ) {
+                return zips.FirstOrDefault( a => IsNoRt( a ) && a.Name.Contains( "win-x64", StringComparison.OrdinalIgnoreCase ) )
+                    ?? zips.FirstOrDefault( IsNoRt )
+                    ?? zips.FirstOrDefault( a => a.Name.Contains( "win-x64", StringComparison.OrdinalIgnoreCase ) )
+                    ?? zips[0];
+            }
+            return zips.FirstOrDefault( a => !IsNoRt( a ) && a.Name.Contains( "win-x64", StringComparison.OrdinalIgnoreCase ) && !a.Name.Contains( "cli-only", StringComparison.OrdinalIgnoreCase ) )
+                ?? zips.FirstOrDefault( a => !IsNoRt( a ) && a.Name.Contains( "Studio", StringComparison.OrdinalIgnoreCase ) )
+                ?? zips.FirstOrDefault( a => !IsNoRt( a ) )
                 ?? zips[0];
         }
 

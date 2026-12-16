@@ -46,7 +46,61 @@ internal static unsafe class Program {
     [DllImport( "user32.dll", CharSet = CharSet.Unicode )]
     private static extern int MessageBox( nint hWnd, string text, string caption, uint type );
 
+    private static readonly List<nint> NativeDependencyHandles = [];
+
+    [DllImport( "kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true )]
+    private static extern nint LoadLibraryEx( string fileName, nint file, uint flags );
+
+    private static bool TryLoadNativeDependency( string path ) {
+        var handle = LoadLibraryEx( path, 0, 0 );
+        if( handle == 0 ) return false;
+        NativeDependencyHandles.Add( handle );
+        return true;
+    }
+
+    private static void CheckNativeDependencies() {
+        const uint LoadWithAlteredSearchPath = 0x00000008;
+        var nativeDir = Path.Combine( AppContext.BaseDirectory, "runtimes", "win-x64", "native" );
+        var implPath = Path.Combine( nativeDir, "ImGuiImpl.dll" );
+        if( !File.Exists( implPath ) ) {
+            ShowNativeDependencyError( "未找到随程序发布的 ImGuiImpl.dll。请重新下载并完整解压 XIV-VFXStudio。", "https://github.com/LLDDDDd1/XIV-VFXStudio/releases/latest" );
+            Environment.Exit( 1 );
+        }
+
+        foreach( var name in new[] { "vcruntime140.dll", "vcruntime140_1.dll", "vulkan-1.dll" } ) {
+            var localPath = Path.Combine( AppContext.BaseDirectory, name );
+            var systemPath = Path.Combine( Environment.SystemDirectory, name );
+            var path = File.Exists( localPath ) ? localPath : systemPath;
+            if( !File.Exists( path ) || !TryLoadNativeDependency( path ) ) {
+                var isVulkan = name.Equals( "vulkan-1.dll", StringComparison.OrdinalIgnoreCase );
+                var dependency = isVulkan ? "Vulkan Runtime (vulkan-1.dll)" : "VC++ 2015–2022 x64 运行库 " + name;
+                var url = isVulkan ? "https://vulkan.lunarg.com/sdk/home" : "https://aka.ms/vc14/vc_redist.x64.exe";
+                ShowNativeDependencyError( "缺少 " + dependency + "。请安装依赖后重新启动 XIV-VFXStudio。", url );
+                Environment.Exit( 1 );
+            }
+        }
+
+        var impl = LoadLibraryEx( implPath, 0, LoadWithAlteredSearchPath );
+        if( impl == 0 ) {
+            var error = Marshal.GetLastWin32Error();
+            var detail = error == 126
+                ? "ImGuiImpl.dll 或它依赖的原生 DLL 无法加载，请确认 VC++ 运行库和 Vulkan Runtime 完整。"
+                : $"加载 ImGuiImpl.dll 失败（Windows 错误 {error}）。";
+            ShowNativeDependencyError( detail );
+            Environment.Exit( 1 );
+        }
+        NativeDependencyHandles.Add( impl );
+    }
+
+    private static void ShowNativeDependencyError( string detail, string downloadUrl = "https://github.com/LLDDDDd1/XIV-VFXStudio/releases/latest" ) {
+        var message = detail + "\n\n是否打开官方页面？\n" + downloadUrl + "\n\n" + AppContext.BaseDirectory;
+        if( MessageBox( 0, message, "XIV-VFXStudio — 原生依赖检查", 0x34 ) == 6 ) {
+            try { System.Diagnostics.Process.Start( new System.Diagnostics.ProcessStartInfo( downloadUrl ) { UseShellExecute = true } ); }
+            catch( Exception e ) { MessageBox( 0, e.Message, "无法打开下载页面", 0x10 ); }
+        }
+    }
     private static void Run( string[] args ) {
+        CheckNativeDependencies();
         ImGuiImplWin32.EnableDpiAwareness();
         CreateWindow();
         CreateDevice();

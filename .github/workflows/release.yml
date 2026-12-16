@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 0.3.3)'
+        description: 'Release version (e.g. 0.3.4)'
         required: true
         type: string
 
@@ -47,10 +47,10 @@ jobs:
           echo "version=$v" >> $env:GITHUB_OUTPUT
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
 
-      - name: Package unified GUI + CLI release
+      - name: Package unified GUI + CLI releases (Full + NoRuntime)
         shell: powershell
         run: |
-          .\tools\package-release.ps1 -Configuration Release -Version "${{ steps.ver.outputs.version }}" -OutDir "out"
+          .\tools\package-release.ps1 -Configuration Release -Version "${{ steps.ver.outputs.version }}" -OutDir "out" -Variant All
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -61,3 +61,5 @@ jobs:
           files: |
             out/XIV-VFXStudio-v${{ steps.ver.outputs.version }}-win-x64.zip
             out/XIV-VFXStudio-v${{ steps.ver.outputs.version }}-win-x64.zip.sha256
+            out/XIV-VFXStudio-v${{ steps.ver.outputs.version }}-win-x64-no-runtime.zip
+            out/XIV-VFXStudio-v${{ steps.ver.outputs.version }}-win-x64-no-runtime.zip.sha256

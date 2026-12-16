@@ -157,7 +157,7 @@ namespace VfxEditor.Formats.TextureFormat.Ui {
         public void Extract( SelectResult result ) {
             var file = result.Type == SelectResultType.Local ?
                 ( Path.Exists( result.Path ) ? TextureDataFile.LoadFromLocal( result.Path ) : null ) :
-                ( Dalamud.DataManager.FileExists( result.Path ) ? Dalamud.DataManager.GetFile<TextureDataFile>( result.Path ) : null );
+                ( Dalamud.GameFileExists( result.Path ) ? Dalamud.DataManager.GetFile<TextureDataFile>( result.Path ) : null );
 
             if( file == null ) return;
 

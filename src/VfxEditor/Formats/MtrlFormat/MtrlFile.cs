@@ -335,7 +335,7 @@ namespace VfxEditor.Formats.MtrlFormat {
                 newPath = penumbraPath;
                 state = ShpkFileState.Penumbra;
             }
-            else if( Dalamud.DataManager.FileExists( path ) ) {
+            else if( Dalamud.GameFileExists( path ) ) {
                 newPath = path;
             }
 

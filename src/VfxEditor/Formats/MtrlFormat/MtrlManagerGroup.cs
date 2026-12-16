@@ -48,17 +48,23 @@ namespace VfxEditor.Formats.MtrlFormat {
             }
 
             // Dye Templates
-            StmFileLegacy = Dalamud.DataManager.GetFile<StmFileLegacy>( "chara/base_material/stainingtemplate.stm" )!;
-            StmFile = Dalamud.DataManager.GetFile<StmFile>( "chara/base_material/stainingtemplate_gud.stm" )!;
-
-            // Dyes
-            foreach( var item in Dalamud.DataManager.GetExcelSheet<Stain>().Where( x => !string.IsNullOrEmpty( x.Name.ExtractText() ) ) ) {
-                var bytes = BitConverter.GetBytes( item.Color );
-                Stains.Add( new() {
-                    Name = item.Name.ToString(),
-                    Id = item.RowId,
-                    Color = new( bytes[2] / 255f, bytes[1] / 255f, bytes[0] / 255f )
-                } );
+            // Dye previews use optional game data. Local material editing remains available without FFXIV installed.
+            if( Dalamud.DataManager == null ) return;
+            try {
+                StmFileLegacy = Dalamud.DataManager.GetFile<StmFileLegacy>( "chara/base_material/stainingtemplate.stm" );
+                StmFile = Dalamud.DataManager.GetFile<StmFile>( "chara/base_material/stainingtemplate_gud.stm" );
+                foreach( var item in Dalamud.DataManager.GetExcelSheet<Stain>().Where( x => !string.IsNullOrEmpty( x.Name.ExtractText() ) ) ) {
+                    var bytes = BitConverter.GetBytes( item.Color );
+                    Stains.Add( new() {
+                        Name = item.Name.ToString(),
+                        Id = item.RowId,
+                        Color = new( bytes[2] / 255f, bytes[1] / 255f, bytes[0] / 255f )
+                    } );
+                }
+            }
+            catch( Exception e ) {
+                Stains.Clear();
+                Dalamud.Error( e, "Could not load optional dye data; material editing remains available" );
             }
         }
 

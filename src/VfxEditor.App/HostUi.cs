@@ -1306,7 +1306,9 @@ internal sealed unsafe class HostUi {
             Recent.Record( gamePath, "game" );
             Start.Dismiss();
         }
-        else if( !Dalamud.DataManager.FileExists( gamePath ) ) Notify( $"找不到文件: {gamePath}¦Not found: {gamePath}" );
+        else if( !Dalamud.GameFileExists( gamePath ) ) Notify( GamePath == null
+            ? $"未配置游戏目录，无法读取游戏文件: {gamePath}¦Configure an FFXIV game directory to read game files: {gamePath}"
+            : $"找不到文件: {gamePath}¦Not found: {gamePath}" );
         else if( OpenInEditor( gamePath, new SelectResult( SelectResultType.GamePath, gamePath, $"[GAME] {gamePath}", gamePath ), newTab ) != null ) {
             Recent.Record( gamePath, "game" );
             Start.Dismiss();

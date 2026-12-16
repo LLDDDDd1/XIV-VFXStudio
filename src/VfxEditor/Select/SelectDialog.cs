@@ -118,6 +118,10 @@ namespace VfxEditor.Select {
 
             using var tabItem = ImRaii.TabItem( UiText.Label( "Game Items" ) );
             if( !tabItem ) return;
+            if( Dalamud.DataManager == null ) {
+                ImGui.TextDisabled( UiText.Text( "需要配置有效的 FFXIV 游戏目录才能浏览游戏资源¦A valid FFXIV install is required to browse game assets" ) );
+                return;
+            }
 
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 2 );
 

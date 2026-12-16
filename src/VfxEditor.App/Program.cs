@@ -142,6 +142,7 @@ internal static unsafe class Program {
 
         // Editor core: shares our device, uses our texture service and key state.
         var gamePath = GetArg( args, "--game" ) ?? GameLocator.Find();
+        if( !GameLocator.IsGameDirectory( gamePath ) ) gamePath = null;
         Dalamud.TextureProvider = new D3DTextureProvider( Device );
         var logPath = Path.Combine( configDir, "XIV-VFXStudio.log" );
         File.WriteAllText( logPath, $"=== {DateTime.Now:O}\n" );

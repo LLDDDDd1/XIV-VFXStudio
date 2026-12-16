@@ -42,7 +42,7 @@ namespace VfxEditor.Formats.SklbFormat {
             }
 
             // Plain game file
-            if( Dalamud.DataManager.FileExists( path ) &&
+            if( Dalamud.GameFileExists( path ) &&
                 TryLoadSklb( () => Dalamud.DataManager.GetFile<SimpleSklb>( path ), path, out skeleton ) ) {
                 source = SklbSource.Game;
                 return true;

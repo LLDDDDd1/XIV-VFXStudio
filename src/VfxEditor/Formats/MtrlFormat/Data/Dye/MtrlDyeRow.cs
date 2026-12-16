@@ -37,7 +37,10 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Dye {
         }
 
         public void Draw() {
-            if( UiUtils.EnumComboBox( "Template", Plugin.MtrlManager.StmFile.Templates, Template.Value, out var value ) ) Template.Update( value );
+            if( Plugin.MtrlManager.StmFile?.Templates is { } templates ) {
+                if( UiUtils.EnumComboBox( "Template", templates, Template.Value, out var value ) ) Template.Update( value );
+            }
+            else Template.Draw();
             Channel.Draw();
             Flags.Draw();
         }

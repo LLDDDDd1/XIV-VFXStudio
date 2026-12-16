@@ -273,7 +273,7 @@ Third-Party Attribution:
             }
             ImGui.EndDisabled();
             if( !ui.HasGameInstall && ImGui.IsItemHovered( ImGuiHoveredFlags.AllowWhenDisabled ) )
-                Gui.SetTooltip( "未检测到本地 FFXIV 游戏目录，可在设置中配置¦FFXIV game directory not detected; configure in Settings" );
+                Gui.SetTooltip( "未安装游戏或未检测到游戏目录时，仍可打开本地文件和工程；读取游戏数据需要有效的 FFXIV 安装目录。¦You can still open local files and projects without a game install. Reading game data requires a valid FFXIV install." );
 
             ImGui.Dummy( new Vector2( 0, 3 * scale ) );
             if( ImGui.Button( $"{FontAwesomeIcon.BoxOpen.ToIconString()}  {Gui.T( "导入 Penumbra 模组包 (.pmp)¦Import Penumbra Mod (.pmp)" )}##StartOpenMod", new Vector2( innerW, btnH ) ) ) {

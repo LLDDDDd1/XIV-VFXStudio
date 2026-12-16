@@ -11,13 +11,15 @@ namespace VfxEditor.Data {
         public static readonly Dictionary<uint, Vector4> UiColors = [];
 
         public static void InitUiColors() {
-            if( UiColorsInitialized ) return;
-            UiColorsInitialized = true;
-
-            foreach( var item in Dalamud.DataManager.GetExcelSheet<UIColor>() ) {
-                var bytes = BitConverter.GetBytes( item.Dark );
-                UiColors[item.RowId] = new( bytes[3] / 255f, bytes[2] / 255f, bytes[1] / 255f, bytes[0] / 255f );
+            if( UiColorsInitialized || Dalamud.DataManager == null ) return;
+            try {
+                foreach( var item in Dalamud.DataManager.GetExcelSheet<UIColor>() ) {
+                    var bytes = BitConverter.GetBytes( item.Dark );
+                    UiColors[item.RowId] = new( bytes[3] / 255f, bytes[2] / 255f, bytes[1] / 255f, bytes[0] / 255f );
+                }
+                UiColorsInitialized = true;
             }
+            catch( Exception e ) { Dalamud.Error( e, "Could not load optional UIColor sheet" ); }
         }
 
         // ==== WEAPON TIMELINES ====
@@ -26,12 +28,14 @@ namespace VfxEditor.Data {
         public static readonly Dictionary<ushort, string> WeaponTimelines = [];
 
         public static void InitWeaponTimelines() {
-            if( WeaponTimelinesInitialized ) return;
-            WeaponTimelinesInitialized = true;
-
-            foreach( var item in Dalamud.DataManager.GetExcelSheet<WeaponTimeline>() ) {
-                WeaponTimelines[( ushort )item.RowId] = item.File.ToString();
+            if( WeaponTimelinesInitialized || Dalamud.DataManager == null ) return;
+            try {
+                foreach( var item in Dalamud.DataManager.GetExcelSheet<WeaponTimeline>() ) {
+                    WeaponTimelines[( ushort )item.RowId] = item.File.ToString();
+                }
+                WeaponTimelinesInitialized = true;
             }
+            catch( Exception e ) { Dalamud.Error( e, "Could not load optional WeaponTimeline sheet" ); }
         }
 
         // ==== MOTION TIMELINES ====
@@ -47,17 +51,19 @@ namespace VfxEditor.Data {
         }
 
         public static void InitMotionTimelines() {
-            if( MotionTimelinesInitialized ) return;
-            MotionTimelinesInitialized = true;
-
-            foreach( var item in Dalamud.DataManager.GetExcelSheet<MotionTimeline>() ) {
-                MotionTimelines[item.Filename.ToString()] = new MotionTimelineData() {
-                    Group = item.BlendGroup,
-                    Loop = item.IsLoop,
-                    Blink = item.IsBlinkEnable,
-                    Lip = item.IsLipEnable
-                };
+            if( MotionTimelinesInitialized || Dalamud.DataManager == null ) return;
+            try {
+                foreach( var item in Dalamud.DataManager.GetExcelSheet<MotionTimeline>() ) {
+                    MotionTimelines[item.Filename.ToString()] = new MotionTimelineData() {
+                        Group = item.BlendGroup,
+                        Loop = item.IsLoop,
+                        Blink = item.IsBlinkEnable,
+                        Lip = item.IsLipEnable
+                    };
+                }
+                MotionTimelinesInitialized = true;
             }
+            catch( Exception e ) { Dalamud.Error( e, "Could not load optional MotionTimeline sheet" ); }
         }
     }
 }

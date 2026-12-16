@@ -22,7 +22,7 @@ namespace VfxEditor.Interop.Havok.Ui {
 
         public SkeletonSelector( string sklbPath, Action<SimpleSklb> onUpdate ) {
             OnUpdate = onUpdate;
-            DefaultSklbPath = !string.IsNullOrEmpty( sklbPath ) && Dalamud.DataManager.FileExists( sklbPath ) ? sklbPath : FallbackSklbPath;
+            DefaultSklbPath = !string.IsNullOrEmpty( sklbPath ) && Dalamud.GameFileExists( sklbPath ) ? sklbPath : FallbackSklbPath;
             SklbPreviewPath = DefaultSklbPath;
         }
 

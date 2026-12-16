@@ -113,7 +113,7 @@ namespace VfxEditor.Select {
 
         private void SelectGamePath( string path ) {
             var cleanedPath = path.Trim().Replace( "\\", "/" );
-            if( !ShowLocal || Dalamud.DataManager.FileExists( cleanedPath ) ) {
+            if( !ShowLocal || Dalamud.GameFileExists( cleanedPath ) ) {
                 Invoke( new SelectResult( SelectResultType.GamePath, cleanedPath, "[GAME] " + cleanedPath, cleanedPath ) );
                 GamePathInput = "";
             }

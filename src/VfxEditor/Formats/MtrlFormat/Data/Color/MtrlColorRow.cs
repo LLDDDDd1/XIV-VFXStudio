@@ -161,7 +161,7 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
 
         // ===== PREVIEW =========
 
-        public override StmDyeData GetStainTemplate() => Stain == null ? null : Plugin.MtrlManager.StmFile.GetDye( DyeRow.Template.Value, ( int )Stain.Id );
+        public override StmDyeData GetStainTemplate() => Stain == null ? null : Plugin.MtrlManager.StmFile?.GetDye( DyeRow.Template.Value, ( int )Stain.Id );
 
         public override void UpdateRender() {
             StainTemplate = GetStainTemplate();

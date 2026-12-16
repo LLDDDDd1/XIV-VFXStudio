@@ -86,6 +86,30 @@ if (-not $vcRuntimeDir) {
 foreach ($name in @("vcruntime140.dll", "vcruntime140_1.dll")) {
     Copy-Item -Path (Join-Path $vcRuntimeDir $name) -Destination $appDir -Force
 }
+# Bundle the official x64 Vulkan Loader so ImGuiImpl.dll can load even when Windows
+# has no system Vulkan Runtime installed. Keep the upstream license with the DLL.
+$vulkanRuntimeVersion = "1.4.363.0"
+$vulkanRuntimeUrl = "https://sdk.lunarg.com/sdk/download/$vulkanRuntimeVersion/windows/vulkan-runtime-components.zip"
+$vulkanRuntimeSha256 = "A25A927AA8B9F0371048F1861CF88AC3B9BC9B1FB332C42D897C8AB32695769A"
+$vulkanArchive = Join-Path $env:TEMP "XIV-VFXStudio-vulkan-runtime-$vulkanRuntimeVersion.zip"
+$vulkanExtractDir = Join-Path $stageRoot "vulkan-runtime-components"
+Write-Host "Copying Vulkan Loader $vulkanRuntimeVersion..."
+if (-not (Test-Path $vulkanArchive)) {
+    Invoke-WebRequest -Uri $vulkanRuntimeUrl -OutFile $vulkanArchive -UseBasicParsing
+}
+$downloadedHash = (Get-FileHash -Path $vulkanArchive -Algorithm SHA256).Hash
+if ($downloadedHash -ne $vulkanRuntimeSha256) {
+    throw "Vulkan Runtime archive SHA-256 mismatch: expected $vulkanRuntimeSha256, got $downloadedHash"
+}
+Expand-Archive -Path $vulkanArchive -DestinationPath $vulkanExtractDir -Force
+$vulkanSourceDir = Join-Path $vulkanExtractDir "VulkanRT-X64-$vulkanRuntimeVersion-Components"
+$vulkanLoader = Join-Path $vulkanSourceDir "x64\vulkan-1.dll"
+$vulkanLicense = Join-Path $vulkanSourceDir "VulkanRT-License.txt"
+if (-not (Test-Path $vulkanLoader) -or -not (Test-Path $vulkanLicense)) {
+    throw "Official Vulkan Runtime archive is missing vulkan-1.dll or its license."
+}
+Copy-Item -Path $vulkanLoader -Destination (Join-Path $appDir "vulkan-1.dll") -Force
+Copy-Item -Path $vulkanLicense -Destination (Join-Path $appDir "VulkanRT-License.txt") -Force
 # Strip .pdb in Release packages and prune non-win-x64 native runtimes to keep archive lean
 if ($Configuration -ieq "Release") {
     Get-ChildItem -Path $appDir -Filter "*.pdb" -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue

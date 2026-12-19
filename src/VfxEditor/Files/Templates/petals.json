@@ -1,0 +1,362 @@
+{
+ "format": "ffxiv-vfx-spec",
+ "version": 1,
+ "name": "petals",
+ "template": {
+  "order": 14,
+  "title": "花瓣飘落¦Falling petals",
+  "help": "花瓣在角色周围翻转飘落，夹着闪烁的光斑¦Petals tumble down round the character among glints of light",
+  "use": "出场、舞蹈、氛围¦Entrances, dances, mood",
+  "group": "mood",
+  "main": [
+   1.0,
+   0.5,
+   0.68
+  ],
+  "accent": [
+   1.0,
+   0.8,
+   0.88
+  ]
+ },
+ "elements": [
+  {
+   "name": "花瓣 petals 1",
+   "model": "parts/petal.glb",
+   "texture": "parts/petal.png",
+   "start": 0,
+   "end": 150,
+   "blend": "Blend",
+   "color": "main-light",
+   "brightness": 1.0,
+   "count": 1,
+   "interval": 7,
+   "emitFrom": "parts/from_above.glb",
+   "speed": 0.03,
+   "life": 88,
+   "rotation": [
+    {
+     "time": 0,
+     "value": [
+      40,
+      0,
+      10
+     ]
+    },
+    {
+     "time": 88,
+     "value": [
+      300,
+      420,
+      130
+     ]
+    }
+   ],
+   "scale": [
+    0.07875,
+    0.105,
+    0.105
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 8,
+     "value": 1
+    },
+    {
+     "time": 70,
+     "value": 1
+    },
+    {
+     "time": 88,
+     "value": 0
+    }
+   ],
+   "priority": 5,
+   "bind": {
+    "to": "caster",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "花瓣 petals 2",
+   "model": "parts/petal.glb",
+   "texture": "parts/petal.png",
+   "start": 3,
+   "end": 150,
+   "blend": "Blend",
+   "color": "main",
+   "brightness": 1.0,
+   "count": 1,
+   "interval": 7,
+   "emitFrom": "parts/from_above.glb",
+   "speed": 0.03,
+   "life": 88,
+   "rotation": [
+    {
+     "time": 0,
+     "value": [
+      110,
+      60,
+      0
+     ]
+    },
+    {
+     "time": 88,
+     "value": [
+      -260,
+      -300,
+      240
+     ]
+    }
+   ],
+   "scale": [
+    0.069,
+    0.092,
+    0.092
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 8,
+     "value": 1
+    },
+    {
+     "time": 70,
+     "value": 1
+    },
+    {
+     "time": 88,
+     "value": 0
+    }
+   ],
+   "priority": 5,
+   "bind": {
+    "to": "caster",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "花瓣 petals 3",
+   "model": "parts/petal.glb",
+   "texture": "parts/petal.png",
+   "start": 6,
+   "end": 150,
+   "blend": "Blend",
+   "color": "accent-light",
+   "brightness": 1.0,
+   "count": 1,
+   "interval": 7,
+   "emitFrom": "parts/from_above.glb",
+   "speed": 0.03,
+   "life": 88,
+   "rotation": [
+    {
+     "time": 0,
+     "value": [
+      0,
+      150,
+      60
+     ]
+    },
+    {
+     "time": 88,
+     "value": [
+      330,
+      -380,
+      -160
+     ]
+    }
+   ],
+   "scale": [
+    0.06375,
+    0.085,
+    0.085
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 8,
+     "value": 1
+    },
+    {
+     "time": 70,
+     "value": 1
+    },
+    {
+     "time": 88,
+     "value": 0
+    }
+   ],
+   "priority": 5,
+   "bind": {
+    "to": "caster",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "地面柔光 floor",
+   "model": "parts/quad.glb",
+   "texture": "parts/glow.png",
+   "start": 0,
+   "end": 240,
+   "blend": "Add",
+   "color": "main",
+   "brightness": 0.45,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      1.2,
+      1.2,
+      1.2
+     ]
+    },
+    {
+     "time": 20,
+     "value": [
+      2.2,
+      2.2,
+      2.2
+     ]
+    },
+    {
+     "time": 240,
+     "value": [
+      2.2,
+      2.2,
+      2.2
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 20,
+     "value": 1
+    },
+    {
+     "time": 210,
+     "value": 1
+    },
+    {
+     "time": 240,
+     "value": 0
+    }
+   ],
+   "priority": 3,
+   "rotation": [
+    90,
+    0,
+    0
+   ],
+   "position": [
+    0,
+    0.03,
+    0
+   ],
+   "bind": {
+    "to": "caster",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "光斑 sparkles",
+   "model": "parts/quad.glb",
+   "texture": "parts/star.png",
+   "start": 6,
+   "end": 190,
+   "blend": "Add",
+   "color": "accent-light",
+   "brightness": 1.8,
+   "count": 1,
+   "interval": 6,
+   "emitFrom": "parts/from_above.glb",
+   "speed": 0.022,
+   "life": 48,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "time": 12,
+     "value": [
+      0.1,
+      0.1,
+      0.1
+     ]
+    },
+    {
+     "time": 24,
+     "value": [
+      0.04,
+      0.04,
+      0.04
+     ]
+    },
+    {
+     "time": 36,
+     "value": [
+      0.1,
+      0.1,
+      0.1
+     ]
+    },
+    {
+     "time": 48,
+     "value": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 8,
+     "value": 1
+    },
+    {
+     "time": 40,
+     "value": 1
+    },
+    {
+     "time": 48,
+     "value": 0
+    }
+   ],
+   "priority": 7,
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "caster",
+    "point": "ground",
+    "follow": true
+   }
+  }
+ ]
+}

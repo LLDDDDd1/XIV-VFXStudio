@@ -26,12 +26,13 @@
 
 **UI 改进**
 - **单窗口停靠 + 4 大工作区**：取代原版多窗口重叠，提供 `特效 VFX` / `动作与骨骼` / `材质与着色器` / `技能与模组`（支持切回经典悬浮布局）。
-- **启动页与语言引导**：首次启动可选中/英/双语，集中管理全格式最近文件、8 种空白新建与工作区入口（可关闭）。
+- **启动页与语言引导**：首次启动可选中/英/双语，集中管理全格式最近文件、8 种常用文件一键新建与工作区入口（可关闭）。
 - **深度汉化与统一入口**：补齐 7.0 PBR 材质翻译，按住 `F4` 查看英文原名；顶栏常驻读游戏 (`Ctrl+G`)、本地打开、格式中心与导出 (`Ctrl+E`)。
 - **中央 3D 实时预览**：内置 D3D11 视口，直接预览特效、整套技能、角色动作、物理摆动、7.0 PBR 材质球/模型与贴图。
 
 **操作方式改进**
-- **空白新建与单独导出**：各常用格式支持一键新建空白文件并直接导出原格式，不必受限于工程暂存。
+- **新建与单独导出**：各常用格式支持一键新建（`.avfx`/`.pap`/`.tmb`/`.phyb`/`.eid` 为空白文件，其余格式以游戏自带文件为模板）并直接导出原格式，不必受限于工程暂存。
+- **特效模板**：内置 15 个常用效果（刀光、法阵、命中、光柱、落雷、冰刺、护盾、龙卷风、激光、火焰、花瓣、羽翼等），选好颜色、大小、时长即可生成，再继续细改（启动页“从特效模板开始”，或“文件 > 从模板新建特效”）。
 - **可视化特效编辑**：新增全宽多轨图层时间轴（裁剪/缓动/独奏）、节点图 (`Tab`)、大纲批量改色/变速/缩放、高性能缓存渲染；切节点类型自动保留共有数据。
 - **离线动作与物理**：进动作模式自动展开时间轴（帧上限 `10–30000` 可调），支持关节点 IK、刚体物理 + 3D 风力烘焙与偏移/幅度/姿势层。
 - **非破坏式模组与工程**：直接预览 `.pmp`（自动关联同模组 `.mtrl`/贴图、双击看 `.tex`）；支持 `.vfxproj` 每分钟自动备份，以及 Blender / Dalamud 热推送 / AI MCP 联动。
@@ -42,7 +43,7 @@
 
 | 功能 | 原版 | 本项目 | 备注 |
 | --- | :---: | :---: | --- |
-| 全 17 种格式读写与撤销 | ✅ | ✅ | 修复原版 `.phyb` 写回丢失 EPHB；支持空白新建与单格式导出 |
+| 全 17 种格式读写与撤销 | ✅ | ✅ | 修复原版 `.phyb` 写回丢失 EPHB；支持新建（空白或游戏模板）与单格式导出 |
 | 离线搜索游戏文件 | ❌ | ✅ | 通过 Lumina 直接读表格与图标 |
 | 3D 实时预览（特效/技能/动作/物理/材质） | 🟡 | ✅ | 独立引擎近似还原（非客户端逐像素一致） |
 | 多轨时间轴 / 节点图 / 大纲批处理 / 程序化贴图 | ❌ | ✅ | 含 68 种贴图生成器与 GIF 转序列帧 |
@@ -64,7 +65,7 @@
 | AVFX 图层时间轴 / 节点图 / 大纲 / 曲线图 / 程序化素材库 | ✅ | 高帧率缓存绘制 |
 | 动作摆拍 / 动作时间轴 / IK 与物理风力 / 3D `.phyb` 拖拽 | ✅ | 自动展开时间轴与 3D 交互 |
 | 技能排布 / 技能替换 / Penumbra 模组浏览器 / 导出中心 | ✅ | 非破坏浏览、备份还原与校验 |
-| `.mtrl` 材质编辑 / `.shpk` `.shcd` 着色器查看 | 🟡 | 已加 7.0 汉化、预览球、热刷新与 HLSL 反编译，表单排版仍为原版 |
+| `.mtrl` 材质编辑 / `.shpk` `.shcd` 着色器查看 | 🟡 | 已加 7.0 汉化、预览球与热刷新；着色器可查看汇编、导出与替换（支持 `.hlsl` 编译），改动仅在游戏内生效；表单排版仍为原版 |
 | **`.avfx` 右侧深层参数表单**（发射器/粒子/绑定器等） | ⬜ | 仍为原版多层标签表单（已补汉化与跳转） |
 | **`.sklb` 骨骼详屏 / `.phyb` 右侧物理数值表 / `.mdl` 网格详屏** | ⬜ | 3D 视图可用，右侧参数表单未重建 |
 | **`.scd` 音频波形详屏 / `.uld` UI 可视化画布** | ⬜ | 支持基础播放导入与数据编辑，无波形/画布界面 |
@@ -72,7 +73,7 @@
 
 ### 快速开始
 
-1. 解压发布包，双击根目录 `XIV-VFXStudio.exe`（内置运行时，无需额外装环境；同目录的 `vfx.exe` 可直接运行 CLI / MCP，并在更新时与桌面端同步升级）。
+1. 解压发布包，双击根目录 `XIV-VFXStudio.exe`。完整包自带 .NET 运行时；`no-runtime` 精简包需要系统已装 [.NET 10 桌面运行时 (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)，缺少时会提示。同目录的 `vfx.exe` 可直接运行 CLI / MCP，并在更新时与桌面端同步升级。
 2. 首次启动选择语言即可使用（自动识别游戏目录，或直接拖入 `.vfxproj` / `.pmp` / `.avfx`）；配套插件见 [`dist/README.md`](dist/README.md)。
 
 ### 社区交流与问题反馈
@@ -91,12 +92,13 @@ A **standalone desktop** authoring suite built on [VFXEditor](https://github.com
 
 **UI Improvements**
 - **Docked Shell & 4 Workspaces**: Replaces overlapping floating windows with `VFX Studio`, `Pose & Rig`, `Material & Shader`, and `Skill & Mod` (Classic layout still toggleable).
-- **Start Page & Language Setup**: First-run selector (`简体中文` / `English` / `Bilingual`), multi-format recent history, 8 blank-file shortcuts, and workspace launcher (toggleable).
+- **Start Page & Language Setup**: First-run selector (`简体中文` / `English` / `Bilingual`), multi-format recent history, 8 new-file shortcuts, and workspace launcher (toggleable).
 - **Bilingual UI & Unified Top Bar**: Full localization (including 7.0 PBR terms) with `F4` English peek; quick top-bar access to Game Browser (`Ctrl+G`), Open Local, Format Hub, and Export (`Ctrl+E`).
 - **Central Live 3D Viewport**: Built-in D3D11 preview for VFX, full skills, character poses, physics sway, 7.0 PBR lookdev, and `.tex`/`.atex` viewing.
 
 **Workflow Improvements**
-- **Blank Creation & Standalone Export**: Create blank files and export raw formats (`.avfx`, `.pap`, `.tmb`, `.mtrl`, etc.) directly.
+- **New Files & Standalone Export**: Create new files (blank for `.avfx`/`.pap`/`.tmb`/`.phyb`/`.eid`, copied from a game file for the other formats) and export raw formats directly.
+- **Effect Templates**: Fifteen ready-made effects (slash, magic circle, hit, pillar, lightning, ice, shield, whirlwind, beam, flames, petals, wings and more); choose colours, size and length, then refine (start page, or File > New effect from a template).
 - **Visual VFX Authoring**: Multi-track layer timeline, node graph (`Tab`), batch outliner (recolor/scale/speed/delay), cached high-FPS playback, and shared-data preservation on type switch.
 - **Offline Animation & Physics**: Auto-opening Pose Timeline (`10–30000` frame cap), joint IK & pinning, rigid-body physics + 3D wind baking, and animation layers.
 - **Mod-Aware & Connected**: Non-destructive `.pmp` browsing (auto-resolving modded `.mtrl`/textures on `.mdl`), `.vfxproj` 1-min autosave, plus Blender, Dalamud live push, CLI, and AI MCP.
@@ -107,7 +109,7 @@ A **standalone desktop** authoring suite built on [VFXEditor](https://github.com
 
 | Capability | Upstream | Studio | Notes |
 | --- | :---: | :---: | --- |
-| Read/Write & Undo for all 17 formats | ✅ | ✅ | Fixes upstream `.phyb` EPHB loss; adds blank creation & raw export |
+| Read/Write & Undo for all 17 formats | ✅ | ✅ | Fixes upstream `.phyb` EPHB loss; adds new files (blank or from a game template) & raw export |
 | Offline game file search | ❌ | ✅ | Direct Lumina Excel & icon browsing |
 | Live 3D preview (VFX/Skill/Rig/Physics/PBR) | 🟡 | ✅ | Approximate D3D11 simulation (not 1:1 with game engine) |
 | Layer timeline / Node graph / Batch outliner / Textures | ❌ | ✅ | Includes 68 procedural texture generators & GIF-to-flipbook |
@@ -129,7 +131,7 @@ A **standalone desktop** authoring suite built on [VFXEditor](https://github.com
 | AVFX Layer Timeline / Node Graph / Outliner / Curve Graph / Material Library | ✅ | Cached high-FPS rendering |
 | Pose Studio / Pose Timeline / IK & Physics Wind / 3D `.phyb` Dragging | ✅ | Auto-opening timeline & 3D gizmos |
 | Skill Arrange / Skill Replace / Penumbra Mod Browser / Export Center | ✅ | Non-destructive `.pmp` tools & validation |
-| `.mtrl` Material Editor / `.shpk` `.shcd` Shader Inspector | 🟡 | Adds 7.0 localization, preview sphere, live reload & HLSL; form layout remains upstream |
+| `.mtrl` Material Editor / `.shpk` `.shcd` Shader Inspector | 🟡 | Adds 7.0 localization, preview sphere & live reload; shaders can be viewed as assembly, exported and replaced (`.hlsl` compiled for you), changes show in-game only; form layout remains upstream |
 | **`.avfx` Deep Parameter Tabs** (Emitter / Particle / Binder, etc.) | ⬜ | Upstream property tabs (localized, with timeline jump) |
 | **`.sklb` Bone Panel / `.phyb` Value Tables / `.mdl` Mesh Inspector** | ⬜ | 3D viewport works; right-side parameter forms not rebuilt |
 | **`.scd` Audio Waveform View / `.uld` Visual UI Canvas** | ⬜ | Basic playback/import & data tree only; no waveform/canvas UI |
@@ -137,7 +139,7 @@ A **standalone desktop** authoring suite built on [VFXEditor](https://github.com
 
 ### Quick Start
 
-1. Extract the release zip and double-click `XIV-VFXStudio.exe` (self-contained runtime; `vfx.exe` in the same folder provides CLI / MCP and updates together with the GUI).
+1. Extract the release zip and double-click `XIV-VFXStudio.exe` The full package bundles the .NET runtime; the `no-runtime` package needs the [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) and tells you if it is missing. `vfx.exe` in the same folder provides CLI / MCP and updates together with the GUI..
 2. Choose your language on first launch (auto-detects FFXIV, or drag-and-drop `.vfxproj` / `.pmp` / `.avfx`); optional plugins in [`dist/README.md`](dist/README.md).
 
 ### Community & Feedback

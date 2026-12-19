@@ -284,5 +284,10 @@ await Call( "vfx_character", new() { ["preset"] = originalPreset == "" ? "none" 
 var bad = await client.CallToolAsync( "vfx_render_frame", new Dictionary<string, object?> { ["documentId"] = tid, ["width"] = 10 } );
 Check( bad.IsError == true, "invalid render size is reported as a tool error" );
 
+var templates = await Call( "vfx_list_templates", new() );
+var fromTemplate = await Call( "vfx_make_template", new() { ["template"] = "magic_circle", ["main"] = "#ff2040", ["size"] = 0.5, ["length"] = 2 } );
+Check( templates["data"]!["templates"]!.AsArray().Count >= 6 && fromTemplate["data"]?["elements"]?.GetValue<int>() > 0, $"vfx_make_template makes an effect ({fromTemplate["data"]?["effect"] ?? fromTemplate["error"]?.ToJsonString()})" );
+Check( ( await Call( "vfx_make_template", new() { ["template"] = "slash", ["main"] = "red" } ) )["ok"]!.GetValue<bool>() == false, "vfx_make_template refuses a colour it cannot read" );
+
 Console.WriteLine( failures == 0 ? "ALL PASSED" : $"{failures} FAILED" );
 return failures == 0 ? 0 : 1;

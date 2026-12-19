@@ -12,12 +12,12 @@ namespace VfxEditor.Data {
 
         public static void InitUiColors() {
             if( UiColorsInitialized || Dalamud.DataManager == null ) return;
+            UiColorsInitialized = true; // tried once: a sheet that fails to load is not read again every frame
             try {
                 foreach( var item in Dalamud.DataManager.GetExcelSheet<UIColor>() ) {
                     var bytes = BitConverter.GetBytes( item.Dark );
                     UiColors[item.RowId] = new( bytes[3] / 255f, bytes[2] / 255f, bytes[1] / 255f, bytes[0] / 255f );
                 }
-                UiColorsInitialized = true;
             }
             catch( Exception e ) { Dalamud.Error( e, "Could not load optional UIColor sheet" ); }
         }
@@ -29,11 +29,11 @@ namespace VfxEditor.Data {
 
         public static void InitWeaponTimelines() {
             if( WeaponTimelinesInitialized || Dalamud.DataManager == null ) return;
+            WeaponTimelinesInitialized = true; // tried once: a sheet that fails to load is not read again every frame
             try {
                 foreach( var item in Dalamud.DataManager.GetExcelSheet<WeaponTimeline>() ) {
                     WeaponTimelines[( ushort )item.RowId] = item.File.ToString();
                 }
-                WeaponTimelinesInitialized = true;
             }
             catch( Exception e ) { Dalamud.Error( e, "Could not load optional WeaponTimeline sheet" ); }
         }
@@ -52,6 +52,7 @@ namespace VfxEditor.Data {
 
         public static void InitMotionTimelines() {
             if( MotionTimelinesInitialized || Dalamud.DataManager == null ) return;
+            MotionTimelinesInitialized = true; // tried once: a sheet that fails to load is not read again every frame
             try {
                 foreach( var item in Dalamud.DataManager.GetExcelSheet<MotionTimeline>() ) {
                     MotionTimelines[item.Filename.ToString()] = new MotionTimelineData() {
@@ -61,7 +62,6 @@ namespace VfxEditor.Data {
                         Lip = item.IsLipEnable
                     };
                 }
-                MotionTimelinesInitialized = true;
             }
             catch( Exception e ) { Dalamud.Error( e, "Could not load optional MotionTimeline sheet" ); }
         }

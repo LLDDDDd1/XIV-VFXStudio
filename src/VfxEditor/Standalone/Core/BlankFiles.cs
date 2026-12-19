@@ -17,6 +17,31 @@ namespace VfxEditor.Standalone.Core {
             _ => false,
         };
 
+        /// <summary>Formats with no empty form of their own: "new" copies a file of the game (so it needs the game's data).</summary>
+        public static bool IsTemplate( string extension ) => extension?.TrimStart( '.' ).ToLowerInvariant() switch {
+            "scd" or "sklb" or "atch" or "skp" or "pbd" or "mtrl" or "mdl" or "uld" or "kdb" or "shpk" or "shcd" => true,
+            _ => false,
+        };
+
+        /// <summary>Whether a new file of this kind can be made now: all but the bundled ones are built from the game's files.</summary>
+        public static bool Available( string extension ) => Dalamud.DataManager != null || extension?.TrimStart( '.' ).ToLowerInvariant() is "avfx" or "tmb" or "phyb" or "eid";
+
+        /// <summary>The button that makes a new file: a blank one, or a copy of a game file to start from.</summary>
+        public static string NewLabel( string extension ) {
+            var ext = extension?.TrimStart( '.' );
+            return IsTemplate( ext ) ? $"从游戏模板新建 .{ext}¦New .{ext} from a game template" : $"新建空白 .{ext}¦New blank .{ext}";
+        }
+
+        public static string NewShortLabel( string extension ) => IsTemplate( extension ) ? "+ 模板¦+ Template" : "+ 空白¦+ Blank";
+
+        public static string NewTooltip( string extension ) {
+            var ext = extension?.TrimStart( '.' );
+            if( !Available( ext ) ) return $"新建 .{ext} 要用到游戏里的文件，但没有找到游戏目录（在 界面 > 设置游戏目录 里指定）¦A new .{ext} is built from the game's files, and no game install was found (set it in View > Game Folder)";
+            return IsTemplate( ext )
+                ? $"复制一个游戏自带的 .{ext} 作为起点，可编辑并单独导出（需要游戏数据）¦Copy one of the game's .{ext} files to start from; edit and export it (needs the game's data)"
+                : $"新建一个空白的 .{ext} 文件，可编辑并单独导出¦Create a blank .{ext} file that can be edited and exported";
+        }
+
         /// <summary>Builds a minimal editable file for the given extension, returning its bytes and a suggested base name.</summary>
         public static (byte[] Data, string Name) Create( string extension, string race = null ) {
             var ext = extension.TrimStart( '.' ).ToLowerInvariant();

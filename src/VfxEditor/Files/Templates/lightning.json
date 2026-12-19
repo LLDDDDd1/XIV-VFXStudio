@@ -1,0 +1,631 @@
+{
+ "format": "ffxiv-vfx-spec",
+ "version": 1,
+ "name": "lightning",
+ "template": {
+  "order": 7,
+  "title": "落雷¦Lightning strike",
+  "help": "闪电从天上连劈两下，地面窜开电弧和冲击环¦Lightning strikes twice from above; arcs and a ring run over the ground",
+  "use": "雷系攻击、处决¦Thunder magic, finishers",
+  "group": "attack",
+  "main": [
+   0.45,
+   0.55,
+   1.0
+  ],
+  "accent": [
+   0.8,
+   0.55,
+   1.0
+  ]
+ },
+ "elements": [
+  {
+   "name": "闪电 bolt",
+   "model": "parts/quad.glb",
+   "texture": "parts/bolt_a.png",
+   "start": 0,
+   "end": 9,
+   "blend": "Add",
+   "color": "main-light",
+   "brightness": 2.6,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      1.5,
+      3.3,
+      1
+     ]
+    },
+    {
+     "time": 9,
+     "value": [
+      1.2000000000000002,
+      3.3,
+      1
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 3,
+     "value": 0.3
+    },
+    {
+     "time": 4,
+     "value": 1
+    },
+    {
+     "time": 9,
+     "value": 0
+    }
+   ],
+   "priority": 8,
+   "position": [
+    0,
+    3.3,
+    0
+   ],
+   "facing": "CameraBillboardAxisY",
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "第二道闪电 bolt 2",
+   "model": "parts/quad.glb",
+   "texture": "parts/bolt_b.png",
+   "start": 6,
+   "end": 17,
+   "blend": "Add",
+   "color": "accent-light",
+   "brightness": 2.4,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      1.6,
+      3.3,
+      1
+     ]
+    },
+    {
+     "time": 9,
+     "value": [
+      1.2800000000000002,
+      3.3,
+      1
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 2,
+     "value": 1
+    },
+    {
+     "time": 4,
+     "value": 0.4
+    },
+    {
+     "time": 5,
+     "value": 0.9
+    },
+    {
+     "time": 11,
+     "value": 0
+    }
+   ],
+   "priority": 8,
+   "position": [
+    0,
+    3.3,
+    0
+   ],
+   "facing": "CameraBillboardAxisY",
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "天光 sky glow",
+   "model": "parts/quad.glb",
+   "texture": "parts/column.png",
+   "start": 0,
+   "end": 16,
+   "blend": "Add",
+   "color": "main",
+   "brightness": 0.45,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      1.6,
+      3.3,
+      1
+     ]
+    },
+    {
+     "time": 16,
+     "value": [
+      0.8,
+      3.3,
+      1
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 4,
+     "value": 0.6
+    },
+    {
+     "time": 6,
+     "value": 1
+    },
+    {
+     "time": 16,
+     "value": 0
+    }
+   ],
+   "priority": 4,
+   "position": [
+    0,
+    3.3,
+    0
+   ],
+   "facing": "CameraBillboardAxisY",
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "落点闪光 flash",
+   "model": "parts/quad.glb",
+   "texture": "parts/glow.png",
+   "start": 0,
+   "end": 16,
+   "blend": "Add",
+   "color": "white",
+   "brightness": 1.6,
+   "position": [
+    0,
+    0.35,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.8,
+      0.8,
+      0.8
+     ]
+    },
+    {
+     "time": 2,
+     "value": [
+      1.5,
+      1.5,
+      1.5
+     ]
+    },
+    {
+     "time": 5,
+     "value": [
+      0.8,
+      0.8,
+      0.8
+     ]
+    },
+    {
+     "time": 7,
+     "value": [
+      1.5,
+      1.5,
+      1.5
+     ]
+    },
+    {
+     "time": 16,
+     "value": [
+      0.5,
+      0.5,
+      0.5
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 3,
+     "value": 0.8
+    },
+    {
+     "time": 7,
+     "value": 1
+    },
+    {
+     "time": 16,
+     "value": 0
+    }
+   ],
+   "priority": 7,
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "地面电弧 arcs",
+   "model": "parts/quad.glb",
+   "texture": "parts/arcs.png",
+   "start": 1,
+   "end": 24,
+   "blend": "Add",
+   "color": "main-light",
+   "brightness": 2.0,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.6,
+      0.6,
+      0.6
+     ]
+    },
+    {
+     "time": 4,
+     "value": [
+      2.1,
+      2.1,
+      2.1
+     ]
+    },
+    {
+     "time": 23,
+     "value": [
+      2.4,
+      2.4,
+      2.4
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 4,
+     "value": 1
+    },
+    {
+     "time": 6,
+     "value": 0.4
+    },
+    {
+     "time": 8,
+     "value": 1
+    },
+    {
+     "time": 11,
+     "value": 0.5
+    },
+    {
+     "time": 13,
+     "value": 0.8
+    },
+    {
+     "time": 23,
+     "value": 0
+    }
+   ],
+   "priority": 6,
+   "rotation": [
+    90,
+    0,
+    0
+   ],
+   "position": [
+    0,
+    0.03,
+    0
+   ],
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "冲击环 ring",
+   "model": "parts/quad.glb",
+   "texture": "parts/wave.png",
+   "start": 1,
+   "end": 20,
+   "blend": "Add",
+   "color": "accent",
+   "brightness": 1.5,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.4,
+      0.4,
+      0.4
+     ]
+    },
+    {
+     "time": 6,
+     "value": [
+      2.4,
+      2.4,
+      2.4
+     ]
+    },
+    {
+     "time": 19,
+     "value": [
+      3.1,
+      3.1,
+      3.1
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 6,
+     "value": 0.8
+    },
+    {
+     "time": 19,
+     "value": 0
+    }
+   ],
+   "priority": 5,
+   "rotation": [
+    90,
+    0,
+    0
+   ],
+   "position": [
+    0,
+    0.03,
+    0
+   ],
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "地面余光 floor",
+   "model": "parts/quad.glb",
+   "texture": "parts/glow.png",
+   "start": 0,
+   "end": 34,
+   "blend": "Add",
+   "color": "main",
+   "brightness": 1.0,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      1.4,
+      1.4,
+      1.4
+     ]
+    },
+    {
+     "time": 6,
+     "value": [
+      2.6,
+      2.6,
+      2.6
+     ]
+    },
+    {
+     "time": 34,
+     "value": [
+      2.2,
+      2.2,
+      2.2
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 8,
+     "value": 0.8
+    },
+    {
+     "time": 34,
+     "value": 0
+    }
+   ],
+   "priority": 3,
+   "rotation": [
+    90,
+    0,
+    0
+   ],
+   "position": [
+    0,
+    0.03,
+    0
+   ],
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "电火花 sparks",
+   "model": "parts/quad.glb",
+   "texture": "parts/glow.png",
+   "start": 1,
+   "end": 28,
+   "blend": "Add",
+   "color": "main-light",
+   "brightness": 2.4,
+   "count": 24,
+   "emitFrom": "parts/from_ball.glb",
+   "speed": 0.1,
+   "life": 24,
+   "position": [
+    0,
+    0.3,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.06,
+      0.06,
+      0.06
+     ]
+    },
+    {
+     "time": 24,
+     "value": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 6,
+     "value": 0.3
+    },
+    {
+     "time": 9,
+     "value": 1
+    },
+    {
+     "time": 24,
+     "value": 0
+    }
+   ],
+   "priority": 9,
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "烟 smoke",
+   "model": "parts/quad.glb",
+   "texture": "parts/smoke.png",
+   "start": 6,
+   "end": 50,
+   "blend": "Blend",
+   "color": "main-dark",
+   "brightness": 1.0,
+   "position": [
+    {
+     "time": 0,
+     "value": [
+      0,
+      0.4,
+      0
+     ]
+    },
+    {
+     "time": 44,
+     "value": [
+      0,
+      1.0,
+      0
+     ]
+    }
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.6,
+      0.6,
+      0.6
+     ]
+    },
+    {
+     "time": 44,
+     "value": [
+      1.5,
+      1.5,
+      1.5
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 8,
+     "value": 0.5
+    },
+    {
+     "time": 44,
+     "value": 0
+    }
+   ],
+   "priority": 2,
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  }
+ ]
+}

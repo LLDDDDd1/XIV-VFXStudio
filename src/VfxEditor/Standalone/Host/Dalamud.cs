@@ -28,7 +28,9 @@ namespace VfxEditor {
 
         public static void Initialize( string rootLocation, string configDirectory, string gamePath, Language language ) {
             PluginInterface = new StandalonePluginInterface( rootLocation, configDirectory );
-            if( !string.IsNullOrEmpty( gamePath ) ) DataManager = new StandaloneDataManager( gamePath, language );
+            // A folder that is not a game install (moved, deleted, mistyped) is treated as no game: the files on disk still open
+            if( Standalone.Core.GameLocator.IsGameDirectory( gamePath ) ) DataManager = new StandaloneDataManager( gamePath, language );
+            else if( !string.IsNullOrEmpty( gamePath ) ) Emit( "warning", $"Not a game install (no game/sqpack/ffxiv): {gamePath}" );
         }
 
         public static void Error( Exception e, string message ) => Emit( "error", message + ": " + e );

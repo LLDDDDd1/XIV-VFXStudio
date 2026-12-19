@@ -110,7 +110,7 @@ public sealed class Plugin : IDalamudPlugin {
                 var (breaking, feature) = version.Invoke();
                 return new JsonObject {
                     ["ok"] = true, ["penumbra"] = $"{breaking}.{feature}", ["plugin"] = GetType().Assembly.GetName().Version?.ToString(),
-                    ["files"] = State.Files.Count, ["playing"] = State.Playing, ["cannotPlay"] = Player.Missing,
+                    ["files"] = State.Files.Count, ["playing"] = State.Playing, ["effect"] = Player.EffectState, ["cannotPlay"] = Player.Missing,
                 };
             }
             case "push": {

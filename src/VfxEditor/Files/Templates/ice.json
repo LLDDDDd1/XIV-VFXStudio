@@ -1,0 +1,496 @@
+{
+ "format": "ffxiv-vfx-spec",
+ "version": 1,
+ "name": "ice",
+ "template": {
+  "order": 8,
+  "title": "冰刺¦Ice spikes",
+  "help": "冰晶从目标脚下刺出，地面结霜，寒气散开，最后淡去¦Crystals shoot up from under the target, frost spreads, cold mist drifts off",
+  "use": "冰系攻击、控制¦Ice magic, binding",
+  "group": "attack",
+  "main": [
+   0.45,
+   0.8,
+   1.0
+  ],
+  "accent": [
+   0.8,
+   0.95,
+   1.0
+  ]
+ },
+ "elements": [
+  {
+   "name": "冰晶 crystals",
+   "model": "parts/crystals.glb",
+   "texture": "parts/ice.png",
+   "start": 0,
+   "end": 75,
+   "blend": "Blend",
+   "color": "main",
+   "brightness": 1.25,
+   "solid": true,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.5,
+      0.02,
+      0.5
+     ]
+    },
+    {
+     "time": 3,
+     "value": [
+      1.05,
+      1.12,
+      1.05
+     ]
+    },
+    {
+     "time": 6,
+     "value": [
+      1.0,
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "time": 75,
+     "value": [
+      1.0,
+      1.0,
+      1.0
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 59,
+     "value": 1
+    },
+    {
+     "time": 75,
+     "value": 0
+    }
+   ],
+   "priority": 4,
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "冰晶亮边 rim",
+   "model": "parts/crystals.glb",
+   "texture": "parts/ice.png",
+   "start": 0,
+   "end": 75,
+   "blend": "Add",
+   "color": "accent",
+   "brightness": 1.2,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.505,
+      0.02,
+      0.505
+     ]
+    },
+    {
+     "time": 3,
+     "value": [
+      1.0605,
+      1.1312000000000002,
+      1.0605
+     ]
+    },
+    {
+     "time": 6,
+     "value": [
+      1.01,
+      1.01,
+      1.01
+     ]
+    },
+    {
+     "time": 75,
+     "value": [
+      1.01,
+      1.01,
+      1.01
+     ]
+    }
+   ],
+   "fresnel": {
+    "edge": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "middle": [
+     0.15,
+     0.15,
+     0.15,
+     0.15
+    ],
+    "power": 1.8
+   },
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 59,
+     "value": 1
+    },
+    {
+     "time": 75,
+     "value": 0
+    }
+   ],
+   "priority": 5,
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "地面霜纹 frost",
+   "model": "parts/quad.glb",
+   "texture": "parts/frost.png",
+   "start": 0,
+   "end": 85,
+   "blend": "Add",
+   "color": "accent",
+   "brightness": 1.1,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.3,
+      0.3,
+      0.3
+     ]
+    },
+    {
+     "time": 8,
+     "value": [
+      2.1,
+      2.1,
+      2.1
+     ]
+    },
+    {
+     "time": 75,
+     "value": [
+      2.3,
+      2.3,
+      2.3
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 3,
+     "value": 1
+    },
+    {
+     "time": 65,
+     "value": 0.8
+    },
+    {
+     "time": 85,
+     "value": 0
+    }
+   ],
+   "priority": 3,
+   "rotation": [
+    90,
+    0,
+    0
+   ],
+   "position": [
+    0,
+    0.03,
+    0
+   ],
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "冲击环 ring",
+   "model": "parts/quad.glb",
+   "texture": "parts/wave.png",
+   "start": 0,
+   "end": 18,
+   "blend": "Add",
+   "color": "main",
+   "brightness": 1.4,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.4,
+      0.4,
+      0.4
+     ]
+    },
+    {
+     "time": 5,
+     "value": [
+      2.0,
+      2.0,
+      2.0
+     ]
+    },
+    {
+     "time": 18,
+     "value": [
+      2.7,
+      2.7,
+      2.7
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 5,
+     "value": 0.8
+    },
+    {
+     "time": 18,
+     "value": 0
+    }
+   ],
+   "priority": 3,
+   "rotation": [
+    90,
+    0,
+    0
+   ],
+   "position": [
+    0,
+    0.03,
+    0
+   ],
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "刺出闪光 flash",
+   "model": "parts/quad.glb",
+   "texture": "parts/star.png",
+   "start": 0,
+   "end": 10,
+   "blend": "Add",
+   "color": "accent-light",
+   "brightness": 1.5,
+   "position": [
+    0,
+    0.9,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.5,
+      0.5,
+      0.5
+     ]
+    },
+    {
+     "time": 3,
+     "value": [
+      1.9,
+      1.9,
+      1.9
+     ]
+    },
+    {
+     "time": 10,
+     "value": [
+      1.2,
+      1.2,
+      1.2
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 3,
+     "value": 1
+    },
+    {
+     "time": 10,
+     "value": 0
+    }
+   ],
+   "priority": 7,
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "冰屑 shards",
+   "model": "parts/quad.glb",
+   "texture": "parts/star.png",
+   "start": 0,
+   "end": 30,
+   "blend": "Add",
+   "color": "accent-light",
+   "brightness": 2.0,
+   "count": 20,
+   "emitFrom": "parts/from_ball.glb",
+   "speed": 0.075,
+   "life": 28,
+   "position": [
+    0,
+    0.6,
+    0
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.1,
+      0.1,
+      0.1
+     ]
+    },
+    {
+     "time": 28,
+     "value": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "rotation": [
+    {
+     "time": 0,
+     "value": [
+      0,
+      0,
+      0
+     ]
+    },
+    {
+     "time": 28,
+     "value": [
+      0,
+      0,
+      160
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 14,
+     "value": 1
+    },
+    {
+     "time": 28,
+     "value": 0
+    }
+   ],
+   "priority": 8,
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "寒气 mist",
+   "model": "parts/quad.glb",
+   "texture": "parts/smoke.png",
+   "start": 2,
+   "end": 75,
+   "blend": "Blend",
+   "color": "accent-light",
+   "brightness": 0.9,
+   "count": 1,
+   "interval": 6,
+   "emitFrom": "parts/from_feet.glb",
+   "speed": 0.008,
+   "life": 34,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.4,
+      0.4,
+      0.4
+     ]
+    },
+    {
+     "time": 34,
+     "value": [
+      1.1,
+      1.1,
+      1.1
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 10,
+     "value": 0.28
+    },
+    {
+     "time": 34,
+     "value": 0
+    }
+   ],
+   "priority": 2,
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  }
+ ]
+}

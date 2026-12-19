@@ -360,7 +360,7 @@ internal sealed unsafe class HostUi {
                 FrameProfile.Time( "  preview: draw", Preview.Draw );
             } );
         }
-        foreach( var (name, draw) in new (string, Action?)[] { ("Mods", Mods == null ? null : Mods.Draw), ("Export", Exports == null ? null : Exports.Draw), ("Replace", Replacing == null ? null : Replacing.Draw), ("Motions", Motions == null ? null : Motions.Draw), ("Texture", Textures == null ? null : Textures.Draw),
+        foreach( var (name, draw) in new (string, Action?)[] { ("Mods", Mods == null ? null : Mods.Draw), ("Export", Exports == null ? null : Exports.Draw), ("Replace", Replacing == null ? null : Replacing.Draw), ("Templates", Templates == null ? null : Templates.Draw), ("Motions", Motions == null ? null : Motions.Draw), ("Texture", Textures == null ? null : Textures.Draw),
             ("Lights", Lights == null ? null : Lights.Draw), ("Pose", Pose == null ? null : Pose.Draw), ("Arrange", Arrange == null ? null : Arrange.Draw), ("Library", Library == null ? null : Library.Draw), ("Character", Character == null ? null : Character.Draw), ("Materials", Materials == null ? null : Materials.Draw), ("Outliner", Outliner == null ? null : Outliner.Draw), ("Graph", Graph == null ? null : Graph.Draw),
             ("Timeline", Timeline == null ? null : Timeline.Draw), ("Curves", Curves == null ? null : Curves.Draw), ("Presets", Presets == null ? null : Presets.Draw) } ) if( draw != null ) Safely.Draw( name, draw );
         WatchSpec();
@@ -413,6 +413,7 @@ internal sealed unsafe class HostUi {
     public Projects Projects { get; private set; }
 
     private SkillReplaceWindow Replacing;
+    private TemplatesWindow? Templates;
     private MotionWindow Motions;
     private TexViewer? Textures;
 
@@ -533,6 +534,48 @@ internal sealed unsafe class HostUi {
         }
     }
 
+    /// <summary>Lets the user point at their install (official launcher, Steam…) when it was not found by itself; used from the next start.</summary>
+    private void ChooseGameFolder() {
+        if( NativeDialogs.OpenFile( Hwnd, "FF14 游戏程序 (ffxiv_dx11.exe / ffxivgame.ver)¦FFXIV game (ffxiv_dx11.exe / ffxivgame.ver)", "ffxiv_dx11.exe;ffxivgame.ver;ffxivboot.exe;*.exe;*.ver" ) is not { } picked ) return;
+        if( GameLocator.RootOf( picked ) is not { } root ) {
+            Notify( "这不是 FF14 的安装目录：选游戏目录 game 文件夹里的 ffxiv_dx11.exe 或 ffxivgame.ver¦That is not an FFXIV install: pick ffxiv_dx11.exe or ffxivgame.ver in its game folder" );
+            return;
+        }
+        try {
+            GameLocator.Remember( Program.ConfigDir, root );
+            Notify( string.Equals( root, GamePath, StringComparison.OrdinalIgnoreCase )
+                ? $"游戏目录没变：{root}¦Game folder unchanged: {root}"
+                : $"游戏目录已设为 {root}，重新启动程序后生效¦Game folder set to {root}; restart the program to use it" );
+        }
+        catch( Exception e ) { Notify( $"没能保存游戏目录：{e.Message}¦Could not save the game folder: {e.Message}" ); }
+    }
+
+    /// <summary>A zip for a bug report: what the program knows about itself, the system and what is open, and the log.</summary>
+    private void ExportProblemReport() {
+        if( NativeDialogs.SaveFile( Hwnd, "问题报告¦Problem report", "zip", ProblemReport.SuggestedName() ) is not { } output ) return;
+        try {
+            var extra = new List<(string, string)> {
+                ("显卡 / Graphics", Program.GpuName),
+                ("游戏 / Game", GamePath == null ? "未找到 / not found" : $"{GamePath} (FFXIV {GameVersion})"),
+                ("界面 / Interface", $"{( Gui.Modern ? "停靠 / docked" : "经典 / classic" )}, {Gui.T( Workbench.Workspaces[Math.Clamp( Bench.Workspace, 0, Workbench.Workspaces.Length - 1 )].Name )}, {Bench.Language}"),
+                ("Blender", BlenderConnected ? "已连接 / connected" : "未连接 / not connected"),
+                ("模组 / Mod", global::VfxEditor.Standalone.Core.EffectMod.Current?.Source ?? "-"),
+                ("角色文件 / Character file", GameOverlay.Source is { Length: > 0 } mcdf ? mcdf : "-"),
+            };
+            var open = Managers().OfType<global::VfxEditor.FileManager.Interfaces.IFileManager>()
+                .SelectMany( m => m.GetDocuments().Select( d => (Kind: ( ( FileManagerBase )m ).Extension, Source: d.GetExportSource()) ) )
+                .Where( x => !string.IsNullOrEmpty( x.Source ) ).ToList();
+            extra.Add( ("打开的文件 / Open files", open.Count.ToString()) );
+            foreach( var (kind, source) in open ) extra.Add( ($"  .{kind}", source) );
+            var count = ProblemReport.Write( output, Program.ConfigDir, "XIV-VFXStudio", extra );
+            Notify( $"问题报告已保存（{count} 个文件）：{output}¦Problem report saved ({count} files): {output}" );
+            try { System.Diagnostics.Process.Start( "explorer.exe", $"/select,\"{output}\"" ); } catch { }
+        }
+        catch( Exception e ) {
+            Notify( $"没能保存问题报告：{e.Message}¦Could not save the problem report: {e.Message}" );
+        }
+    }
+
     private void HandleGlobalUndo() {
         var io = ImGui.GetIO();
         if( io.WantTextInput ) return;
@@ -578,6 +621,19 @@ internal sealed unsafe class HostUi {
             Start.Dismiss();
         }
         else Notify( result["error"]!["message"]!.ToString() );
+    }
+
+    public void OpenTemplates( string id = "" ) {
+        ( Templates ??= new( this ) ).Open( id );
+        Start.Dismiss();
+    }
+
+    /// <summary>Makes an effect from a template; it takes the place of <paramref name="before"/>, if that is given and still open.</summary>
+    internal JsonObject MakeTemplate( string id, EffectTemplates.Options options, string? before ) {
+        UseWorkspace( 0 );
+        var result = Session.MakeTemplate( id, options );
+        if( result["ok"]!.GetValue<bool>() && before != null && Session.OpenDocuments.Any( d => d.Id == before ) ) Session.Close( before );
+        return result;
     }
 
     /// <summary>The link with the Blender add-on; null when it could not start.</summary>
@@ -908,15 +964,16 @@ internal sealed unsafe class HostUi {
             if( Gui.MenuItem( "启动页 / 工程中心…¦Start Page / Hub…" ) ) Start.Open();
             ImGui.Separator();
             if( Preview != null && Gui.MenuItem( "新建特效¦New effect" ) ) { NewEffect(); Start.Dismiss(); }
-            if( Gui.BeginMenu( "新建空白文件¦New blank file" ) ) {
+            if( Preview != null && Gui.MenuItem( "从模板新建特效…¦New effect from a template…" ) ) OpenTemplates();
+            if( Gui.BeginMenu( "新建文件¦New file" ) ) {
                 if( Gui.MenuItem( "特效 (.avfx)¦Effect (.avfx)" ) ) { CreateBlankFor( Plugin.AvfxManager ); Start.Dismiss(); }
                 if( Gui.MenuItem( "动作 (.pap)¦Animation (.pap)" ) ) { CreateBlankFor( Plugin.PapManager ); Start.Dismiss(); }
                 if( Gui.MenuItem( "技能时间轴 (.tmb)¦Skill timeline (.tmb)" ) ) { CreateBlankFor( Plugin.TmbManager ); Start.Dismiss(); }
-                if( Gui.MenuItem( "骨架 (.sklb)¦Skeleton (.sklb)" ) ) { CreateBlankFor( Plugin.SklbManager ); Start.Dismiss(); }
+                if( Gui.MenuItem( "骨架 (.sklb) · 游戏模板¦Skeleton (.sklb) · game template" ) ) { CreateBlankFor( Plugin.SklbManager ); Start.Dismiss(); }
                 if( Gui.MenuItem( "物理 (.phyb)¦Physics (.phyb)" ) ) { CreateBlankFor( Plugin.PhybManager ); Start.Dismiss(); }
-                if( Gui.MenuItem( "声音 (.scd)¦Sound (.scd)" ) ) { CreateBlankFor( Plugin.ScdManager ); Start.Dismiss(); }
-                if( Gui.MenuItem( "材质 (.mtrl)¦Material (.mtrl)" ) ) { CreateBlankFor( Plugin.MtrlManager ); Start.Dismiss(); }
-                if( Gui.MenuItem( "着色器包 (.shpk)¦Shader package (.shpk)" ) ) { CreateBlankFor( Plugin.ShpkManager ); Start.Dismiss(); }
+                if( Gui.MenuItem( "声音 (.scd) · 游戏模板¦Sound (.scd) · game template" ) ) { CreateBlankFor( Plugin.ScdManager ); Start.Dismiss(); }
+                if( Gui.MenuItem( "材质 (.mtrl) · 游戏模板¦Material (.mtrl) · game template" ) ) { CreateBlankFor( Plugin.MtrlManager ); Start.Dismiss(); }
+                if( Gui.MenuItem( "着色器包 (.shpk) · 游戏模板¦Shader package (.shpk) · game template" ) ) { CreateBlankFor( Plugin.ShpkManager ); Start.Dismiss(); }
                 if( Gui.MenuItem( "绑定点 (.eid)¦Bind points (.eid)" ) ) { CreateBlankFor( Plugin.EidManager ); Start.Dismiss(); }
                 ImGui.EndMenu();
             }
@@ -978,6 +1035,8 @@ internal sealed unsafe class HostUi {
             Bench.DrawMenu();
             ImGui.Separator();
             if( Gui.MenuItem( "设置…¦Settings…" ) ) Plugin.HostSettings();
+            if( Gui.MenuItem( "设置游戏目录…¦Game Folder…" ) ) ChooseGameFolder();
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( GamePath == null ? "没有找到游戏。选择游戏目录里的 ffxiv_dx11.exe 或 ffxivgame.ver（在 game 文件夹里）¦No game found. Pick ffxiv_dx11.exe or ffxivgame.ver (in the game folder) of your install" : $"现在用的是：{GamePath}¦In use: {GamePath}" );
             ImGui.EndMenu();
         }
 
@@ -993,12 +1052,18 @@ internal sealed unsafe class HostUi {
                 ImGui.SetClipboardText( StartPage.QqGroup );
                 Notify( $"已复制讨论 QQ 群号：{StartPage.QqGroup}¦Copied QQ Group: {StartPage.QqGroup}" );
             }
+            if( Gui.MenuItem( "导出问题报告…¦Export Problem Report…" ) ) ExportProblemReport();
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "把版本、系统、显卡、打开的文件和日志打包成一个 zip，反馈问题时附上。不含模组和游戏文件。¦Packs the version, system, graphics card, open files and log into a zip to attach to a bug report. No mod or game files." );
             if( Gui.MenuItem( "打开缓存与备份目录…¦Open Cache & Backups Folder…" ) ) StudioPaths.OpenDataFolder();
             if( Gui.MenuItem( "清理临时缓存¦Clear Temp Cache" ) ) {
-                var (freed, count) = StudioPaths.ClearCache();
+                // Files this session opened or still shows (a character file's, baked textures) stay; the rest goes
+                var started = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
+                var (freed, count, kept) = StudioPaths.ClearCache( StudioPaths.InUseSince( started, GameOverlay.LocalFiles ) );
+                var keptNote = kept > 0 ? $"；{kept} 个正在使用的文件保留¦; kept {kept} file(s) in use" : "¦";
+                var (zh, en) = (keptNote.Split( '¦' )[0], keptNote.Split( '¦' )[1]);
                 Notify( count > 0
-                    ? $"已清理 {count} 个临时文件，释放 {UpdateService.FormatBytes( freed )}¦Cleared {count} temp file(s), freed {UpdateService.FormatBytes( freed )}"
-                    : "临时缓存已为空¦Temp cache is already empty" );
+                    ? $"已清理 {count} 个临时文件，释放 {UpdateService.FormatBytes( freed )}{zh}¦Cleared {count} temp file(s), freed {UpdateService.FormatBytes( freed )}{en}"
+                    : $"没有可清理的临时文件{zh}¦Nothing to clear{en}" );
             }
             if( Gui.MenuItem( "关于与 MIT 开源协议…¦About & MIT License…" ) ) Start.ShowLicenseModal = true;
             ImGui.Separator();

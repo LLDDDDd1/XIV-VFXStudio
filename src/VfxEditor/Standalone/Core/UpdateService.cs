@@ -368,15 +368,21 @@ namespace VfxEditor.Standalone.Core {
                     }
                 }
 
-                // 2. Verify SHA-256 if published alongside the zip
-                if( !string.IsNullOrWhiteSpace( update.Sha256Url ) ) {
+                // 2. Verify SHA-256. A downloaded package is only installed with a matching checksum;
+                //    a local package (offline tests) may come without one.
+                var localPackage = File.Exists( update.AssetUrl ) || ( Uri.TryCreate( update.AssetUrl, UriKind.Absolute, out var assetUri ) && assetUri.IsFile );
+                if( string.IsNullOrWhiteSpace( update.Sha256Url ) ) {
+                    if( !localPackage ) return (false, "这个版本没有发布校验文件 (.sha256)，为安全起见没有自动安装，请到 GitHub Releases 手动下载¦This release has no checksum (.sha256); not installed automatically, please download it from GitHub Releases");
+                }
+                else {
                     progress?.Invoke( "正在校验文件完整性 (SHA-256)…¦Verifying SHA-256 checksum…", 0.78f );
                     var expectedHash = await FetchExpectedSha256Async( update.Sha256Url, update.AssetName, ct ).ConfigureAwait( false );
-                    if( !string.IsNullOrEmpty( expectedHash ) ) {
-                        var actualHash = ComputeSha256( zipPath );
-                        if( !string.Equals( expectedHash, actualHash, StringComparison.OrdinalIgnoreCase ) ) {
-                            return (false, $"更新包校验失败（SHA-256 不匹配）¦Checksum verification failed (expected {expectedHash[..12]}..., got {actualHash[..12]}...)");
-                        }
+                    if( string.IsNullOrEmpty( expectedHash ) ) {
+                        return (false, "校验文件里找不到这个更新包的 SHA-256，没有安装¦The checksum file has no SHA-256 for this package; not installed");
+                    }
+                    var actualHash = ComputeSha256( zipPath );
+                    if( !string.Equals( expectedHash, actualHash, StringComparison.OrdinalIgnoreCase ) ) {
+                        return (false, $"更新包校验失败（SHA-256 不匹配）¦Checksum verification failed (expected {expectedHash[..12]}..., got {actualHash[..12]}...)");
                     }
                 }
 
@@ -415,6 +421,18 @@ namespace VfxEditor.Standalone.Core {
             catch( Exception e ) {
                 return (false, $"自动更新失败：{e.Message}¦Auto-update failed: {e.Message}");
             }
+        }
+
+        /// <summary>Why the last update could not be applied (the updater script leaves a note), once; null when it went fine.</summary>
+        public static string? TakeLastFailure() {
+            var note = Path.Combine( StudioPaths.CacheRoot, "update-failed.txt" );
+            try {
+                if( !File.Exists( note ) ) return null;
+                var text = File.ReadAllText( note ).Trim();
+                File.Delete( note );
+                return text;
+            }
+            catch { return null; }
         }
 
         public static void OpenReleasesPage( string? url = null ) {
@@ -560,7 +578,9 @@ namespace VfxEditor.Standalone.Core {
                     Write-Log "Starting unified update from '$payload' to '$target' (caller PID $callerPid)"
 
                     # Wait for caller process and any GUI/CLI processes under $target to exit
-                    $deadline = (Get-Date).AddSeconds(30)
+                    $targetPrefix = $target.TrimEnd('\', '/') + '\'
+                    $deadline = (Get-Date).AddSeconds(120)
+                    $blocking = @()
                     while ((Get-Date) -lt $deadline) {
                         $blocking = @()
                         $caller = Get-Process -Id $callerPid -ErrorAction SilentlyContinue
@@ -570,7 +590,7 @@ namespace VfxEditor.Standalone.Core {
                             foreach ($p in $procs) {
                                 try {
                                     $pPath = $p.MainModule.FileName
-                                    if ($pPath -and $pPath.StartsWith($target, [System.StringComparison]::OrdinalIgnoreCase)) {
+                                    if ($pPath -and $pPath.StartsWith($targetPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
                                         $blocking += $p
                                     }
                                 } catch {}
@@ -578,6 +598,12 @@ namespace VfxEditor.Standalone.Core {
                         }
                         if ($blocking.Count -eq 0) { break }
                         Start-Sleep -Milliseconds 300
+                    }
+
+                    if ($blocking.Count -gt 0) {
+                        # Still running after two minutes: replace nothing (the files are in use) and leave the install as it was
+                        $names = ($blocking | ForEach-Object { "$($_.ProcessName) ($($_.Id))" }) -join ', '
+                        throw "Still running after 120 s, update not applied: $names"
                     }
 
                     Start-Sleep -Milliseconds 400
@@ -646,6 +672,7 @@ namespace VfxEditor.Standalone.Core {
                 }
                 catch {
                     Write-Log "ERROR: $_"
+                    try { Set-Content -Path (Join-Path '{{Esc( StudioPaths.CacheRoot )}}' 'update-failed.txt') -Value "$_" -Encoding UTF8 } catch {}
                 }
                 finally {
                     try {

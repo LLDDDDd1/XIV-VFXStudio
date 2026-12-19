@@ -22,7 +22,11 @@ string Option( string name ) {
 }
 bool Flag( string name ) => argList.Remove( name );
 
-var gamePath = Option( "--game" ) ?? GameLocator.Find();
+var gamePath = Option( "--game" ) ?? GameLocator.Find( Environment.GetEnvironmentVariable( "VFX_CONFIG_DIR" ) is { Length: > 0 } chosenIn ? chosenIn : Path.Combine( Environment.GetFolderPath( Environment.SpecialFolder.ApplicationData ), "VfxEditorStandalone" ) );
+if( gamePath != null && !GameLocator.IsGameDirectory( gamePath ) ) {
+    Console.Error.WriteLine( $"[game] not a game install (no game/sqpack/ffxiv), continuing without game data: {gamePath}" );
+    gamePath = null;
+}
 var json = Flag( "--json" );
 var limit = int.TryParse( Option( "--limit" ), out var l ) ? l : int.MaxValue;
 var listFile = Option( "--list" );
@@ -34,6 +38,7 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
         vfx - standalone FFXIV VFX editor CLI
 
           vfx doctor                          show environment (game install, formats)
+          vfx report [--out file.zip]         save a problem report (versions, system, log; no mod or game files)
           vfx exists <game path>              check a game file exists
           vfx extract <game path> <out file>  copy a game file to disk
           vfx info <path>                     parse a local or game file and print a summary
@@ -48,6 +53,7 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
           vfx animation <pap> --from x.glb --out new.pap    and back; .sklb skeletons work the same way
           vfx spec <json> [--out x.pmp|x.avfx] [--render x.png]   build an effect described by Blender
           vfx spec <effect.avfx> --out x.json   take an effect's meshes and their movement to Blender
+          vfx template [id] [--main #rrggbb --accent #rrggbb --size 1 --length 1] [--replaces path] [--out x.pmp|x.avfx] [--render x.png]   start from a ready-made effect; no id lists them
           vfx project <vfxproj> [--out x.pmp]   show a project, or make a mod from it
           vfx skills <name>                   find skills by name or job
           vfx replace <skill>=<other>[:motion|:effects]... [--out <pmp> --name <name>]   make a skill look like another
@@ -261,6 +267,16 @@ switch( command ) {
             ["penumbraModDirectory"] = Plugin.PenumbraIpc.GetModDirectory(),
         };
         Console.WriteLine( info.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
+        return 0;
+    }
+    case "report": {
+        var output = Option( "--out" ) ?? Path.Combine( Environment.CurrentDirectory, ProblemReport.SuggestedName() );
+        var configFolder = Environment.GetEnvironmentVariable( "VFX_CONFIG_DIR" ) is { Length: > 0 } cfg ? cfg : Path.Combine( Environment.GetFolderPath( Environment.SpecialFolder.ApplicationData ), "VfxEditorStandalone" );
+        var count = ProblemReport.Write( output, configFolder, "vfx", [
+            ("游戏 / Game", gamePath == null ? "未找到 / not found" : $"{gamePath} (FFXIV {GameLocator.GameVersion( gamePath )})"),
+            ("游戏数据 / Game data", VfxEditor.Dalamud.DataManager != null ? "已读取 / loaded" : "无 / none"),
+        ] );
+        Console.WriteLine( $"{output} ({count} files)" );
         return 0;
     }
     case "sim": {
@@ -606,6 +622,27 @@ switch( command ) {
             Console.WriteLine( $"{( ok ? "ok  " : "FAIL" )} solo particle {file.Main.Particles.IndexOf( particle )}: made {string.Join( ", ", made.Select( n => file.Main.Particles.IndexOf( ( VfxEditor.AvfxFormat.AvfxParticle )n ) ) )} (without solo: {string.Join( ", ", all.Select( n => file.Main.Particles.IndexOf( ( VfxEditor.AvfxFormat.AvfxParticle )n ) ) )})" );
         }
         VfxEditor.Standalone.Preview.AvfxRuntime.SetSolo( file, [] );
+        return failed == 0 ? 0 : 1;
+    }
+    case "ring-check": {
+        // vfx ring-check: the game's own fans open as wide as their names say, and its discs have some width to draw
+        var failed = 0;
+        List<VfxEditor.Standalone.Preview.ParticleState> Made( string path, VfxEditor.AvfxFormat.Enums.ParticleType kind ) {
+            var file = ( VfxEditor.AvfxFormat.AvfxFile )FormatRegistry.Parse( FormatRegistry.ReadBytes( path, out _ ), path, verify: false );
+            var runtime = new VfxEditor.Standalone.Preview.AvfxRuntime( file );
+            for( var f = 0; f < 30; f++ ) runtime.Step();
+            return runtime.Particles.Where( p => p.Kind == kind ).ToList();
+        }
+        void Report( bool ok, string what ) { if( !ok ) failed++; Console.WriteLine( $"{( ok ? "ok  " : "FAIL" )} {what}" ); }
+        foreach( var degrees in new[] { 60, 90, 120, 150 } ) {
+            var path = $"vfx/omen/eff/gl_fan{degrees:000}_0f.avfx";
+            var arcs = Made( path, VfxEditor.AvfxFormat.Enums.ParticleType.DecalRing ).Select( p => p.RingArc * 180 / MathF.PI ).ToList();
+            Report( arcs.Any( a => MathF.Abs( a - degrees ) < 2 ) /* the game rounds its values */, $"{path}: {string.Join( ", ", arcs.Select( a => a.ToString( "0.0" ) ) )}°" );
+        }
+        foreach( var path in new[] { "vfx/lockon/eff/m0648trg_a2w.avfx", "vfx/lockon/eff/m0796_trg_donutA_0a1.avfx" } ) {
+            var discs = Made( path, VfxEditor.AvfxFormat.Enums.ParticleType.Disc );
+            Report( discs.Count > 0 && discs.All( p => p.RingOuter > p.RingInner ), $"{path}: {discs.Count} discs, each wider than nothing" );
+        }
         return failed == 0 ? 0 : 1;
     }
     case "circle-check": {
@@ -1429,6 +1466,56 @@ switch( command ) {
         var reread = new PapEdit( File.ReadAllBytes( layerOut ), layerOut );
         Console.WriteLine( $"{layer.Kind} on {( layer.Bone.Length > 0 ? layer.Bone : "every bone" )}: {layerFrames} frames written to {layerOut}; swing {swingBefore:F1}° -> {Swing( reread ):F1}°" + ( layerSkipped.Count > 0 ? $"; no track for {string.Join( ", ", layerSkipped )}" : "" ) );
         return 0;
+    }
+    case "template-check": {
+        // vfx template-check: every template, as it is and at both ends of size and length, builds without warnings, shows something, and ends
+        var (checker, wrong) = (new EditorSession(), 0);
+        var usual = new Dictionary<string, int>(); // a longer one still has as many particles at once
+        foreach( var t in EffectTemplates.All() ) foreach( var (size, length) in new[] { (1f, 1f), (EffectTemplates.SmallestSize, EffectTemplates.ShortestLength), (EffectTemplates.LargestSize, EffectTemplates.LongestLength) } ) {
+            var made = checker.MakeTemplate( t.Id, new( new( 1, 0, 0 ), new( 0, 0, 1 ), size, length ) );
+            var what = $"{t.Id} size {size} length {length}";
+            if( !made["ok"]!.GetValue<bool>() ) { wrong++; Console.WriteLine( $"FAIL {what}: {made["error"]!["message"]}" ); continue; }
+            var builtPath = made["data"]!["effect"]!.ToString();
+            var file = ( VfxEditor.AvfxFormat.AvfxFile )FormatRegistry.Parse( File.ReadAllBytes( SkillReplace.Resolve( builtPath ) ), builtPath, verify: true );
+            var runtime = new VfxEditor.Standalone.Preview.AvfxRuntime( file );
+            int most = 0, frames = ( int )( t.Frames * length );
+            for( var f = 0; f < frames; f++ ) { runtime.Step(); most = Math.Max( most, runtime.Particles.Count ); }
+            for( var f = 0; f < 60 * length + 5; f++ ) runtime.Step();
+            var warnings = made["data"]!["warnings"]!.AsArray();
+            usual.TryAdd( t.Id, most );
+            var fine = warnings.Count == 0 && most > 0 && ( length < 1 || most >= usual[t.Id] * 0.8f ) && runtime.Particles.Count == 0 && file.Verified == VerifiedStatus.VERIFIED && File.Exists( t.Picture );
+            if( !fine ) wrong++;
+            Console.WriteLine( $"{( fine ? "ok  " : "FAIL" )} {what}: at most {most} particles, {runtime.Particles.Count} left at the end, {file.Verified}{( warnings.Count > 0 ? " " + warnings.ToJsonString() : "" )}" );
+            checker.Close( made["data"]!["document"]!["id"]!.GetValue<string>() );
+        }
+        return wrong == 0 && EffectTemplates.All().Count >= 6 ? 0 : 1;
+    }
+    case "template": {
+        // vfx template [id] [--main #rrggbb] [--accent #rrggbb] [--size 1] [--length 1] [--name x] [--replaces game/path.avfx] [--out x.pmp|x.avfx] [--overwrite]
+        //   [--render x.png [--view caster]] the whole of it in 12 pictures   [--picture x.png --frame N [--view v --distance m --yaw r --pitch r]] one, without characters with --no-actors
+        var pretty = new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        float Times( string option ) => Option( option ) is not { } text ? 1 : float.TryParse( text, System.Globalization.CultureInfo.InvariantCulture, out var v ) ? v : throw new ArgumentException( $"{option}: {text}" );
+        var chosen = new EffectTemplates.Options( EffectTemplates.ParseColour( Option( "--main" ) ), EffectTemplates.ParseColour( Option( "--accent" ) ), Times( "--size" ), Times( "--length" ), Option( "--name" ), Option( "--replaces" ) );
+        var (templateOut, templateRender, templateOver) = (Option( "--out" ), Option( "--render" ), Flag( "--overwrite" ));
+        var (picture, pictureFrame, pictureView) = (Option( "--picture" ), ( int )Times( "--frame" ), Option( "--view" ) ?? "side");
+        float? Maybe( string option ) => Option( option ) is { } text ? float.Parse( text, System.Globalization.CultureInfo.InvariantCulture ) : null;
+        var (pictureDistance, pictureYaw, picturePitch, pictureActors) = (Maybe( "--distance" ), Maybe( "--yaw" ), Maybe( "--pitch" ), !Flag( "--no-actors" ));
+        var making = new EditorSession();
+        if( argList.Count < 2 ) {
+            foreach( var t in EffectTemplates.All() ) Console.WriteLine( $"{t.Id,-12} {t.Title}  ({t.Frames / 30f:0.0} s)  {t.Help}" );
+            return 0;
+        }
+        var madeEffect = making.MakeTemplate( argList[1], chosen );
+        Console.WriteLine( madeEffect.ToJsonString( pretty ) );
+        if( !madeEffect["ok"]!.GetValue<bool>() ) return 2;
+        var madeId = madeEffect["data"]!["document"]!["id"]!.GetValue<string>();
+        if( templateRender != null ) File.WriteAllBytes( templateRender, making.RenderSequence( madeId, 0, Math.Max( 9, ( int )( EffectTemplates.Find( argList[1] ).Frames * chosen.Length ) - 1 ), 12, 400, 300, new EditorSession.RenderRequest { View = pictureView } ).Png );
+        if( picture != null ) File.WriteAllBytes( picture, making.RenderFrame( madeId, new EditorSession.RenderRequest { Frame = pictureFrame, View = pictureView, Width = 1280, Height = 960, Distance = pictureDistance, Yaw = pictureYaw, Pitch = picturePitch, ShowActors = pictureActors, ShowGrid = pictureActors } ).Png );
+        if( templateOut == null ) return 0;
+        var handed = templateOut.EndsWith( ".avfx" ) ? making.Save( madeId, templateOut, templateOver )
+            : making.ExportMod( templateOut, new ModExport.Info( Path.GetFileNameWithoutExtension( templateOut ) ), null, null, false, templateOver, false );
+        Console.WriteLine( handed.ToJsonString( pretty ) );
+        return handed["ok"]!.GetValue<bool>() ? 0 : 2;
     }
     case "spec": {
         // vfx spec <x.json> … [--out x.pmp|x.avfx] [--render x.png]: builds an effect from a description

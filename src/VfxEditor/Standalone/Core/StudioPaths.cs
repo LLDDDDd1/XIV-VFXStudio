@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -140,12 +141,14 @@ namespace VfxEditor.Standalone.Core {
         /// Deletes disposable files inside CacheRoot (skipping any currently locked files).
         /// Does not touch user configs, project autosaves (data\autosave), or Penumbra mod backups (data\backups).
         /// </summary>
-        public static (long FreedBytes, int DeletedFiles) ClearCache() {
+        /// <param name="keep">Files still in use, which are left alone (null: delete everything that is not locked).</param>
+        public static (long FreedBytes, int DeletedFiles, int KeptFiles) ClearCache( Func<string, bool>? keep = null ) {
             long freed = 0;
-            int deleted = 0;
-            if( !Directory.Exists( CacheRoot ) ) return (0, 0);
+            int deleted = 0, kept = 0;
+            if( !Directory.Exists( CacheRoot ) ) return (0, 0, 0);
 
             foreach( var file in Directory.EnumerateFiles( CacheRoot, "*", SearchOption.AllDirectories ).ToList() ) {
+                if( keep?.Invoke( file ) == true ) { kept++; continue; }
                 try {
                     var len = new FileInfo( file ).Length;
                     File.Delete( file );
@@ -156,7 +159,7 @@ namespace VfxEditor.Standalone.Core {
             }
             RemoveEmptySubdirs( CacheRoot );
             Ensure( DocsTempDir );
-            return (freed, deleted);
+            return (freed, deleted, kept);
         }
 
         /// <summary>
@@ -173,6 +176,18 @@ namespace VfxEditor.Standalone.Core {
             foreach( var legacy in new[] { "ffxiv-vfx-mods", "ffxiv-vfx-game", "ffxiv-vfx-bridge", "vfxstudio-fbx", "FFXIV-VFX-Studio-Update", "XIV-VFXStudio-Update" } ) {
                 PruneOlderThan( Path.Combine( osTemp, legacy ), cutoff, removeRootIfEmpty: true );
             }
+        }
+
+        /// <summary>
+        /// What a running editor still needs: files written since it started (open mods, game files, documents)
+        /// and the given files in use (a loaded character file's, the baked colour textures).
+        /// </summary>
+        public static Func<string, bool> InUseSince( DateTime startedUtc, IEnumerable<string> inUse ) {
+            var used = new HashSet<string>( inUse.Where( p => !string.IsNullOrEmpty( p ) ).Select( p => { try { return Path.GetFullPath( p ); } catch { return p; } } ), StringComparer.OrdinalIgnoreCase );
+            return file => {
+                try { return used.Contains( Path.GetFullPath( file ) ) || File.GetLastWriteTimeUtc( file ) >= startedUtc; }
+                catch { return true; }
+            };
         }
 
         public static void OpenDataFolder() {

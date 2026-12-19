@@ -127,6 +127,7 @@ namespace VfxEditor.Standalone.Preview {
             public NVector4 Color;
             public NVector3 Normal, Tangent; // world space, for particles with normal or reflection textures
             public NVector2 NormalUv;
+            public float Lift; // metres nearer to the camera it counts as, for what hides it
             public Vertex( NVector3 p, Uvs uv, NVector4 c ) { Position = p; Uv = uv; Color = c; }
         }
 
@@ -147,6 +148,7 @@ namespace VfxEditor.Standalone.Preview {
             public NVector4 Fresnel;        // axis, w: power
             public NVector4 FresnelBegin, FresnelEnd;
             public NVector4 FresnelOn;      // x: 1 by the view direction, 2 by the axis; y: in the light, 1 Lambert, 2 softer
+            public NVector4 Bias;           // x: how much depth changes by the metre
         }
 
         // Layer arithmetic as in the game's apricot pixel shaders. The first layer only has switches: colour / alpha mode 0
@@ -154,9 +156,9 @@ namespace VfxEditor.Standalone.Preview {
         // "Colour to alpha" turns the texture's brightness into alpha and drops its colour. Colours may exceed 1.
         private const string Shader = @"
 cbuffer C : register(b0) { row_major float4x4 ViewProj; float4 Flags; float4 L[4]; float4 Distorted; float4 Soft; row_major float4x4 Unproject;
-    float4 Pixel[2]; float4 Move[6]; float4 Turn[6]; float4 Surface; float4 Eye; float4 Fresnel; float4 FresnelBegin; float4 FresnelEnd; float4 FresnelOn; };
+    float4 Pixel[2]; float4 Move[6]; float4 Turn[6]; float4 Surface; float4 Eye; float4 Fresnel; float4 FresnelBegin; float4 FresnelEnd; float4 FresnelOn; float4 Bias; };
 cbuffer Lights : register(b1) { row_major float4x4 Around_; float4 At[8]; float4 Glow[8]; int Count; };
-struct VSIn { float3 pos : POSITION; float4 uv : TEXCOORD0; float4 uv2 : TEXCOORD1; float3 bend : TEXCOORD2; float4 col : COLOR0; float3 normal : NORMAL; float3 tangent : TANGENT; float2 nuv : TEXCOORD3; };
+struct VSIn { float3 pos : POSITION; float4 uv : TEXCOORD0; float4 uv2 : TEXCOORD1; float3 bend : TEXCOORD2; float4 col : COLOR0; float3 normal : NORMAL; float3 tangent : TANGENT; float2 nuv : TEXCOORD3; float lift : TEXCOORD4; };
 struct PSIn { float4 pos : SV_POSITION; float4 uv : TEXCOORD0; float4 uv2 : TEXCOORD1; float3 bend : TEXCOORD2; float4 col : COLOR0; float3 normal : NORMAL; float3 tangent : TANGENT; float2 nuv : TEXCOORD3; };
 Texture2D Bend : register(t4); SamplerState BendS : register(s4); Texture2D<float> Depth : register(t5);
 Texture2D Bumps : register(t6); SamplerState BumpsS : register(s6); TextureCube Around : register(t7); SamplerState AroundS : register(s7);
@@ -168,7 +170,8 @@ float2 OnScreen(float2 pixel, int k) {
 float3 World(float2 pixel, float z) { float2 c = pixel / Soft.yz * float2(2, -2) + float2(-1, 1); float4 p = mul(float4(c, z, 1), Unproject); return p.xyz / p.w; }
 Texture2D T0 : register(t0); Texture2D T1 : register(t1); Texture2D T2 : register(t2); Texture2D T3 : register(t3);
 SamplerState S0 : register(s0); SamplerState S1 : register(s1); SamplerState S2 : register(s2); SamplerState S3 : register(s3);
-PSIn VS(VSIn i) { PSIn o; o.pos = mul(float4(i.pos, 1), ViewProj); o.uv = i.uv; o.uv2 = i.uv2; o.bend = i.bend; o.col = i.col; o.normal = i.normal; o.tangent = i.tangent; o.nuv = i.nuv; return o; }
+// The depth offset moves only the depth, by offset / w, and never past the near plane: as the game's vertex shaders do.
+PSIn VS(VSIn i) { PSIn o; o.pos = mul(float4(i.pos, 1), ViewProj); if (i.lift != 0 && o.pos.w > 0) o.pos.z = max(o.pos.z + Bias.x * i.lift / o.pos.w, min(o.pos.z, 0)); o.uv = i.uv; o.uv2 = i.uv2; o.bend = i.bend; o.col = i.col; o.normal = i.normal; o.tangent = i.tangent; o.nuv = i.nuv; return o; }
 float4 Layer(Texture2D t, SamplerState s, float2 uv, float4 l) { return l.x > 1.5 ? float4(Behind.Sample(BehindS, uv).rgb, 1) : t.Sample(s, uv); }
 float Lum(float3 c) { return dot(c, float3(0.298912, 0.586611, 0.114478)); }
 float4 Combine(float4 a, float4 t, float4 l) {
@@ -334,7 +337,8 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
         private ShaderResourceView BoneView;
         private readonly VertexShader ResolveVs;
         private readonly PixelShader ResolvePs;
-        private readonly RasterizerState Raster;
+        private readonly RasterizerState Raster, FrontOnly, BackOnly;
+        private float DepthPerMetre;
         private readonly DepthStencilState DepthReadWrite, DepthRead, DepthOff;
         private readonly Dictionary<DrawMode, BlendState> Blends = [];
         private readonly BlendState Opaque;
@@ -455,6 +459,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 new InputElement( "NORMAL", 0, Format.R32G32B32_Float, 72, 0 ),
                 new InputElement( "TANGENT", 0, Format.R32G32B32_Float, 84, 0 ),
                 new InputElement( "TEXCOORD", 3, Format.R32G32_Float, 96, 0 ),
+                new InputElement( "TEXCOORD", 4, Format.R32_Float, 104, 0 ),
             ] );
             Cubes = new( device );
             LightBuffer = new Buffer( device, Utilities.SizeOf<LightConstants>(), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0 );
@@ -486,6 +491,8 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             ResolveVs = new VertexShader( device, resolveVs );
             ResolvePs = new PixelShader( device, resolvePs );
             Raster = new RasterizerState( device, new RasterizerStateDescription { CullMode = CullMode.None, FillMode = FillMode.Solid, IsDepthClipEnabled = true } );
+            RasterizerState Side( CullMode hidden ) => new( device, new RasterizerStateDescription { CullMode = hidden, IsFrontCounterClockwise = true, FillMode = FillMode.Solid, IsDepthClipEnabled = true } );
+            (FrontOnly, BackOnly) = (Side( CullMode.Back ), Side( CullMode.Front ));
             DepthReadWrite = new DepthStencilState( device, new DepthStencilStateDescription { IsDepthEnabled = true, DepthWriteMask = DepthWriteMask.All, DepthComparison = Comparison.LessEqual } );
             DepthRead = new DepthStencilState( device, new DepthStencilStateDescription { IsDepthEnabled = true, DepthWriteMask = DepthWriteMask.Zero, DepthComparison = Comparison.LessEqual } );
             DepthOff = new DepthStencilState( device, new DepthStencilStateDescription { IsDepthEnabled = false, DepthWriteMask = DepthWriteMask.Zero } );
@@ -726,6 +733,8 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             var up = new NVector3( view.M12, view.M22, view.M32 );
             var eye = camera.Eye;
             var textures = runtime.File.Main.Textures;
+            var projection = camera.Projection( Width / ( float )Height );
+            DepthPerMetre = camera.Orthographic ? projection.M33 : projection.M43;
 
             // Painter's order: draw priority, then far to near. Unsupported types are counted, not drawn.
             var models = runtime.File.Main.Models;
@@ -760,9 +769,10 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 while( batchEnd < visible.Count && ( batchEnd == batchStart || !firstSpecial && !visible[batchEnd].Special )
                     && SameLayers( visible[batchEnd].Layers, first.Layers ) && visible[batchEnd].Distortion == first.Distortion
                     && visible[batchEnd].Distorted == first.Distorted && visible[batchEnd].SoftRange == first.SoftRange && visible[batchEnd].Mode == first.Mode
-                    && visible[batchEnd].DepthTest == first.DepthTest && visible[batchEnd].DepthWrite == first.DepthWrite && visible[batchEnd].IsBillboard == first.IsBillboard ) {
+                    && visible[batchEnd].DepthTest == first.DepthTest && visible[batchEnd].DepthWrite == first.DepthWrite && visible[batchEnd].Cull == first.Cull && visible[batchEnd].IsBillboard == first.IsBillboard ) {
                     var before = Vertices.Count;
                     AddGeometry( visible[batchEnd], right, up, eye, models, runtime.Scene );
+                    Adjust( visible[batchEnd], before, eye, runtime.Scene );
                     if( Outline.Count > 0 && visible[batchEnd].Node is { } drawn && Outline.Contains( drawn ) ) Collect( drawn, before, viewProj, MaskOf( visible[batchEnd], textures ) );
                     batchEnd++;
                 }
@@ -800,7 +810,14 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                     Ctx.PixelShader.SetShaderResource( 5, null );
                     Ctx.OutputMerger.SetRenderTargets( DepthView, HdrView );
                 }
-                Draw( viewProj, PrimitiveTopology.TriangleList, blend, solid ? DepthReadWrite : first.DepthTest ? DepthRead : DepthOff, flags, first.Layers, bend == null ? default : first.Distorted, first.DepthTest ? first.SoftRange : 0, firstSpecial ? first : null, eye );
+                void Pass( RasterizerState side ) {
+                    Ctx.Rasterizer.State = side;
+                    Draw( viewProj, PrimitiveTopology.TriangleList, blend, solid ? DepthReadWrite : first.DepthTest ? DepthRead : DepthOff, flags, first.Layers, bend == null ? default : first.Distorted, first.DepthTest ? first.SoftRange : 0, firstSpecial ? first : null, eye );
+                }
+                // "Double" shows both sides, the far one first, so that what is seen through does not depend on the order of the faces.
+                if( first.Cull is CullingType.Back or CullingType.Double ) Pass( BackOnly );
+                if( first.Cull is CullingType.Front or CullingType.Double ) Pass( FrontOnly );
+                if( first.Cull == CullingType.None ) Pass( Raster );
                 if( solid ) {
                     Ctx.OutputMerger.SetRenderTargets( DepthReadView, HdrView );
                     Ctx.PixelShader.SetShaderResource( 5, DepthSrv );
@@ -808,7 +825,20 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 count += batchEnd - batchStart;
                 batchStart = batchEnd;
             }
+            Ctx.Rasterizer.State = Raster;
             return count;
+        }
+
+        /// <summary>What applies to every type: the depth offset, and fading out near to or far from the camera (or the caster).</summary>
+        private void Adjust( ParticleState p, int from, NVector3 eye, PreviewScene scene ) {
+            if( p.Lift == 0 && p.Near.Z == 0 && p.Far.Z == 0 ) return;
+            static float Past( NVector4 range, float distance ) => Math.Clamp( ( distance - range.X ) / MathF.Max( 1e-4f, range.Y - range.X ), 0, 1 );
+            NVector3 Base( NVector4 range ) => range.W > 0 && scene != null ? scene.Caster.Position : eye;
+            foreach( ref var v in CollectionsMarshal.AsSpan( Vertices )[from..] ) {
+                v.Lift = p.Lift;
+                if( p.Near.Z > 0 ) v.Color.W *= Past( p.Near, NVector3.Distance( v.Position, Base( p.Near ) ) );
+                if( p.Far.Z > 0 ) v.Color.W *= 1 - Past( p.Far, NVector3.Distance( v.Position, Base( p.Far ) ) );
+            }
         }
 
         /// <summary>Particle types the preview can draw; the rest are listed in the status line.</summary>
@@ -902,6 +932,8 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                     AddModel( p, models, eye );
                     return;
                 case ParticleType.Disc:
+                    AddDisc( p );
+                    return;
                 case ParticleType.DecalRing:
                     AddRing( p );
                     return;
@@ -913,10 +945,12 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 AddWindmill( p, r, u );
                 return;
             }
-            var tl = new Vertex( p.Position - r + u, Uv( p, 0, 0 ), p.Color );
-            var tr = new Vertex( p.Position + r + u, Uv( p, 1, 0 ), p.Color );
-            var bl = new Vertex( p.Position - r - u, Uv( p, 0, 1 ), p.Color );
-            var br = new Vertex( p.Position + r - u, Uv( p, 1, 1 ), p.Color );
+            // The game's decal shader reads its picture with both coordinates from the far side: the top of it is at the front.
+            float from = p.Kind == ParticleType.Decal ? 1 : 0, to = 1 - from;
+            var tl = new Vertex( p.Position - r + u, Uv( p, from, from ), p.Color );
+            var tr = new Vertex( p.Position + r + u, Uv( p, to, from ), p.Color );
+            var bl = new Vertex( p.Position - r - u, Uv( p, from, to ), p.Color );
+            var br = new Vertex( p.Position + r - u, Uv( p, to, to ), p.Color );
             Vertices.Add( tl ); Vertices.Add( tr ); Vertices.Add( bl );
             Vertices.Add( tr ); Vertices.Add( br ); Vertices.Add( bl );
         }
@@ -1003,21 +1037,42 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             Quarter( 0, 0, (1, 1), (0, 1), (1, 0), (0, 0) );
         }
 
-        /// <summary>Flat ring (inner/outer radius, arc) in the particle's plane; u runs around the ring, v from inner to outer.</summary>
-        private void AddRing( ParticleState p ) {
-            var (a, b) = PlaneAxes( p );
-            const int segments = 64;
-            var count = Math.Max( 3, ( int )MathF.Ceiling( segments * p.RingArc / ( MathF.PI * 2 ) ) );
-            for( var i = 0; i < count; i++ ) {
-                float t0 = i / ( float )count, t1 = ( i + 1 ) / ( float )count;
-                float a0 = t0 * p.RingArc, a1 = t1 * p.RingArc;
-                NVector3 Point( float angle, float radius ) => p.Position + ( a * MathF.Cos( angle ) + b * MathF.Sin( angle ) ) * radius;
-                var i0 = new Vertex( Point( a0, p.RingInner ), Uv( p, t0, 0 ), p.Color );
-                var o0 = new Vertex( Point( a0, p.RingOuter ), Uv( p, t0, 1 ), p.Color );
-                var i1 = new Vertex( Point( a1, p.RingInner ), Uv( p, t1, 0 ), p.Color );
-                var o1 = new Vertex( Point( a1, p.RingOuter ), Uv( p, t1, 1 ), p.Color );
+        /// <summary>A band around the particle's axis, its two ends and two edges each with their own radius and height; u runs from the inner edge out, v around (only so do the game's full circles join up).</summary>
+        private void AddDisc( ParticleState p ) {
+            // It lies flat whatever its base axis: the game's own lie on the ground unturned, and those that face the camera are all turned up by 90°.
+            NVector3 a = NVector3.TransformNormal( NVector3.UnitX, p.World ), b = NVector3.TransformNormal( -NVector3.UnitZ, p.World ), axis = NVector3.TransformNormal( NVector3.UnitY, p.World );
+            var count = Math.Clamp( ( int )MathF.Ceiling( 64 * p.RingArc / MathF.Tau ), 3, 512 );
+            NVector4 inner = p.Color * p.ColorBegin, outer = p.Color * p.ColorEnd;
+            Vertex At( float t, bool outside ) {
+                var (sin, cos) = MathF.SinCos( t * p.RingArc );
+                var h = p.RingHeights;
+                var radius = outside ? p.RingOuter + ( p.RingOuterEnd - p.RingOuter ) * t : p.RingInner + ( p.RingInnerEnd - p.RingInner ) * t;
+                var height = outside ? h.Y + ( h.W - h.Y ) * t : h.X + ( h.Z - h.X ) * t;
+                return new( p.Position + ( a * cos + b * sin ) * radius + axis * height, Uv( p, outside ? 1 : 0, t ), outside ? outer : inner );
+            }
+            Vertex i0 = At( 0, false ), o0 = At( 0, true );
+            for( var i = 1; i <= count; i++ ) {
+                Vertex i1 = At( i / ( float )count, false ), o1 = At( i / ( float )count, true );
                 Vertices.Add( i0 ); Vertices.Add( o0 ); Vertices.Add( i1 );
                 Vertices.Add( i1 ); Vertices.Add( o0 ); Vertices.Add( o1 );
+                (i0, o0) = (i1, o1);
+            }
+        }
+
+        /// <summary>A ring on the ground, or a fan of one opening to both sides of its front (+Z); u runs inwards, v around from behind, as in the game's shader.</summary>
+        private void AddRing( ParticleState p ) {
+            NVector3 side = NVector3.TransformNormal( NVector3.UnitX, p.World ), front = NVector3.TransformNormal( NVector3.UnitZ, p.World );
+            var count = Math.Clamp( ( int )MathF.Ceiling( 64 * p.RingArc / MathF.Tau ), 3, 64 );
+            Vertex At( float t, bool outside ) {
+                var angle = ( t - 0.5f ) * p.RingArc;
+                return new( p.Position + ( side * MathF.Sin( angle ) + front * MathF.Cos( angle ) ) * ( outside ? p.RingOuter : p.RingInner ), Uv( p, outside ? 0 : 1, angle / MathF.Tau + 0.5f ), p.Color );
+            }
+            Vertex i0 = At( 0, false ), o0 = At( 0, true );
+            for( var i = 1; i <= count; i++ ) {
+                Vertex i1 = At( i / ( float )count, false ), o1 = At( i / ( float )count, true );
+                Vertices.Add( i0 ); Vertices.Add( o0 ); Vertices.Add( i1 );
+                Vertices.Add( i1 ); Vertices.Add( o0 ); Vertices.Add( o1 );
+                (i0, o0) = (i1, o1);
             }
         }
 
@@ -1028,14 +1083,14 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
         private void AddRibbon( ParticleState p, NVector3 eye ) {
             if( p.Trail != null ) {
                 var scale = ( p.Scale3.X == 0 ? 1 : p.Scale3.X ) * PreviewCalibration.RibbonWidth;
-                AddStrip( p, p.Trail, eye, p.WidthBegin * scale, p.WidthCenter * scale, p.WidthEnd * scale, p.ColorBegin, p.ColorCenter, p.ColorEnd );
+                AddStrip( p, p.Smooth ? Curve( p.Trail ) : p.Trail, eye, p.WidthBegin * scale, p.WidthCenter * scale, p.WidthEnd * scale, p.ColorBegin, p.ColorCenter, p.ColorEnd );
                 return;
             }
             var start = p.Position;
             var lengthScale = p.Kind == ParticleType.Laser ? p.Scale3.Z : p.Scale3.Y;
             var end = p.ConnectTo ?? start + p.Axis * p.Length * ( lengthScale == 0 ? 1 : lengthScale );
             var widthScale = ( p.Scale3.X == 0 ? 1 : p.Scale3.X ) * PreviewCalibration.RibbonWidth;
-            AddStrip( p, start, end, eye, p.WidthBegin * widthScale, p.WidthCenter * widthScale, p.WidthEnd * widthScale, p.ColorBegin, p.ColorCenter, p.ColorEnd, 12 );
+            AddStrip( p, start, end, eye, p.WidthBegin * widthScale, p.WidthCenter * widthScale, p.WidthEnd * widthScale, p.ColorBegin, p.ColorCenter, p.ColorEnd, p.Pieces );
         }
 
         private void AddStrip( ParticleState p, NVector3 start, NVector3 end, NVector3 eye, float w0, float w1, float w2, NVector4 c0, NVector4 c1, NVector4 c2, int segments ) {
@@ -1047,25 +1102,45 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             AddStrip( p, StripScratch, eye, w0, w1, w2, c0, c1, c2 );
         }
 
+        /// <summary>A smooth curve through the points, four pieces between each two.</summary>
+        private List<NVector3> Curve( List<NVector3> points ) {
+            StripScratch.Clear();
+            for( var i = 0; i + 1 < points.Count; i++ ) {
+                NVector3 a = points[Math.Max( i - 1, 0 )], b = points[i], c = points[i + 1], d = points[Math.Min( i + 2, points.Count - 1 )];
+                for( var k = 0; k < 4; k++ ) {
+                    var t = k / 4f;
+                    StripScratch.Add( 0.5f * ( 2 * b + ( c - a ) * t + ( 2 * a - 5 * b + 4 * c - d ) * t * t + ( 3 * b - a - 3 * c + d ) * t * t * t ) );
+                }
+            }
+            if( points.Count > 0 ) StripScratch.Add( points[^1] );
+            return StripScratch;
+        }
+
         private void AddStrip( ParticleState p, List<NVector3> points, NVector3 eye, float w0, float w1, float w2, NVector4 c0, NVector4 c1, NVector4 c2 ) {
             var segments = points.Count - 1;
-            Vertex? prevA = null, prevB = null;
+            Vertex? prevA = null, prevB = null, prevM = null;
+            void Band( Vertex a0, Vertex b0, Vertex a1, Vertex b1 ) {
+                Vertices.Add( a0 ); Vertices.Add( b0 ); Vertices.Add( a1 );
+                Vertices.Add( a1 ); Vertices.Add( b0 ); Vertices.Add( b1 );
+            }
             for( var i = 0; i <= segments; i++ ) {
                 var t = i / ( float )segments;
                 var point = points[i];
                 var dir = points[Math.Min( i + 1, segments )] - points[Math.Max( i - 1, 0 )];
-                var width = t < 0.5f ? w0 + ( w1 - w0 ) * t * 2 : w1 + ( w2 - w1 ) * ( t * 2 - 1 );
-                var color = ( t < 0.5f ? NVector4.Lerp( c0, c1, t * 2 ) : NVector4.Lerp( c1, c2, t * 2 - 1 ) ) * p.Color;
+                var (first, by) = t < p.CenterAt ? (true, t / p.CenterAt) : (false, ( t - p.CenterAt ) / ( 1 - p.CenterAt ));
+                var width = first ? w0 + ( w1 - w0 ) * by : w1 + ( w2 - w1 ) * by;
+                var color = ( first ? NVector4.Lerp( c0, c1, by ) : NVector4.Lerp( c1, c2, by ) ) * p.Color;
+                var edge = p.Edged ? ( first ? NVector4.Lerp( p.EdgeBegin, p.EdgeCenter, by ) : NVector4.Lerp( p.EdgeCenter, p.EdgeEnd, by ) ) * p.Color : color;
                 var side = NVector3.Cross( dir, eye - point );
                 side = side.LengthSquared() < 1e-10f ? NVector3.UnitX : NVector3.Normalize( side );
-                var a = new Vertex( point - side * width * 0.5f, Uv( p, t, 0 ), color );
-                var b = new Vertex( point + side * width * 0.5f, Uv( p, t, 1 ), color );
+                var a = new Vertex( point - side * width * 0.5f, Uv( p, t, 0 ), edge );
+                var b = new Vertex( point + side * width * 0.5f, Uv( p, t, 1 ), edge );
+                var m = p.Edged ? new Vertex( point, Uv( p, t, 0.5f ), color ) : default;
                 if( prevA is { } pa && prevB is { } pb ) {
-                    Vertices.Add( pa ); Vertices.Add( pb ); Vertices.Add( a );
-                    Vertices.Add( a ); Vertices.Add( pb ); Vertices.Add( b );
+                    if( p.Edged ) { Band( pa, prevM.Value, a, m ); Band( prevM.Value, pb, m, b ); }
+                    else Band( pa, pb, a, b );
                 }
-                prevA = a;
-                prevB = b;
+                (prevA, prevB, prevM) = (a, b, m);
             }
         }
 
@@ -1082,9 +1157,41 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             }
         }
 
-        /// <summary>ModelSkin / Dissolve act on the character's own mesh; the preview draws them as a glow on the caster's bones.</summary>
+        /// <summary>
+        /// ModelSkin covers the character's own mesh, posed as it is drawn and a hair's breadth off it. Dissolve, and a character without
+        /// a mesh, show as a glow on the caster's bones.
+        /// </summary>
         private void AddSkin( ParticleState p, NVector3 eye, PreviewScene scene ) {
             if( scene == null ) return;
+            if( p.Kind == ParticleType.ModelSkin && scene.Caster.Model is { Triangles.Count: > 0 } model && scene.Caster.Pose != null && model.Skin.Count == model.Triangles.Count ) {
+                var actor = scene.Caster;
+                var bones = model.SkinMatrices( actor.Pose, weapons: false );
+                var placed = NMatrix.CreateFromQuaternion( actor.Rotation ) * NMatrix.CreateTranslation( actor.Position );
+                for( var i = 0; i < bones.Length; i++ ) bones[i] *= placed;
+                var start = Vertices.Count;
+                CollectionsMarshal.SetCount( Vertices, start + model.Triangles.Count );
+                // Each corner is independent of the others.
+                System.Threading.Tasks.Parallel.For( 0, model.Triangles.Count, i => {
+                    var (position, normal) = model.Triangles[i];
+                    NVector3 at = default, outward = default;
+                    var total = 0f;
+                    foreach( var (bone, weight) in model.Skin[i] ) {
+                        at += NVector3.Transform( position, bones[bone] ) * weight;
+                        outward += NVector3.TransformNormal( normal, bones[bone] ) * weight;
+                        total += weight;
+                    }
+                    if( total > 0 ) at /= total;
+                    outward = outward.LengthSquared() > 1e-10f ? NVector3.Normalize( outward ) : NVector3.UnitY;
+                    at += outward * 0.003f;
+                    var facing = MathF.Abs( NVector3.Dot( outward, NVector3.Normalize( eye - at ) ) );
+                    var colour = NVector4.Lerp( p.ColorBegin, p.ColorEnd, MathF.Pow( MathF.Max( facing, 1e-5f ), p.FresnelPower ) );
+                    var uv = model.Uvs.Count == model.Triangles.Count ? model.Uvs[i] - new NVector2( 0.5f ) : default;
+                    var uvs = new Uvs();
+                    for( var k = 0; k < 4; k++ ) if( p.Layers[k].On ) uvs[k] = p.UvSets[k].Apply( uv );
+                    CollectionsMarshal.AsSpan( Vertices )[start + i] = new Vertex( at, uvs, p.Color * colour );
+                } );
+                return;
+            }
             var color = p.ColorBegin;
             foreach( var (from, to) in ActorRig.Segments ) {
                 AddStrip( p, scene.Caster.Bone( from ), scene.Caster.Bone( to ), eye, 0.16f, 0.16f, 0.16f, color, color, color, 1 );
@@ -1181,6 +1288,11 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             var indexes = model.Indexes.Indexes;
             if( vertices.Count == 0 || indexes.Count == 0 ) return;
 
+            // Morphing: every vertex on its way to the same vertex of the next shape
+            var shape = p.MorphIndex >= 0 && p.MorphIndex < models.Count && p.MorphBy > 0 ? models[p.MorphIndex].Vertexes.Vertexes : null;
+            if( shape?.Count != vertices.Count ) shape = null;
+            var by = p.MorphBy;
+
             var world = p.World;
             var tint = p.Color;
             var special = p.Special;
@@ -1199,10 +1311,19 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             if( ModelScratch.Length < vertices.Count ) ModelScratch = new Vertex[vertices.Count * 2];
             for( var i = 0; i < vertices.Count; i++ ) {
                 var v = vertices[i];
-                var position = NVector3.Transform( new NVector3( v.Position.X, v.Position.Y, v.Position.Z ), world );
+                var place = new NVector3( v.Position.X, v.Position.Y, v.Position.Z );
+                var outward = new NVector3( v.Normal[0], v.Normal[1], v.Normal[2] );
+                var along = new NVector3( v.Tangent[0], v.Tangent[1], v.Tangent[2] );
+                if( shape != null ) {
+                    var to = shape[i];
+                    place = NVector3.Lerp( place, new NVector3( to.Position.X, to.Position.Y, to.Position.Z ), by );
+                    outward = NVector3.Lerp( outward, new NVector3( to.Normal[0], to.Normal[1], to.Normal[2] ), by );
+                    along = NVector3.Lerp( along, new NVector3( to.Tangent[0], to.Tangent[1], to.Tangent[2] ), by );
+                }
+                var position = NVector3.Transform( place, world );
                 var color = new NVector4( v.Color[0] * inv255, v.Color[1] * inv255, v.Color[2] * inv255, v.Color[3] * inv255 );
                 if( doFresnel ) {
-                    var normal = NVector3.TransformNormal( new NVector3( v.Normal[0], v.Normal[1], v.Normal[2] ), world );
+                    var normal = NVector3.TransformNormal( outward, world );
                     var axis = p.Fresnel == FresnelType.Camera ? eye - position : p.FresnelAxis;
                     var facing = MathF.Abs( NVector3.Dot( normal, axis ) ) / MathF.Max( 1e-6f, normal.Length() * axis.Length() );
                     color *= NVector4.Lerp( p.ColorBegin, p.ColorEnd, MathF.Pow( MathF.Max( facing, 1e-5f ), p.FresnelPower ) );
@@ -1215,8 +1336,8 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 if( on4 ) uvs.Distortion = uvSets[4].Apply( uvIdx[4] switch { 0 => v.Uv1, 1 => v.Uv2, 2 => v.Uv3, _ => v.Uv4 } );
                 var vertex = new Vertex( position, uvs, tint * color );
                 if( special ) {
-                    vertex.Normal = NVector3.TransformNormal( new NVector3( v.Normal[0], v.Normal[1], v.Normal[2] ), world );
-                    vertex.Tangent = NVector3.TransformNormal( new NVector3( v.Tangent[0], v.Tangent[1], v.Tangent[2] ), world );
+                    vertex.Normal = NVector3.TransformNormal( outward, world );
+                    vertex.Tangent = NVector3.TransformNormal( along, world );
                     vertex.NormalUv = uvSets[5].Apply( uvIdx[5] switch { 0 => v.Uv1, 1 => v.Uv2, 2 => v.Uv3, _ => v.Uv4 } );
                 }
                 ModelScratch[i] = vertex;
@@ -1283,6 +1404,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             var constants = new Constants { ViewProjection = viewProj, Flags = flags, Distorted = distorted, Soft = new( soft, Width, Height, 0 ) };
             if( soft > 0 || special != null ) NMatrix.Invert( viewProj, out constants.Unproject );
             constants.Surface.Z = -1;
+            constants.Bias.X = DepthPerMetre;
             if( special is { } p ) {
                 float By( int i ) => p.UvSets[i].ByPixel ? 1 : 0;
                 NVector4 Move( int i ) => new( p.UvSets[i].Scale, p.UvSets[i].Scroll.X, p.UvSets[i].Scroll.Y );
@@ -1358,7 +1480,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             Opaque.Dispose();
             White?.Dispose();
             DepthReadWrite.Dispose(); DepthRead.Dispose(); DepthOff.Dispose();
-            Raster.Dispose(); foreach( var sampler in Samplers ) sampler.Dispose(); ResolveVs.Dispose(); ResolvePs.Dispose(); CharacterVs.Dispose(); CharacterPs.Dispose(); CharacterLayout.Dispose(); BoneView?.Dispose(); BoneBuffer?.Dispose(); foreach( var mesh in Meshes.Values ) mesh.Dispose(); ConstantBuffer.Dispose(); LightBuffer.Dispose(); BlurBuffer.Dispose(); VertexBuffer?.Dispose();
+            Raster.Dispose(); FrontOnly.Dispose(); BackOnly.Dispose(); foreach( var sampler in Samplers ) sampler.Dispose(); ResolveVs.Dispose(); ResolvePs.Dispose(); CharacterVs.Dispose(); CharacterPs.Dispose(); CharacterLayout.Dispose(); BoneView?.Dispose(); BoneBuffer?.Dispose(); foreach( var mesh in Meshes.Values ) mesh.Dispose(); ConstantBuffer.Dispose(); LightBuffer.Dispose(); BlurBuffer.Dispose(); VertexBuffer?.Dispose();
             DepthSrv?.Dispose(); DepthReadView?.Dispose(); BehindSrv?.Dispose(); BehindTexture?.Dispose(); Cubes.Dispose();
             Layout.Dispose(); Vs.Dispose(); Ps.Dispose();
             HdrSrv?.Dispose(); HdrView?.Dispose(); HdrTexture?.Dispose(); ColorSrv?.Dispose(); ColorView?.Dispose(); ColorTexture?.Dispose(); DepthView?.Dispose(); DepthTexture?.Dispose();

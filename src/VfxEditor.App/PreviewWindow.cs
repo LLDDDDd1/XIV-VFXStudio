@@ -557,7 +557,6 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             ImGui.SetNextItemWidth( 220 * ImGuiHelpers.GlobalScale );
             Gui.SliderFloat( "光带宽度系数¦ribbon width", ref PreviewCalibration.RibbonWidth, 0.01f, 2f, "%.3f" );
             ImGui.SetNextItemWidth( 220 * ImGuiHelpers.GlobalScale );
-            Gui.SliderFloat( "贴花圆环半径系数¦decal ring radius", ref PreviewCalibration.DecalRingRadius, 0.1f, 2f, "%.2f" );
             ImGui.SetNextItemWidth( 220 * ImGuiHelpers.GlobalScale );
             Gui.SliderFloat( "平面尺寸系数¦plane size", ref PreviewCalibration.PlaneSize, 0.1f, 2f, "%.2f" );
             if( Gui.Button( "恢复默认¦Reset" ) ) { PreviewCalibration.Reset(); }

@@ -6,14 +6,11 @@ namespace VfxEditor.Standalone.Preview {
     public static class PreviewCalibration {
         /// <summary>Line / Laser / Polyline width units -> metres.</summary>
         public static float RibbonWidth = 0.25f;
-        /// <summary>DecalRing outer radius as a fraction of its scale.</summary>
-        public static float DecalRingRadius = 0.5f;
         /// <summary>Quad / Windmill / Decal / Polygon size as a fraction of their scale.</summary>
         public static float PlaneSize = 1f;
 
         public static void Reset() {
             RibbonWidth = 0.25f;
-            DecalRingRadius = 0.5f;
             PlaneSize = 1f;
         }
     }

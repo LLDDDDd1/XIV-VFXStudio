@@ -24,6 +24,8 @@ namespace VfxEditor.Standalone.Core {
         private static readonly Dictionary<string, string> Made = new( StringComparer.OrdinalIgnoreCase );
         public static void AddMade( string gamePath, string local ) => Made[gamePath] = local;
         public static IEnumerable<string> GamePaths => Files.Keys;
+        /// <summary>The local files standing in for game files right now (a character file's, the baked colour textures).</summary>
+        public static IEnumerable<string> LocalFiles => Files.Values.Concat( Made.Values );
 
         public static void Set( IReadOnlyDictionary<string, string> files, string source ) {
             var before = Files.Keys.ToList();

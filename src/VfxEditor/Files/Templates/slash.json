@@ -1,0 +1,432 @@
+{
+ "format": "ffxiv-vfx-spec",
+ "version": 1,
+ "name": "slash",
+ "template": {
+  "order": 1,
+  "title": "刀光¦Slash",
+  "help": "角色身前横扫一刀：刀刃亮边、碎裂的余光和火星¦A wide cut in front of the character: a bright edge, light that breaks up behind it, and sparks",
+  "use": "挥砍类技能¦Weapon skills",
+  "group": "attack",
+  "main": [
+   0.25,
+   0.6,
+   1.0
+  ],
+  "accent": [
+   0.75,
+   0.45,
+   1.0
+  ]
+ },
+ "elements": [
+  {
+   "name": "柔光 glow",
+   "model": "parts/slash.glb",
+   "texture": "parts/soft.png",
+   "start": 0,
+   "end": 18,
+   "blend": "Add",
+   "color": "main",
+   "brightness": 0.9,
+   "scale": [
+    2.55,
+    2.55,
+    2.55
+   ],
+   "rotation": [
+    {
+     "time": 0,
+     "value": [
+      76,
+      0,
+      -95
+     ]
+    },
+    {
+     "time": 2,
+     "value": [
+      76,
+      0,
+      -15
+     ]
+    },
+    {
+     "time": 4,
+     "value": [
+      76,
+      0,
+      38
+     ]
+    },
+    {
+     "time": 7,
+     "value": [
+      76,
+      0,
+      62
+     ]
+    },
+    {
+     "time": 16,
+     "value": [
+      76,
+      0,
+      74
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 1,
+     "value": 1
+    },
+    {
+     "time": 7,
+     "value": 1
+    },
+    {
+     "time": 16,
+     "value": 0
+    }
+   ],
+   "priority": 3,
+   "position": [
+    0,
+    1.05,
+    0.1
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": true
+   }
+  },
+  {
+   "name": "余光 echo",
+   "model": "parts/slash.glb",
+   "texture": "parts/slash.png",
+   "start": 2,
+   "end": 20,
+   "blend": "Add",
+   "color": "accent",
+   "brightness": 1.1,
+   "scale": [
+    2.2,
+    2.2,
+    2.2
+   ],
+   "rotation": [
+    {
+     "time": 0,
+     "value": [
+      70,
+      0,
+      -109
+     ]
+    },
+    {
+     "time": 2,
+     "value": [
+      70,
+      0,
+      -29
+     ]
+    },
+    {
+     "time": 4,
+     "value": [
+      70,
+      0,
+      24
+     ]
+    },
+    {
+     "time": 7,
+     "value": [
+      70,
+      0,
+      48
+     ]
+    },
+    {
+     "time": 16,
+     "value": [
+      70,
+      0,
+      60
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 1,
+     "value": 1
+    },
+    {
+     "time": 7,
+     "value": 1
+    },
+    {
+     "time": 16,
+     "value": 0
+    }
+   ],
+   "mask": "parts/cracks.png",
+   "maskScroll": [
+    0.6,
+    0.2
+   ],
+   "priority": 4,
+   "position": [
+    0,
+    1.05,
+    0.1
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": true
+   }
+  },
+  {
+   "name": "刀光 blade",
+   "model": "parts/slash.glb",
+   "texture": "parts/slash.png",
+   "start": 0,
+   "end": 17,
+   "blend": "Add",
+   "color": "main",
+   "brightness": 2.0,
+   "scale": [
+    2.4,
+    2.4,
+    2.4
+   ],
+   "rotation": [
+    {
+     "time": 0,
+     "value": [
+      76,
+      0,
+      -95
+     ]
+    },
+    {
+     "time": 2,
+     "value": [
+      76,
+      0,
+      -15
+     ]
+    },
+    {
+     "time": 4,
+     "value": [
+      76,
+      0,
+      38
+     ]
+    },
+    {
+     "time": 7,
+     "value": [
+      76,
+      0,
+      62
+     ]
+    },
+    {
+     "time": 16,
+     "value": [
+      76,
+      0,
+      74
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 1,
+     "value": 1
+    },
+    {
+     "time": 6,
+     "value": 1
+    },
+    {
+     "time": 15,
+     "value": 0
+    }
+   ],
+   "mask": "parts/cracks.png",
+   "maskScroll": [
+    0.8,
+    0
+   ],
+   "priority": 5,
+   "position": [
+    0,
+    1.05,
+    0.1
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": true
+   }
+  },
+  {
+   "name": "刀刃 edge",
+   "model": "parts/slash_edge.glb",
+   "texture": "parts/slash.png",
+   "start": 0,
+   "end": 11,
+   "blend": "Add",
+   "color": "main-light",
+   "brightness": 2.4,
+   "scale": [
+    2.42,
+    2.42,
+    2.42
+   ],
+   "rotation": [
+    {
+     "time": 0,
+     "value": [
+      76,
+      0,
+      -93
+     ]
+    },
+    {
+     "time": 2,
+     "value": [
+      76,
+      0,
+      -13
+     ]
+    },
+    {
+     "time": 4,
+     "value": [
+      76,
+      0,
+      40
+     ]
+    },
+    {
+     "time": 7,
+     "value": [
+      76,
+      0,
+      64
+     ]
+    },
+    {
+     "time": 16,
+     "value": [
+      76,
+      0,
+      76
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 1,
+     "value": 1
+    },
+    {
+     "time": 4,
+     "value": 1
+    },
+    {
+     "time": 10,
+     "value": 0
+    }
+   ],
+   "priority": 6,
+   "position": [
+    0,
+    1.05,
+    0.1
+   ],
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": true
+   }
+  },
+  {
+   "name": "火星 sparks",
+   "model": "parts/quad.glb",
+   "texture": "parts/glow.png",
+   "start": 1,
+   "end": 24,
+   "blend": "Add",
+   "color": "accent-light",
+   "brightness": 2.0,
+   "count": 22,
+   "emitFrom": "parts/from_cut.glb",
+   "speed": 0.06,
+   "life": 20,
+   "position": [
+    0,
+    1.05,
+    0.1
+   ],
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.055,
+      0.055,
+      0.055
+     ]
+    },
+    {
+     "time": 20,
+     "value": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 20,
+     "value": 0
+    }
+   ],
+   "priority": 7,
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": true
+   }
+  }
+ ]
+}

@@ -286,6 +286,8 @@ namespace VfxEditor.Formats.ShpkFormat {
         public override void Draw() {
             ImGui.Separator();
             ImGui.TextDisabled( UiText.Text( $"Version: 0x{Version:X4} DirectX: {DxVersion}" ) );
+            // The preview draws with its own shaders: what changes here only shows in the game
+            ImGui.TextWrapped( Standalone.Gui.T( "着色器包的改动只在游戏里生效（通过 Penumbra），预览用的是自己的着色器，看不出变化。着色器页显示的是汇编指令，不是 HLSL 源码；替换时可以选 .hlsl（会自动编译）或编译好的文件。¦Changes to a shader package only show in the game (through Penumbra): the preview draws with its own shaders. The shader pages show assembly, not HLSL source; Replace takes a .hlsl (compiled for you) or a compiled file." ) );
 
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;

@@ -68,5 +68,20 @@ ATEX next to the file or a game path. `blend` is any of the game's draw modes. `
 `mask` is a second texture that thins the first (its alpha counts); it reads the mesh's second UVs and `maskScroll` moves it. With `"bind": { "to": "caster", "point": 33, "travel": 9 }`
 the element flies from the caster's point to the middle of the target in that many frames, whatever the distance. `priority` decides what is drawn over what (0 to 15, higher is later, 2 without it), `life` is how long each copy lasts when that is not the whole element.
 `sound` (a game .scd, with `soundNumber`) plays when the element starts; replacing a skill's effect silences the skill unless its sound is taken over.
-`count` and `interval` repeat the element; with `emitFrom` (a mesh) the copies appear at its vertices and leave at `speed` metres per frame.
+`count` and `interval` repeat the element; with `emitFrom` (a mesh) the copies appear at its vertices and leave at `speed` metres per frame (`emitScale` moves those places apart).
+`solid` (true) makes a `Blend` element hide what is behind it and keeps it from fading out next to the body or the ground.
+`morph` turns the mesh into other shapes of itself: `"morph": { "shapes": ["b.glb", "c.glb"], "curve": [{ "time": 0, "value": 0 }, { "time": 15, "value": 2 }], "loop": false }`.
+The curve's value is a place in the list (0 the `model`, 1 the first shape, 1.5 half way to the second). Every shape needs the same vertices and
+faces in the same order; one or two shapes besides the model, as the game's own effects never have more.
+`skin` covers the character's own body instead of a mesh: `"skin": { "edge": [5, 5, 6], "middle": [1, 1, 1], "power": 0.4, "texture": "coat.png", "tile": 2, "amount": [keys 0..1] }`.
+
 `look` (`"vfx/….avfx#3"`) takes the material of a game effect's particle instead of `texture`; with `"proxy": true` the whole particle, so `model` is not needed. `vfx spec <effect.avfx> --out x.json` writes this format.
+
+### Templates
+
+The editor's effect templates (`src/VfxEditor/Files/Templates/*.json`) are descriptions like these with two additions. A `template` block gives
+`order`, `title`, `help`, `use` (texts as `中文¦English`), `group` (`attack`, `support` or `mood`) and the default colours `main` and `accent`. And a `color` may be a name: `main`, `accent`
+or `white`, each also with `-light` or `-dark`, which the chosen colours are put in for. A `.png` of the same name is the picture in the list. A
+new `.json` in that folder is a new template. Those that come with the editor are drawn by `make.py` and `more.py` in `tools/effect-templates`, their pictures by `pictures.py`.
+From the command line: `vfx template` lists them, `vfx template slash --main #40ff80 --size 1.5 --length 2 --out x.pmp` makes one; over MCP
+`vfx_list_templates` and `vfx_make_template`.

@@ -261,6 +261,10 @@ Third-Party Attribution:
             ImGui.PushStyleColor( ImGuiCol.ButtonHovered, new Vector4( 0.22f, 0.22f, 0.24f, 1f ) );
             ImGui.PushStyleColor( ImGuiCol.ButtonActive, new Vector4( 0.25f, 0.25f, 0.28f, 1f ) );
 
+            if( ImGui.Button( $"{FontAwesomeIcon.Magic.ToIconString()}  {Gui.T( "从特效模板开始…¦Start From a Template…" )}##StartTemplate", new Vector2( innerW, btnH ) ) ) ui.OpenTemplates();
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "刀光、法阵、落雷、护盾、火焰、羽翼等现成效果：选好颜色和大小直接生成¦Slashes, circles, lightning, shields, flames, wings and more: choose colours and size" );
+
+            ImGui.Dummy( new Vector2( 0, 3 * scale ) );
             if( ImGui.Button( $"{FontAwesomeIcon.FolderOpen.ToIconString()}  {Gui.T( "打开本地文件或工程…¦Open Local File or Project…" )}##StartOpenLocal", new Vector2( innerW, btnH ) ) ) {
                 if( ui.OpenLocalFileDialog() ) Dismiss();
             }
@@ -290,7 +294,7 @@ Third-Party Attribution:
         // ===== Card 2: Quick Blank Files (2x4 grid, matching Figma) =====
         if( ImGui.BeginChild( "##CardBlank", new Vector2( width, 0 ), ImGuiChildFlags.Borders | ImGuiChildFlags.AutoResizeY, ImGuiWindowFlags.NoScrollbar ) ) {
             ImGui.PushStyleColor( ImGuiCol.Text, new Vector4( 0.90f, 0.90f, 0.92f, 1f ) );
-            Gui.TextUnformatted( "一键新建空白文件（支持单独导出）¦Quick Blank File (Exportable)" );
+            Gui.TextUnformatted( "一键新建文件（支持单独导出）¦Quick New File (Exportable)" );
             ImGui.PopStyleColor();
             ImGui.Dummy( new Vector2( 0, 6 * scale ) );
 
@@ -323,9 +327,11 @@ Third-Party Attribution:
                 draw.AddRect( pos, pos + new Vector2( cellW, cellH ), border, 5 * scale );
                 var dotS = 7 * scale;
                 draw.AddRectFilled( pos + new Vector2( 10 * scale, ( cellH - dotS ) * 0.5f ), pos + new Vector2( 10 * scale + dotS, ( cellH + dotS ) * 0.5f ), dot, 2 * scale );
-                draw.AddText( pos + new Vector2( 24 * scale, ( cellH - ImGui.GetTextLineHeight() ) * 0.5f ), hovered ? 0xFFFFFFFFu : 0xFFDADADCu, Gui.T( label ) );
-                if( hovered ) Gui.SetTooltip( $"新建空白 .{ext} 文件并在对应工作区打开（可单独导出）¦Create a blank .{ext} file in its workspace (exportable standalone)" );
-                if( clicked ) {
+                var textColor = !global::VfxEditor.Standalone.Core.BlankFiles.Available( ext ) ? 0xFF6E6E72u : hovered ? 0xFFFFFFFFu : 0xFFDADADCu;
+                draw.AddText( pos + new Vector2( 24 * scale, ( cellH - ImGui.GetTextLineHeight() ) * 0.5f ), textColor, Gui.T( label ) );
+                var available = global::VfxEditor.Standalone.Core.BlankFiles.Available( ext );
+                if( hovered ) Gui.SetTooltip( global::VfxEditor.Standalone.Core.BlankFiles.NewTooltip( ext ) );
+                if( clicked && available ) {
                     ui.UseWorkspace( ws );
                     ui.CreateBlankByExtension( ext );
                     Dismiss();

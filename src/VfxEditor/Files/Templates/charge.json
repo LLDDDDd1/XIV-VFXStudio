@@ -1,0 +1,571 @@
+{
+ "format": "ffxiv-vfx-spec",
+ "version": 1,
+ "name": "charge",
+ "template": {
+  "order": 10,
+  "title": "蓄力聚气¦Charge up",
+  "help": "光点和光环从四周往胸口收拢，光核越来越亮，最后爆开¦Motes and rings are drawn in from all round, the core grows brighter and then bursts",
+  "use": "蓄力、大招前摇¦Charging, before a big skill",
+  "group": "support",
+  "main": [
+   1.0,
+   0.45,
+   0.3
+  ],
+  "accent": [
+   1.0,
+   0.8,
+   0.4
+  ]
+ },
+ "elements": [
+  {
+   "name": "聚拢光点 motes",
+   "model": "parts/quad.glb",
+   "texture": "parts/glow.png",
+   "start": 0,
+   "end": 82,
+   "blend": "Add",
+   "color": "accent-light",
+   "brightness": 2.2,
+   "count": 2,
+   "interval": 2,
+   "emitFrom": "parts/from_around.glb",
+   "speed": 0.055,
+   "life": 22,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "time": 6,
+     "value": [
+      0.055,
+      0.055,
+      0.055
+     ]
+    },
+    {
+     "time": 22,
+     "value": [
+      0.02,
+      0.02,
+      0.02
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 5,
+     "value": 1
+    },
+    {
+     "time": 19,
+     "value": 1
+    },
+    {
+     "time": 22,
+     "value": 0
+    }
+   ],
+   "priority": 8,
+   "position": [
+    0,
+    1.1,
+    0
+   ],
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": true
+   }
+  },
+  {
+   "name": "收拢光环 closing rings",
+   "model": "parts/quad.glb",
+   "texture": "parts/wave.png",
+   "start": 0,
+   "end": 76,
+   "blend": "Add",
+   "color": "main",
+   "brightness": 1.0,
+   "count": 1,
+   "interval": 15,
+   "life": 20,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      1.7,
+      1.7,
+      1.7
+     ]
+    },
+    {
+     "time": 20,
+     "value": [
+      0.15,
+      0.15,
+      0.15
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 8,
+     "value": 0.8
+    },
+    {
+     "time": 17,
+     "value": 1
+    },
+    {
+     "time": 20,
+     "value": 0
+    }
+   ],
+   "priority": 5,
+   "position": [
+    0,
+    1.1,
+    0
+   ],
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": true
+   }
+  },
+  {
+   "name": "旋涡 swirl",
+   "model": "parts/quad.glb",
+   "texture": "parts/swirl.png",
+   "start": 0,
+   "end": 90,
+   "blend": "Add",
+   "color": "main",
+   "brightness": 1.1,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      1.4,
+      1.4,
+      1.4
+     ]
+    },
+    {
+     "time": 82,
+     "value": [
+      0.95,
+      0.95,
+      0.95
+     ]
+    },
+    {
+     "time": 90,
+     "value": [
+      0.1,
+      0.1,
+      0.1
+     ]
+    }
+   ],
+   "rotation": [
+    {
+     "time": 0,
+     "value": [
+      0,
+      0,
+      0
+     ]
+    },
+    {
+     "time": 90,
+     "value": [
+      0,
+      0,
+      -900
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 20,
+     "value": 0.8
+    },
+    {
+     "time": 82,
+     "value": 1
+    },
+    {
+     "time": 90,
+     "value": 0
+    }
+   ],
+   "priority": 4,
+   "position": [
+    0,
+    1.1,
+    0
+   ],
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": true
+   }
+  },
+  {
+   "name": "光核 core",
+   "model": "parts/quad.glb",
+   "texture": "parts/glow.png",
+   "start": 0,
+   "end": 90,
+   "blend": "Add",
+   "color": "main-light",
+   "brightness": 2.0,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.05,
+      0.05,
+      0.05
+     ]
+    },
+    {
+     "time": 80,
+     "value": [
+      0.55,
+      0.55,
+      0.55
+     ]
+    },
+    {
+     "time": 87,
+     "value": [
+      0.25,
+      0.25,
+      0.25
+     ]
+    },
+    {
+     "time": 90,
+     "value": [
+      0.9,
+      0.9,
+      0.9
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 10,
+     "value": 1
+    },
+    {
+     "time": 90,
+     "value": 1
+    }
+   ],
+   "priority": 7,
+   "position": [
+    0,
+    1.1,
+    0
+   ],
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": true
+   }
+  },
+  {
+   "name": "地面旋涡 ground swirl",
+   "model": "parts/quad.glb",
+   "texture": "parts/swirl.png",
+   "start": 0,
+   "end": 90,
+   "blend": "Add",
+   "color": "accent",
+   "brightness": 0.9,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.6,
+      0.6,
+      0.6
+     ]
+    },
+    {
+     "time": 20,
+     "value": [
+      1.7,
+      1.7,
+      1.7
+     ]
+    },
+    {
+     "time": 90,
+     "value": [
+      1.4,
+      1.4,
+      1.4
+     ]
+    }
+   ],
+   "rotation": [
+    {
+     "time": 0,
+     "value": [
+      90,
+      0,
+      0
+     ]
+    },
+    {
+     "time": 90,
+     "value": [
+      90,
+      0,
+      -420
+     ]
+    }
+   ],
+   "position": [
+    0,
+    0.03,
+    0
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 15,
+     "value": 0.8
+    },
+    {
+     "time": 80,
+     "value": 1
+    },
+    {
+     "time": 90,
+     "value": 0
+    }
+   ],
+   "priority": 3,
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": true
+   }
+  },
+  {
+   "name": "爆发星芒 burst",
+   "model": "parts/quad.glb",
+   "texture": "parts/star.png",
+   "start": 90,
+   "end": 104,
+   "blend": "Add",
+   "color": "accent-light",
+   "brightness": 2.2,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.6,
+      0.6,
+      0.6
+     ]
+    },
+    {
+     "time": 3,
+     "value": [
+      2.4,
+      2.4,
+      2.4
+     ]
+    },
+    {
+     "time": 14,
+     "value": [
+      1.5,
+      1.5,
+      1.5
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 4,
+     "value": 1
+    },
+    {
+     "time": 14,
+     "value": 0
+    }
+   ],
+   "priority": 9,
+   "position": [
+    0,
+    1.1,
+    0
+   ],
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": true
+   }
+  },
+  {
+   "name": "爆发光环 burst ring",
+   "model": "parts/quad.glb",
+   "texture": "parts/wave.png",
+   "start": 90,
+   "end": 110,
+   "blend": "Add",
+   "color": "main",
+   "brightness": 1.7,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.3,
+      0.3,
+      0.3
+     ]
+    },
+    {
+     "time": 6,
+     "value": [
+      2.2,
+      2.2,
+      2.2
+     ]
+    },
+    {
+     "time": 20,
+     "value": [
+      3.0,
+      3.0,
+      3.0
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 6,
+     "value": 0.8
+    },
+    {
+     "time": 20,
+     "value": 0
+    }
+   ],
+   "priority": 6,
+   "position": [
+    0,
+    1.1,
+    0
+   ],
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": true
+   }
+  },
+  {
+   "name": "爆发火星 burst sparks",
+   "model": "parts/quad.glb",
+   "texture": "parts/glow.png",
+   "start": 90,
+   "end": 116,
+   "blend": "Add",
+   "color": "accent-light",
+   "brightness": 2.4,
+   "count": 26,
+   "emitFrom": "parts/from_ball.glb",
+   "speed": 0.1,
+   "life": 24,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.07,
+      0.07,
+      0.07
+     ]
+    },
+    {
+     "time": 24,
+     "value": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 24,
+     "value": 0
+    }
+   ],
+   "priority": 9,
+   "position": [
+    0,
+    1.1,
+    0
+   ],
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "caster",
+    "point": 0,
+    "follow": true
+   }
+  }
+ ]
+}

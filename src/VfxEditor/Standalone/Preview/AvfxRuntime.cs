@@ -59,13 +59,26 @@ namespace VfxEditor.Standalone.Preview {
         public Quaternion Orientation = Quaternion.Identity; // particle rotation (+ emitter rotation)
         public RotationDirectionBase Base;                   // plane normal axis for Quad/Windmill/Disc, or a billboard mode
         public int ModelIndex = -1;                          // Model particles: index into Main.Models
-        public float RingInner, RingOuter = 1, RingArc = MathF.PI * 2; // Disc / DecalRing
+        public int MorphIndex = -1;                          // the shape it is turning into, and how far it is (0..1)
+        public float MorphBy;
+        public float RingInner, RingOuter = 1, RingArc = MathF.PI * 2; // DecalRing, and Disc at the start of its arc
+        public float RingInnerEnd, RingOuterEnd = 1;                   // Disc at the end of its arc
+        public Vector4 RingHeights;                                    // Disc: along its axis, inner and outer at the start, inner and outer at the end
         public float Length = 1, WidthBegin, WidthCenter, WidthEnd;         // Line / Laser / Polyline
         public Vector4 ColorBegin = Vector4.One, ColorCenter = Vector4.One, ColorEnd = Vector4.One;
         public Vector3 Axis = Vector3.UnitY;
         public List<Vector3> Trail;                                         // Polyline along where it has been, newest first
         public Vector3? ConnectTo;                                          // Polyline connected to the target
         public int PolygonSides = 6;
+        public bool Edged;                                                  // Polyline with its own colours along both sides
+        public Vector4 EdgeBegin, EdgeCenter, EdgeEnd;
+        public float CenterAt = 0.5f;                                       // where along it the centre's width and colour are
+        public int Pieces = 12;
+        public bool Smooth;                                                 // a curve through where it has been, not straight lines
+
+        public float Lift;                                                  // metres it is drawn nearer than it is, against what is around it
+        public CullingType Cull;                                            // models: the side that shows
+        public Vector4 Near, Far;                                           // fades by distance: start, end, 1 = on, 1 = from the caster
 
         public bool IsBillboard => Kind is ParticleType.Parameter or ParticleType.Powder or ParticleType.Windmill ||
             Base is RotationDirectionBase.BillboardAxisY or RotationDirectionBase.ScreenBillboard or RotationDirectionBase.CameraBillboard
@@ -341,21 +354,28 @@ namespace VfxEditor.Standalone.Preview {
             var t = MoveParticle( p );
             p.Kind = KindOf( node );
             p.Base = node.RotationDirectionBaseType.IsAssigned() ? node.RotationDirectionBaseType.Value : RotationDirectionBase.Z;
-            p.ModelIndex = -1;
+            p.ModelIndex = p.MorphIndex = -1;
             switch( node.GetData() ) {
                 case AvfxParticleDataModel model: {
                     var ids = model.ModelIdx.GetItems();
                     p.ModelIndex = ids.Count > 0 ? ids[0] : -1;
+                    // The curve's value is a place in the model list: 1.5 is half way from the second shape to the third.
+                    // Past either end the last shape is held; whether the game goes on past it is not known.
+                    if( model.IsMorph.On() && ids.Count > 1 ) {
+                        var place = Math.Clamp( CurveEval.Eval( model.Morph, t, 0 ), 0, ids.Count - 1 );
+                        var from = Math.Min( ( int )place, ids.Count - 2 );
+                        (p.ModelIndex, p.MorphIndex, p.MorphBy) = (ids[from], ids[from + 1], place - from);
+                    }
                     p.Lit = model.IsLightning.On() && node.DrawModeType.Value is (DrawMode.Blend or DrawMode.Opacity) ? model.DirectionalLightType.Value == DirectionalLightType.HalfLambert ? 2 : 1 : 0;
                     TextureLayers.Fresnel( model, p, t, rng, EvalColor );
                     break;
                 }
                 case AvfxParticleDataDecalRing ring: {
-                    p.RingOuter = PreviewCalibration.DecalRingRadius;
-                    var width = Math.Clamp( CurveEval.EvalWithRandom( ring.Width, ring.WidthRandom, t, 0.1f, p.RandomUnit, rng ), 0, 1 );
-                    p.RingInner = p.RingOuter * ( 1 - width );
-                    var fan = ring.RingFan.IsAssigned() ? ring.RingFan.Value : 0;
-                    p.RingArc = fan > 0 ? fan : MathF.PI * 2;
+                    // As the game's shader cuts it: the width goes both ways from a radius of a half (0.5 is a full disc of radius 1),
+                    // and the fan is left where cos(angle from the front) >= 1 - 2 * fan (1 is all of it, 0.5 a half, 0.146 is 90°).
+                    var width = Math.Clamp( CurveEval.EvalWithRandom( ring.Width, ring.WidthRandom, t, 0.1f, p.RandomUnit, rng ), 0, 0.5f );
+                    (p.RingInner, p.RingOuter) = (0.5f - width, 0.5f + width);
+                    p.RingArc = 2 * MathF.Acos( 1 - 2 * Math.Clamp( ring.RingFan.IsAssigned() ? ring.RingFan.Value : 1, 0, 1 ) );
                     p.Base = RotationDirectionBase.Y; // decals lie on the ground
                     break;
                 }
@@ -389,6 +409,18 @@ namespace VfxEditor.Standalone.Preview {
                     p.ColorBegin = EvalColor( poly.ColorBegin, t );
                     p.ColorCenter = EvalColor( poly.ColorCenter, t );
                     p.ColorEnd = EvalColor( poly.ColorEnd, t );
+                    p.Edged = poly.UseEdge.On();
+                    if( p.Edged ) (p.EdgeBegin, p.EdgeCenter, p.EdgeEnd) = (EvalColor( poly.ColorEdgeBegin, t ), EvalColor( poly.ColorEdgeCenter, t ), EvalColor( poly.ColorEdgeEnd, t ));
+                    // The centre is one of its points, by number; without one it goes straight from begin to end.
+                    int points = Math.Clamp( Int( poly.PointCount, 2 ), 2, 128 ), middle = Int( poly.PointCountCenter );
+                    p.Pieces = points - 1;
+                    p.CenterAt = middle > 0 && middle < points - 1 ? middle / ( float )( points - 1 ) : 0.5f;
+                    if( middle <= 0 ) {
+                        p.WidthCenter = ( p.WidthBegin + p.WidthEnd ) / 2;
+                        p.ColorCenter = ( p.ColorBegin + p.ColorEnd ) / 2;
+                        p.EdgeCenter = ( p.EdgeBegin + p.EdgeEnd ) / 2;
+                    }
+                    p.Smooth = poly.IsSpline.On();
                     p.Axis = Vector3.Transform( Vector3.UnitY, p.Orientation );
                     p.ConnectTo = null;
                     if( poly.CreateLineType.Value == LineCreateType.PositionHistory ) {
@@ -411,16 +443,27 @@ namespace VfxEditor.Standalone.Preview {
                     p.ModelIndex = lightModel.ModelIdx.Value;
                     break;
                 case AvfxParticleDataModelSkin skin: {
-                    var u = p.Life > 0 ? Math.Clamp( p.Age / p.Life, 0, 1 ) : 0;
-                    p.ColorBegin = Vector4.Lerp( EvalColor( skin.ColorBegin, t ), EvalColor( skin.ColorEnd, t ), u );
+                    // Coloured by facing, as a model is: the first colour at the edges, the second where it faces the camera.
+                    p.Fresnel = FresnelType.Camera;
+                    p.FresnelPower = CurveEval.Eval( skin.FresnelCurve, t, 1 );
+                    (p.ColorBegin, p.ColorEnd) = (EvalColor( skin.ColorBegin, t ), EvalColor( skin.ColorEnd, t ));
                     break;
                 }
                 case AvfxParticleDataDissolve:
                     p.ColorBegin = Vector4.One;
                     break;
                 case AvfxParticleDataDisc disc: {
-                    p.RingInner = MathF.Max( 0, CurveEval.EvalWithRandom( disc.RadiusBegin, disc.RadiusBeginRandom, t, 0, p.RandomUnit, rng ) );
-                    p.RingOuter = MathF.Max( p.RingInner, CurveEval.EvalWithRandom( disc.RadiusEnd, disc.RadiusEndRandom, t, 1, p.RandomUnit, rng ) );
+                    // A band bent around the axis. Begin and end are the two ends of its arc (the game's own are nearly always the same);
+                    // the radius is its outer edge, and the width goes inwards from there: as wide as its radius, it is a full disc.
+                    float At( VFXEditor.Formats.AvfxFormat.Curve.AvfxCurve1Axis curve, VFXEditor.Formats.AvfxFormat.Curve.AvfxCurve1Axis random, float fallback ) => CurveEval.EvalWithRandom( curve, random, t, fallback, p.RandomUnit, rng );
+                    p.RingOuter = At( disc.RadiusBegin, disc.RadiusBeginRandom, 1 );
+                    p.RingOuterEnd = At( disc.RadiusEnd, disc.RadiusEndRandom, p.RingOuter );
+                    var wide = At( disc.WidthBegin, disc.WidthBeginRandom, 1 );
+                    p.RingInner = p.RingOuter - wide;
+                    p.RingInnerEnd = p.RingOuterEnd - At( disc.WidthEnd, disc.WidthEndRandom, wide );
+                    p.RingHeights = new( At( disc.HeightBeginInner, disc.HeightBeginInnerRandom, 0 ), At( disc.HeightBeginOuter, disc.HeightBeginOuterRandom, 0 ),
+                        At( disc.HeightEndInner, disc.HeightEndInnerRandom, 0 ), At( disc.HeightEndOuter, disc.HeightEndOuterRandom, 0 ) );
+                    (p.ColorBegin, p.ColorEnd) = (EvalColor( disc.ColorEdgeInner, t ), EvalColor( disc.ColorEdgeOuter, t ));
                     var arc = MathF.Abs( CurveEval.EvalWithRandom( disc.Angle, disc.AngleRandom, t, 0, p.RandomUnit, rng ) );
                     p.RingArc = arc > 0.001f ? arc : MathF.PI * 2;
                     break;
@@ -449,6 +492,11 @@ namespace VfxEditor.Standalone.Preview {
             p.Priority = node.DrawPriority.IsAssigned() ? node.DrawPriority.Value : 0;
             p.DepthWrite = p.Mode is (DrawMode.Blend or DrawMode.Opacity) && node.IsDepthWrite.On();
             p.DepthTest = !node.IsDepthTest.IsAssigned() || node.IsDepthTest.Value != false;
+            p.Lift = p.Kind is ParticleType.Decal or ParticleType.DecalRing || !node.DepthOffset.IsAssigned() ? 0 : node.DepthOffset.Value;
+            p.Cull = p.Kind is ParticleType.Model or ParticleType.LightModel && node.CullingTypeType.Value is CullingType.Front or CullingType.Back or CullingType.Double ? node.CullingTypeType.Value : CullingType.None;
+            var fadeFrom = node.ClipBasePointType.Value == ClipBasePoint.Caster ? 1 : 0;
+            p.Near = node.ClipNearEnable.On() ? new( node.ClipNearStart.Value, node.ClipNearEnd.Value, 1, fadeFrom ) : default;
+            p.Far = node.ClipFarEnable.On() ? new( node.ClipFarStart.Value, node.ClipFarEnd.Value, 1, fadeFrom ) : default;
 
             p.Age += 1;
             var ownerDead = owner == null || owner.Dead || ( owner.Life >= 0 && owner.Age > owner.Life + 1 );

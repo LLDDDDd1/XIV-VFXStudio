@@ -170,6 +170,20 @@ public sealed class McpTools( EditorSession session ) {
     [Description( "Build an effect from a description file (JSON + glTF meshes, see blender/README.md): meshes with textures, colours, movement and timing. Opens the result and puts it in place of the path it replaces / 从特效描述文件生成特效" )]
     public string ImportSpec( string path ) => Out( session.ImportSpec( path ) );
 
+    [McpServerTool( Name = "vfx_list_templates", ReadOnly = true, Idempotent = true, OpenWorld = false )]
+    [Description( "List the ready-made effects to start from: slash, magic circle, hit, pillar of light, flying trail, orbiting orbs / 列出特效模板" )]
+    public string ListTemplates() => Out( session.ListTemplates() );
+
+    [McpServerTool( Name = "vfx_make_template", Destructive = false, OpenWorld = false )]
+    [Description( "Make an effect from a template in chosen colours, size and length, and open it to edit, render and export / 用模板生成特效" )]
+    public string MakeTemplate( [Description( "Template id from vfx_list_templates" )] string template, [Description( "Main colour: #rrggbb, or r,g,b from 0 to 1" )] string main = "", [Description( "Second colour" )] string accent = "",
+        [Description( "Times as large, 0.2 to 5" )] float size = 1, [Description( "Times as long, 0.25 to 4" )] float length = 1, string name = "", [Description( "Game path of the .avfx it stands in for" )] string replaces = "" ) {
+        EffectTemplates.Options options;
+        try { options = new( EffectTemplates.ParseColour( main ), EffectTemplates.ParseColour( accent ), size, length, name, replaces ); }
+        catch( ArgumentException e ) { return Out( VfxEditor.Automation.Wire.Error( "invalid_argument", e.Message ) ); }
+        return Out( session.MakeTemplate( template, options ) );
+    }
+
     [McpServerTool( Name = "vfx_find_skills", ReadOnly = true, Idempotent = true, OpenWorld = false )]
     [Description( "Find skills by name, job or path; gives the timelines they play / 按名称或职业查找技能" )]
     public string FindSkills( string query, int limit = 30 ) => Out( session.FindSkills( query, limit ) );

@@ -1,0 +1,433 @@
+{
+ "format": "ffxiv-vfx-spec",
+ "version": 1,
+ "name": "tornado",
+ "template": {
+  "order": 11,
+  "title": "龙卷风¦Whirlwind",
+  "help": "旋风从目标脚下卷起，气流向上盘旋，地面扬起尘烟¦A funnel of wind rises round the target, streaks climbing, dust thrown up at the ground",
+  "use": "风系攻击、击飞¦Wind magic, knock-ups",
+  "group": "attack",
+  "main": [
+   0.45,
+   0.95,
+   0.7
+  ],
+  "accent": [
+   0.85,
+   1.0,
+   0.8
+  ]
+ },
+ "elements": [
+  {
+   "name": "外层气流 outer wind",
+   "model": "parts/funnel.glb",
+   "texture": "parts/wind.png",
+   "start": 0,
+   "end": 110,
+   "blend": "Add",
+   "color": "main",
+   "brightness": 0.9,
+   "fresnel": {
+    "edge": [
+     0.1,
+     0.1,
+     0.1,
+     0.1
+    ],
+    "middle": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "power": 0.7
+   },
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.32000000000000006,
+      0.35000000000000003,
+      0.32000000000000006
+     ]
+    },
+    {
+     "time": 12,
+     "value": [
+      1.6,
+      3.5,
+      1.6
+     ]
+    },
+    {
+     "time": 92,
+     "value": [
+      1.6800000000000002,
+      3.5,
+      1.6800000000000002
+     ]
+    },
+    {
+     "time": 110,
+     "value": [
+      2.4000000000000004,
+      3.6750000000000003,
+      2.4000000000000004
+     ]
+    }
+   ],
+   "rotation": [
+    {
+     "time": 0,
+     "value": [
+      0,
+      0,
+      0
+     ]
+    },
+    {
+     "time": 110,
+     "value": [
+      0,
+      -1500,
+      0
+     ]
+    }
+   ],
+   "scroll": [
+    0,
+    0.4
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 8,
+     "value": 1
+    },
+    {
+     "time": 92,
+     "value": 1
+    },
+    {
+     "time": 110,
+     "value": 0
+    }
+   ],
+   "priority": 5,
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "内层气流 inner wind",
+   "model": "parts/funnel.glb",
+   "texture": "parts/wind.png",
+   "start": 3,
+   "end": 110,
+   "blend": "Add",
+   "color": "accent",
+   "brightness": 0.5,
+   "fresnel": {
+    "edge": [
+     0.1,
+     0.1,
+     0.1,
+     0.1
+    ],
+    "middle": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "power": 0.7
+   },
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.21000000000000002,
+      0.31000000000000005,
+      0.21000000000000002
+     ]
+    },
+    {
+     "time": 12,
+     "value": [
+      1.05,
+      3.1,
+      1.05
+     ]
+    },
+    {
+     "time": 92,
+     "value": [
+      1.1025,
+      3.1,
+      1.1025
+     ]
+    },
+    {
+     "time": 110,
+     "value": [
+      1.5750000000000002,
+      3.2550000000000003,
+      1.5750000000000002
+     ]
+    }
+   ],
+   "rotation": [
+    {
+     "time": 0,
+     "value": [
+      0,
+      0,
+      0
+     ]
+    },
+    {
+     "time": 110,
+     "value": [
+      0,
+      -2300,
+      0
+     ]
+    }
+   ],
+   "scroll": [
+    0,
+    0.7
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 8,
+     "value": 1
+    },
+    {
+     "time": 89,
+     "value": 1
+    },
+    {
+     "time": 107,
+     "value": 0
+    }
+   ],
+   "priority": 6,
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "地面旋涡 ground swirl",
+   "model": "parts/quad.glb",
+   "texture": "parts/swirl.png",
+   "start": 0,
+   "end": 110,
+   "blend": "Add",
+   "color": "main",
+   "brightness": 1.0,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.4,
+      0.4,
+      0.4
+     ]
+    },
+    {
+     "time": 10,
+     "value": [
+      1.7,
+      1.7,
+      1.7
+     ]
+    },
+    {
+     "time": 110,
+     "value": [
+      2.0,
+      2.0,
+      2.0
+     ]
+    }
+   ],
+   "rotation": [
+    {
+     "time": 0,
+     "value": [
+      90,
+      0,
+      0
+     ]
+    },
+    {
+     "time": 110,
+     "value": [
+      90,
+      0,
+      -1100
+     ]
+    }
+   ],
+   "position": [
+    0,
+    0.03,
+    0
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 8,
+     "value": 1
+    },
+    {
+     "time": 92,
+     "value": 1
+    },
+    {
+     "time": 110,
+     "value": 0
+    }
+   ],
+   "priority": 3,
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "尘烟 dust",
+   "model": "parts/quad.glb",
+   "texture": "parts/smoke.png",
+   "start": 2,
+   "end": 100,
+   "blend": "Blend",
+   "color": "accent",
+   "brightness": 0.7,
+   "count": 1,
+   "interval": 3,
+   "emitFrom": "parts/from_feet.glb",
+   "speed": 0.03,
+   "life": 30,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.3,
+      0.3,
+      0.3
+     ]
+    },
+    {
+     "time": 30,
+     "value": [
+      1.0,
+      1.0,
+      1.0
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 0
+    },
+    {
+     "time": 8,
+     "value": 0.35
+    },
+    {
+     "time": 30,
+     "value": 0
+    }
+   ],
+   "priority": 2,
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  },
+  {
+   "name": "碎光 debris",
+   "model": "parts/quad.glb",
+   "texture": "parts/glow.png",
+   "start": 4,
+   "end": 96,
+   "blend": "Add",
+   "color": "accent-light",
+   "brightness": 2.0,
+   "count": 2,
+   "interval": 3,
+   "emitFrom": "parts/from_feet.glb",
+   "speed": 0.1,
+   "life": 32,
+   "scale": [
+    {
+     "time": 0,
+     "value": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "time": 4,
+     "value": [
+      0.045,
+      0.045,
+      0.045
+     ]
+    },
+    {
+     "time": 32,
+     "value": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "alpha": [
+    {
+     "time": 0,
+     "value": 1
+    },
+    {
+     "time": 22,
+     "value": 1
+    },
+    {
+     "time": 32,
+     "value": 0
+    }
+   ],
+   "priority": 8,
+   "facing": "CameraBillboard",
+   "bind": {
+    "to": "target",
+    "point": "ground",
+    "follow": true
+   }
+  }
+ ]
+}

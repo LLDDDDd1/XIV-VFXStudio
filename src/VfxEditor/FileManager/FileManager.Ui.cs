@@ -51,7 +51,9 @@ namespace VfxEditor.FileManager {
                 }
                 if( canBlank ) {
                     ImGui.SameLine( 0, 12f );
-                    if( ImGui.Button( Standalone.Gui.T( $"新建空白 .{Extension}¦New blank .{Extension}" ), new( btnW, 35 ) ) ) AddBlankDocument();
+                    using( ImRaii.Disabled( !Standalone.Core.BlankFiles.Available( Extension ) ) )
+                        if( ImGui.Button( Standalone.Gui.T( Standalone.Core.BlankFiles.NewLabel( Extension ) ), new( btnW, 35 ) ) ) AddBlankDocument();
+                    if( ImGui.IsItemHovered( ImGuiHoveredFlags.AllowWhenDisabled ) ) Standalone.Gui.SetTooltip( Standalone.Core.BlankFiles.NewTooltip( Extension ) );
                 }
 
                 return;
@@ -144,9 +146,9 @@ namespace VfxEditor.FileManager {
                 }
 
                 if( ImGui.TabItemButton( "+", ImGuiTabItemFlags.Trailing | ImGuiTabItemFlags.NoReorder | ImGuiTabItemFlags.NoTooltip ) ) AddDocument();
-                if( Standalone.Core.BlankFiles.CanCreate( Extension ) ) {
-                    if( ImGui.TabItemButton( Standalone.Gui.T( "+ 新建空白¦+ Blank" ) + "###NewBlankTab", ImGuiTabItemFlags.Trailing | ImGuiTabItemFlags.NoReorder | ImGuiTabItemFlags.NoTooltip ) ) AddBlankDocument();
-                    if( ImGui.IsItemHovered() ) Standalone.Gui.SetTooltip( $"新建一个空白的 .{Extension} 文件，可编辑并单独导出¦Create a blank .{Extension} file that can be edited and exported" );
+                if( Standalone.Core.BlankFiles.CanCreate( Extension ) && Standalone.Core.BlankFiles.Available( Extension ) ) {
+                    if( ImGui.TabItemButton( Standalone.Gui.T( Standalone.Core.BlankFiles.NewShortLabel( Extension ) ) + "###NewBlankTab", ImGuiTabItemFlags.Trailing | ImGuiTabItemFlags.NoReorder | ImGuiTabItemFlags.NoTooltip ) ) AddBlankDocument();
+                    if( ImGui.IsItemHovered() ) Standalone.Gui.SetTooltip( Standalone.Core.BlankFiles.NewTooltip( Extension ) );
                 }
                 if( Documents.Count == 0 ) Group.DrawDragDrop( this, null, null ); // in case the window has no documents
             }

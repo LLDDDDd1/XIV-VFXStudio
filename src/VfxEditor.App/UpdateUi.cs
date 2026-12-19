@@ -43,6 +43,8 @@ internal sealed class UpdateUi {
     public void StartAutoCheck() {
         if( StartedAutoCheck ) return;
         StartedAutoCheck = true;
+        if( UpdateService.TakeLastFailure() is { } failed )
+            Notify( $"上次的更新没有装上，程序还是原来的版本：{failed}¦The last update was not applied; this is still the previous version: {failed}" );
         if( !UpdateService.AutoCheckEnabled ) return;
         _ = RunCheckAsync( force: false, openModalOnResult: false );
     }

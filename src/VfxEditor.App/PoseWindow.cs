@@ -162,6 +162,10 @@ internal sealed partial class PoseWindow {
             Pending = null;
             if( PendingFrame is { } goTo && Playback.Host is { } host ) { host.Playing = false; host.Seek( goTo ); PendingFrame = null; }
         }
+        if( preview.Caster?.Skeleton == null && global::VfxEditor.Dalamud.DataManager == null ) {
+            Modern.Hint( FontAwesomeIcon.InfoCircle, "摆姿势要用游戏里的角色和骨架，但没有找到游戏目录。在 界面 > 设置游戏目录 里指定后重新启动。¦Posing needs the game's characters and skeletons, and no game install was found. Set it in View > Game Folder and restart.", Modern.Amber );
+            return;
+        }
         if( preview.Caster is not { Skeleton: { } skeleton } caster ) {
             Modern.Hint( FontAwesomeIcon.InfoCircle, "预览里还没有站立角色。点下方按钮立即加载默认待机角色，即可开始摆姿势、使用 IK 与物理模拟。¦No character is standing in the preview yet. Click below to load the default idle character and start posing.", Modern.Amber );
             ImGui.Spacing();

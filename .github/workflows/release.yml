@@ -22,9 +22,13 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          $repoUrl = "https://x-access-token:$env:GH_TOKEN@github.com/${{ github.repository }}.git"
-          git clone --depth 1 --branch "${{ github.ref_name }}" $repoUrl .
+          # Values come in through the environment, never pasted into the script text
+          $repoUrl = "https://x-access-token:$env:GH_TOKEN@github.com/$env:REPO.git"
+          git clone --depth 1 --branch "$env:REF_NAME" $repoUrl .
+          if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
 
       - name: Setup .NET 9 & 10 SDK
         uses: actions/setup-dotnet@v4
@@ -36,14 +40,20 @@ jobs:
       - name: Resolve version
         id: ver
         shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
-            $v = "${{ inputs.version }}".Trim().TrimStart('v', 'V')
+          if ($env:EVENT_NAME -eq "workflow_dispatch") {
+            $v = "$env:INPUT_VERSION".Trim().TrimStart('v', 'V')
             $tag = "v$v"
           } else {
-            $tag = "${{ github.ref_name }}"
+            $tag = $env:REF_NAME
             $v = $tag.TrimStart('v', 'V')
           }
+          # Only plain versions such as 0.4.0 or 0.4.0-beta.1 go on to the package names and the release
+          if ($v -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { throw "Not a version: '$v'" }
           echo "version=$v" >> $env:GITHUB_OUTPUT
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
 

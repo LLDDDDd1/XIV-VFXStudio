@@ -57,9 +57,9 @@ internal sealed unsafe class GamePlayer : IDisposable {
         StopEffect();
         effect = VfxObject.Create( path, Pool );
         if( effect == null ) throw new InvalidOperationException( $"the game could not make {path}" );
-        run( effect, 0, 0xFFFFFFFF );
         Effect = path;
-        Follow();
+        Follow(); // the place first, then the start, as the game does
+        run( effect, 0, 0xFFFFFFFF );
         return $"playing {path}";
     }
 
@@ -70,8 +70,13 @@ internal sealed unsafe class GamePlayer : IDisposable {
         var position = ( Vector3 )player->Position;
         effect->Position = position;
         effect->Rotation = FFXIVClientStructs.FFXIV.Common.Math.Quaternion.CreateFromYawPitchRoll( player->Rotation, 0, 0 );
-        effect->UpdateTransforms( true );
+        // "Moved": the game then works out the places the effect's binders hang from. Not UpdateTransforms: that clears the mark
+        // before the game sees it, and everything bound to the caster stays at the map's origin, out of sight.
+        effect->ObjectFlags |= 2;
     }
+
+    /// <summary>Whether the game could read the effect played last: "loading", "ready", "failed", or "" without one.</summary>
+    public string EffectState => effect == null ? "" : ( effect->OutlineFlags & 0xF ) switch { 3 => "ready", 4 => "failed", _ => "loading" };
 
     public void StopEffect() {
         if( effect != null && remove != null ) remove( effect );

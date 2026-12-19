@@ -229,7 +229,7 @@ namespace VfxEditor.FileManager {
                 Source = new SelectResult( SelectResultType.GameMisc, name, $"[NEW] {name}", name );
                 SourceTextInput = "";
                 WriteFile( WriteLocation );
-                Dalamud.OkNotification( $"已新建空白文件 {name} / Created blank {name}" );
+                Dalamud.OkNotification( Standalone.Core.BlankFiles.IsTemplate( Extension ) ? $"已从游戏模板新建 {name} / Created {name} from a game template" : $"已新建空白文件 {name} / Created blank {name}" );
                 return true;
             }
             catch( Exception e ) {
@@ -528,10 +528,10 @@ namespace VfxEditor.FileManager {
             }
             UiUtils.Tooltip( Standalone.Gui.T( $"从 FFXIV 游戏数据、Penumbra 模组或本地加载 .{Extension} 文件¦Browse and load a .{Extension} file from game data, Penumbra or local disk" ) );
 
-            if( Standalone.Core.BlankFiles.CanCreate( Extension ) ) {
+            if( Standalone.Core.BlankFiles.CanCreate( Extension ) && Standalone.Core.BlankFiles.Available( Extension ) ) {
                 ImGui.SameLine( 0, 4 );
-                if( ImGui.Button( Standalone.Gui.T( "+ 空白¦+ Blank" ) + "##DocBlank" ) ) CreateBlank();
-                UiUtils.Tooltip( Standalone.Gui.T( $"新建空白 .{Extension} 文件¦Create a new blank .{Extension} file" ) );
+                if( ImGui.Button( Standalone.Gui.T( Standalone.Core.BlankFiles.NewShortLabel( Extension ) ) + "##DocBlank" ) ) CreateBlank();
+                UiUtils.Tooltip( Standalone.Gui.T( Standalone.Core.BlankFiles.NewTooltip( Extension ) ) );
             }
 
             ImGui.SameLine( 0, 4 );
@@ -622,7 +622,9 @@ namespace VfxEditor.FileManager {
             ImGui.Spacing();
             var canBlank = Standalone.Core.BlankFiles.CanCreate( Extension );
             if( canBlank ) {
-                if( ImGui.Button( Standalone.Gui.T( $"新建空白 .{Extension}¦New blank .{Extension}" ), new Vector2( width, ImGui.GetFrameHeight() * 1.6f ) ) ) CreateBlank();
+                using( ImRaii.Disabled( !Standalone.Core.BlankFiles.Available( Extension ) ) )
+                    if( ImGui.Button( Standalone.Gui.T( Standalone.Core.BlankFiles.NewLabel( Extension ) ), new Vector2( width, ImGui.GetFrameHeight() * 1.6f ) ) ) CreateBlank();
+                if( ImGui.IsItemHovered( ImGuiHoveredFlags.AllowWhenDisabled ) ) Standalone.Gui.SetTooltip( Standalone.Core.BlankFiles.NewTooltip( Extension ) );
                 ImGui.Spacing();
             }
             var half = ( width - ImGui.GetStyle().ItemSpacing.X ) / 2;

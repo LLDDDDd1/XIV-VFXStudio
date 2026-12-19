@@ -20,6 +20,10 @@ namespace VfxEditor.App;
 internal static unsafe class Program {
     private static nint Hwnd;
     private static Device Device;
+    /// <summary>The graphics card the window draws with, for problem reports.</summary>
+    public static string GpuName { get; private set; } = "?";
+    /// <summary>The settings folder in use (--config or the default).</summary>
+    public static string ConfigDir { get; private set; } = "";
     private static SwapChain SwapChain;
     private static RenderTargetView BackBufferView;
     private static int PendingWidth, PendingHeight;
@@ -115,6 +119,7 @@ internal static unsafe class Program {
 
         var configDir = GetArg( args, "--config" ) ?? Path.Combine( Environment.GetFolderPath( Environment.SpecialFolder.ApplicationData ), "VfxEditorStandalone" );
         Directory.CreateDirectory( configDir );
+        ConfigDir = configDir;
         var layout = Path.Combine( configDir, "imgui.ini" );
         var firstRun = !File.Exists( layout ) || !File.ReadAllText( layout ).Contains( "[Window][###LivePreview]" ); // the classic windows
         var io = ImGui.GetIO();
@@ -141,7 +146,7 @@ internal static unsafe class Program {
         ImGuiImplD3D11.Init( new ID3D11DevicePtr( ( ID3D11Device* )Device.NativePointer ), new ID3D11DeviceContextPtr( ( ID3D11DeviceContext* )Device.ImmediateContext.NativePointer ) );
 
         // Editor core: shares our device, uses our texture service and key state.
-        var gamePath = GetArg( args, "--game" ) ?? GameLocator.Find();
+        var gamePath = GetArg( args, "--game" ) ?? GameLocator.Find( configDir );
         if( !GameLocator.IsGameDirectory( gamePath ) ) gamePath = null;
         Dalamud.TextureProvider = new D3DTextureProvider( Device );
         var logPath = Path.Combine( configDir, "XIV-VFXStudio.log" );
@@ -182,6 +187,7 @@ internal static unsafe class Program {
             catch( Exception e ) { Dalamud.Error( e, "--set " + parameter ); } // a wrong path is reported, not a crash
         if( GetArg( args, "--replace" ) is { } pair ) Ui.OpenReplace( pair );
         if( GetArg( args, "--spec" ) is { } specs ) foreach( var spec in specs.Split( ';' ) ) Ui.OpenSpec( spec );
+        if( GetArg( args, "--templates" ) is { } template ) Ui.OpenTemplates( template );
         if( GetArg( args, "--lights" ) is { } stage ) Ui.OpenLights( stage );
         if( GetArg( args, "--camera" ) is { } cameraArg && cameraArg.Split( ',' ).Select( v => float.Parse( v, System.Globalization.CultureInfo.InvariantCulture ) ).ToArray() is { Length: 6 } cam )
             preview.SetCamera( new System.Numerics.Vector3( cam[0], cam[1], cam[2] ), cam[3], cam[4], cam[5] );
@@ -210,7 +216,7 @@ internal static unsafe class Program {
 
         var hasStartupTarget = droppedAny || opening > 0
             || args.Contains( "--workspace" ) || args.Contains( "--show-source" ) || args.Contains( "--materials" )
-            || args.Contains( "--skill" ) || args.Contains( "--replace" ) || args.Contains( "--spec" )
+            || args.Contains( "--templates" ) || args.Contains( "--skill" ) || args.Contains( "--replace" ) || args.Contains( "--spec" )
             || args.Contains( "--lights" ) || args.Contains( "--pose" ) || args.Contains( "--arrange" )
             || args.Contains( "--library" ) || args.Contains( "--export" ) || args.Contains( "--input" )
             || args.Contains( "--outliner" ) || args.Contains( "--graph" ) || args.Contains( "--curves" );
@@ -347,6 +353,13 @@ internal static unsafe class Program {
             Flags = SwapChainFlags.AllowModeSwitch,
         };
         Device.CreateWithSwapChain( DriverType.Hardware, DeviceCreationFlags.BgraSupport, desc, out Device, out SwapChain );
+        try {
+            using var dxgi = Device.QueryInterface<SharpDX.DXGI.Device>();
+            using var adapter = dxgi.Adapter;
+            var info = adapter.Description;
+            GpuName = $"{info.Description.Trim()} ({info.DedicatedVideoMemory / ( 1024 * 1024 )} MB), {Device.FeatureLevel}";
+        }
+        catch( Exception e ) { GpuName = $"? ({e.Message})"; }
         using var factory = SwapChain.GetParent<Factory>();
         factory.MakeWindowAssociation( Hwnd, WindowAssociationFlags.IgnoreAltEnter );
         CreateBackBufferView();

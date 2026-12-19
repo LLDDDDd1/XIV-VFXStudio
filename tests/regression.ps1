@@ -21,5 +21,11 @@ foreach ($pap in 'chara/human/c0101/animation/a0001/bt_common/emote/joy.pap', 'c
 Write-Host '== solo in the preview'
 & $vfx solo-check vfx/action/mgc_stone1/eff/mgc_ston1t0h.avfx | Select-Object -Last 1
 if ($LASTEXITCODE -ne 0) { throw 'solo-check failed' }
+Write-Host '== rings and fans'
+& $vfx ring-check
+if ($LASTEXITCODE -ne 0) { throw 'ring-check failed' }
+Write-Host '== effect templates'
+& $vfx template-check
+if ($LASTEXITCODE -ne 0) { throw 'template-check failed' }
 Write-Host '== MCP smoke test'
 dotnet run --project "$root\tests\VfxEditor.McpSmoke" --no-build -- $vfx

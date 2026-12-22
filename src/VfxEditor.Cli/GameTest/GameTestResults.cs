@@ -21,7 +21,7 @@ public static class GameTestResults {
         pictures = taken.Length;
         var zip = folder.At( $"实测结果-{Path.GetFileName( folder.Root )}-{DateTime.Now:HHmmss}.zip" );
         using var archive = ZipFile.Open( zip, ZipArchiveMode.Create );
-        foreach( var file in taken.Concat( Directory.GetFiles( folder.Records ) ).Append( answers ) )
+        foreach( var file in taken.Concat( Directory.GetFiles( folder.Records ).Where( f => !f.EndsWith( ".tmp" ) ) ).Append( answers ) )
             archive.CreateEntryFromFile( file, Path.GetRelativePath( folder.Root, file ).Replace( '\\', '/' ) );
         return zip;
     }

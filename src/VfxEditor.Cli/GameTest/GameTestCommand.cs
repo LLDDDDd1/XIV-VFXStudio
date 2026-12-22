@@ -158,7 +158,10 @@ public sealed class GameTestCommand {
         // The pack is remembered once it has been opened; opening the mod again would put everything in twice
         var open = $"start \"\" \"{Path.GetFullPath( App )}\" {settings}";
         if( mod.Length > 0 ) Folder.Launcher( "打开编辑器-打包", $"if exist \"%~dp0程序数据\\缓存\\pack\\pack.json\" ( {open} --workspace 4 ) else ( {open} --pack \"%~dp0{mod}\" )" );
-        if( Round == 1 ) Folder.Launcher( "脚下播放标尺", $"{cli} game-test play \"%~dp0.\"", "pause" );
+        if( Round == 1 ) {
+            Folder.Launcher( "脚下播放标尺", $"{cli} game-test play \"%~dp0.\"", "pause" );
+            Folder.Launcher( "可选-统计材质", $"{cli} material collect --out \"%~dp0记录\vfx-materials.json.gz\"", "pause" );
+        }
         else Folder.Launcher( "打开编辑器-摆姿势", $"{open} --skill chara/action/emote/bow.tmb --pose" );
         Folder.Launcher( "打包结果", $"{cli} game-test collect \"%~dp0.\"", "if not errorlevel 1 start \"\" \"%~dp0.\"", "pause" );
     }
@@ -311,6 +314,9 @@ public sealed class GameTestCommand {
             : throw new InvalidOperationException( "标尺没有做出来" );
         Test( "11", "标尺截图：室内", () => Shot( "在旅馆房间或自己的房子里，灯光正常的地方。" ) );
         Test( "12", "标尺截图：白天室外", () => Shot( "到室外没有遮挡的地方，天气是晴朗或碧空，艾欧泽亚时间在 9 点到 16 点之间（勾选表顶部有当前时间）。" ) );
+
+        Test( "13", "可选：统计材质", () => Step( ["可以关掉游戏。双击“可选-统计材质”，等黑色窗口显示“wrote”。要多久还不清楚，不想等就关掉窗口，选“没测”。"],
+            "窗口最后一行以 wrote 开头。结果会自动放进“记录”，打包时一起带上。它只读游戏文件，记下材质的设置数字，用来做以后的材质预设。", "抄下窗口最后几行。" ) );
     }
 
     private ModPack.Group Checks() => Pack.Groups.Find( g => g.Name == "测试项" ) ?? Pack.AddGroup( "测试项", true );

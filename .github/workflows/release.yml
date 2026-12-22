@@ -86,7 +86,10 @@ jobs:
           } else {
             $options = @('--title', "XIV-VFXStudio $env:TAG", '--generate-notes')
             $notes = ".github/release-notes/$env:TAG.md"
-            if (Test-Path $notes) { $options += '--notes-file', $notes }
+            if (Test-Path $notes) {
+              if ((Get-Content $notes -Raw) -match 'to be filled in') { throw "$notes is not finished" }
+              $options += '--notes-file', $notes
+            }
             # A test version must not be offered to everyone as the latest one
             if ($env:VERSION.Contains('-')) { $options += '--prerelease' }
             if ($env:EVENT_NAME -eq 'push') { $options += '--verify-tag' } else { $options += '--target', $env:SHA }

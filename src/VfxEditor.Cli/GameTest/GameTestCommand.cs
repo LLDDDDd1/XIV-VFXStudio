@@ -18,7 +18,7 @@ public sealed class GameTestCommand {
         """;
 
     private static readonly Version NeededPlugin = new( 1, 2, 1, 0 ); // the first that shows an effect at the character's feet
-    private const string GetPlugin = "到 https://github.com/sparkbarry/XIV-VFXStudio/actions/runs/51131513839 页面最下面的 Artifacts 下载（国服选 VfxStudio-cn，国际服选 VfxStudio-global，要先登录 GitHub），装法见 tools/game-test/README.md。";
+    private const string GetPlugin = "国服用测试包里的 plugins\\VfxStudio.zip；国际服到 https://github.com/sparkbarry/XIV-VFXStudio/actions/runs/51131513839 页面最下面下载 VfxStudio-global（要先登录 GitHub）。装法见 make.ps1 旁边的 README.md。";
     private static readonly string[] Named = ["body", "legs", "feet", "head", "hands", "weapon", "minion", "mount"];
     private static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 

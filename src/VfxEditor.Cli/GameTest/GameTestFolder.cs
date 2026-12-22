@@ -21,7 +21,7 @@ public sealed class GameTestFolder {
     /// <param name="config">Where settings go now, and <paramref name="cache"/> caches: it has to be this folder.</param>
     public static GameTestFolder Create( string path, IEnumerable<string> keepOut, string config, string cache ) {
         var folder = new GameTestFolder( Full( path ) );
-        if( string.IsNullOrEmpty( config ) || !Inside( Full( config ), folder.Root ) || !Inside( Full( cache ), folder.Root ) ) throw new ArgumentException( "设置和缓存没有指向测试文件夹。请用 tools/game-test/make.ps1 运行，不要直接运行这个命令" );
+        if( string.IsNullOrEmpty( config ) || !Inside( Full( config ), folder.Root ) || !Inside( Full( cache ), folder.Root ) ) throw new ArgumentException( "设置和缓存没有指向测试文件夹。请用 game-test 文件夹里的 make.ps1 运行，不要直接运行这个命令" );
         foreach( var other in keepOut.Where( k => !string.IsNullOrWhiteSpace( k ) ).Select( Full ) )
             if( Inside( folder.Root, other ) || Inside( other, folder.Root ) ) throw new ArgumentException( $"测试文件夹不能和这里重叠：{other}" );
         // make.ps1 may have made the settings folders already

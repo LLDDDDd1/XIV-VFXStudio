@@ -6,12 +6,12 @@
 
 ## 准备（只做一次）
 
-1. 装好 Penumbra 和游戏端插件 VFX Studio 1.2.1.0：
-   1. 登录 GitHub，打开[插件的编译页面](https://github.com/sparkbarry/XIV-VFXStudio/actions/runs/51131513839)，在最下面的 Artifacts 里下载：国服选 `VfxStudio-cn`，国际服选 `VfxStudio-global`。2027-03-22 过期，过期后在 Actions 里打开最近一次成功的 “Game plugin (Dalamud)”。
+1. 解压测试包 `XIV-VFXStudio-v…-win-x64.zip`。里面的 `game-test` 就是这个文件夹（源码里是 `tools/game-test`）。没有测试包时，装 .NET 10 SDK，脚本会从源码编译。
+2. 装好 Penumbra 和游戏端插件 VFX Studio 1.2.1.0：
+   1. 国服用测试包里的 `plugins\VfxStudio.zip`。国际服登录 GitHub，在[插件的编译页面](https://github.com/sparkbarry/XIV-VFXStudio/actions/runs/51131513839)最下面的 Artifacts 里下载 `VfxStudio-global`（2027-03-22 过期）。从源码运行的，国服也在那里下载 `VfxStudio-cn`。
    2. 解压到一个固定的文件夹。装过旧版的，先在 `/xlplugins` 里停用，再覆盖旧文件。
    3. 游戏里输入 `/xlsettings`，在“实验性”的“开发版插件位置”里填 `VfxStudio.dll` 的完整路径，点加号，再保存。
    4. 输入 `/xlplugins`，在开发版插件里启用 VFX Studio。
-2. 用解压好的 XIV-VFXStudio（要带 `vfx game-test` 命令的版本），或者装 .NET 10 SDK 从源码编译。
 
 ## 第一轮
 

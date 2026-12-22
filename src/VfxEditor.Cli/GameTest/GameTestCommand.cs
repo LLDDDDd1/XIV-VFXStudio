@@ -160,7 +160,7 @@ public sealed class GameTestCommand {
         if( mod.Length > 0 ) Folder.Launcher( "打开编辑器-打包", $"if exist \"%~dp0程序数据\\缓存\\pack\\pack.json\" ( {open} --workspace 4 ) else ( {open} --pack \"%~dp0{mod}\" )" );
         if( Round == 1 ) {
             Folder.Launcher( "脚下播放标尺", $"{cli} game-test play \"%~dp0.\"", "pause" );
-            Folder.Launcher( "可选-统计材质", $"{cli} material collect --out \"%~dp0记录\vfx-materials.json.gz\"", "pause" );
+            Folder.Launcher( "可选-统计材质", $"{cli} material collect --out \"%~dp0记录\\vfx-materials.json.gz\"", "pause" );
         }
         else Folder.Launcher( "打开编辑器-摆姿势", $"{open} --skill chara/action/emote/bow.tmb --pose" );
         Folder.Launcher( "打包结果", $"{cli} game-test collect \"%~dp0.\"", "if not errorlevel 1 start \"\" \"%~dp0.\"", "pause" );

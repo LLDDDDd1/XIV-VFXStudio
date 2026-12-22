@@ -1,5 +1,8 @@
+using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using VfxEditor.Standalone.Core;
 using VfxEditor.Standalone.Preview;
 
@@ -126,7 +129,7 @@ public sealed class GameTestCommand {
         Launchers( mod );
         foreach( var piece in Worn.Pieces.Where( p => p.Modded ) ) Facts.Add( ("已被别的模组改过", piece.Thing.Name) );
         string[] before = Round == 1
-            ? ["关掉 ReShade / GShade 一类的滤镜，否则截图的颜色不能用。", "这一轮只需要登录一次。先在室内做第 1～8 项，最后去室外截图。", "测试模组装进 Penumbra 后，把它的优先级调到最高（例如 99），免得被你平时的模组盖住。", "测完在 Penumbra 里删掉“VFX实测-第一轮”，再在 /vfxstudio 里点“撤回改动”，游戏就恢复原样。"]
+            ? ["关掉 HDR 和 ReShade / GShade 一类的滤镜，否则截图的颜色不能用。", "这一轮只需要登录一次。先在室内做第 1～8 项，最后去室外截图。", "测试模组装进 Penumbra 后，把它的优先级调到最高（例如 99），免得被你平时的模组盖住。", "测完在 Penumbra 里删掉“VFX实测-第一轮”，再在 /vfxstudio 里点“撤回改动”，游戏就恢复原样。"]
             : ["先在 Penumbra 里停用或删除“VFX实测-第一轮”。", "这一轮测不完也没关系，没测的留空就行。", "测试模组装进 Penumbra 后，把优先级调到最高（例如 99）。"];
         if( PluginNote.Length > 0 ) before = [PluginNote, .. before];
         File.WriteAllText( Folder.At( "勾选表.html" ), GameTestSheet.Html( Path.GetFileName( Folder.Root ), $"游戏实测 第{( Round == 1 ? "一" : "二" )}轮", before, Facts, Steps ) );
@@ -184,11 +187,32 @@ public sealed class GameTestCommand {
 
     private WornCharacter.Piece Need( string what, params string[] kinds ) => Worn.Of( kinds ) ?? throw new InvalidOperationException( $"生成时角色身上没有{what}。准备好后重新生成，或者跳过这一项" );
 
-    private void Add( string mod ) {
+    private ModPack Add( string mod ) {
         List<string> notes = [];
-        Pack.Add( ModPack.Open( mod, notes ) );
+        var opened = ModPack.Open( mod, notes );
+        Pack.Add( opened );
         foreach( var note in notes ) Console.WriteLine( "  " + note.Split( '¦' )[0] );
+        return opened;
     }
+
+    /// <summary>
+    /// A mod made by "vfx model test-mod", run as a program of its own because versions before 0.6 do not have it.
+    /// Returns the gear to put on, which the mod's description names.
+    /// </summary>
+    private string AddModelTest( string name, params string[] more ) {
+        var file = Path.Combine( Folder.Materials, name + ".pmp" );
+        var start = new ProcessStartInfo( Environment.ProcessPath ) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
+        foreach( var word in (string[])["model", "test-mod", file, .. more] ) start.ArgumentList.Add( word );
+        using var made = Process.Start( start );
+        var errors = made.StandardError.ReadToEndAsync();
+        var output = made.StandardOutput.ReadToEnd() + errors.Result;
+        made.WaitForExit();
+        File.WriteAllText( Path.Combine( Folder.Records, name + ".txt" ), output );
+        if( made.ExitCode != 0 || !File.Exists( file ) ) throw new InvalidOperationException( $"没有做出来。要用包含 PR 4（0.6 的新装备模型）的 XIV-VFXStudio 生成第二轮；如果已经是了，把“记录”里的“{name}.txt”发回来" );
+        return Gear( Add( file ) );
+    }
+
+    private static string Gear( ModPack mod ) => Regex.Match( mod.Description, "穿上：(.+?)（" ) is { Success: true } m ? $"“{m.Groups[1].Value}”" : "模组说明里写的装备";
 
     private const string NotShown = "双击“收集记录”，再写下：完全没变、变成别的样子，还是报错（原话）。";
 
@@ -268,9 +292,9 @@ public sealed class GameTestCommand {
             return Step( ["站在平地上，双击“脚下播放标尺”。", "走几步，看它跟不跟着。"], "角色左手边出现一根两米高的浅灰色刻度尺和 20 个色块，约 20 秒后消失；走动时跟着角色。", "把黑色窗口里“特效状态”那一行抄下来。", picture );
         } );
 
-        const string shot = "站着不动，把镜头转到角色正面，让 20 个色块都在画面里、不被挡住。";
+        const string shot = "站着不动，把镜头转到角色正面，让 20 个色块正对镜头、都在画面里、不被挡住，周围没有别的特效和强光。";
         TestStep Shot( string where ) => Steps.Exists( s => s.Id == "10" && s.Missing.Length == 0 )
-            ? Step( [where, "双击“脚下播放标尺”，" + shot, "用游戏自带的截图键截图（不要用带滤镜的截图工具）。"], "截图里能看清全部色块。不用判断颜色对不对，这张图是拿来量的。", "写下哪些色块看不清。", picture )
+            ? Step( [where, "双击“脚下播放标尺”，" + shot, "用游戏自带的截图键截图，存成 PNG；发的时候传原文件，不要经过会压缩图片的聊天软件。"], "截图里能看清全部色块。不用判断颜色对不对，这张图是拿来量的。", "写下哪些色块看不清。", picture )
             : throw new InvalidOperationException( "标尺没有做出来" );
         Test( "11", "标尺截图：室内", () => Shot( "在旅馆房间或自己的房子里，灯光正常的地方。" ) );
         Test( "12", "标尺截图：白天室外", () => Shot( "到室外没有遮挡的地方，天气是晴朗或碧空，艾欧泽亚时间在 9 点到 16 点之间（勾选表顶部有当前时间）。" ) );
@@ -284,9 +308,10 @@ public sealed class GameTestCommand {
         Test( "1", "第一轮的问题复测", () => Step( ["对照第一轮里标了“有问题”的项目，重新看一遍。"], "之前的问题都没有了。", "写下第几项、现在是什么样。" ) );
 
         Test( "2", "0.6 的小方块", () => {
-            if( Cube == null ) throw new InvalidOperationException( "小方块还没有做好。做好后加上 -Cube <文件.pmp> 重新生成" );
-            Add( Cube );
-            return Step( ["按小方块模组的说明穿上对应的装备。", "走几步，挥挥手。"], "看到一个方块，跟着它绑定的那根骨骼动。", "截图，并写下：没有方块、位置不对，还是不跟着动。" );
+            var gear = Cube == null ? AddModelTest( "小方块" ) : Gear( Add( Cube ) );
+            return Step( [$"头上戴{gear}，不要隐藏头部装备。", "做 /yes 和 /no。"],
+                "头顶上方浮着一个 20 厘米的方块，正面有一个小凸起，角色左手一侧有一个更小的凸起；方块像粘在头上一样跟着动。表面的花纹来自原装备，不用管。",
+                "正面截一张，低头或摇头时再截一张，并写下是哪一种：没有方块、在脚下、不跟着头动、凸起在背后或右手一侧、能看穿正面，还是全黑。" );
         } );
 
         Test( "3", "坐骑替换和骑乘姿势", () => {
@@ -335,6 +360,11 @@ public sealed class GameTestCommand {
             var option = Pack.AddAsOption( ModPack.Open( SlotFxMod, [] ), group, "开", out _ );
             var triggers = option.Files.Select( f => SlotFx.Trigger( f.GamePath ) ).OfType<string>().Distinct().ToList();
             return Step( [$"戴上触发它的装备{( triggers.Count > 0 ? $"（{string.Join( "、", triggers )}）" : "" )}。", "在 Penumbra 里把“SlotFX 成品”选成“开”，再选回“关”，每次输入 /penumbra redraw。"], "选“开”时特效正常显示，选“关”时消失。", NotShown );
+        } );
+
+        Test( "11", "0.6 重新生成的衣服", () => {
+            var gear = AddModelTest( "重新生成的衣服", "--garment" );
+            return Step( [$"身上穿{gear}，看它变成了另一件衣服。", "做 /dance 和 /sit。"], "和游戏里真正的衣服一样，肩、肘、腰弯得自然。", "截图，并写下是哪一种：没变、消失、有尖刺或部件拉到远处、明暗反了，还是全黑或花掉。" );
         } );
     }
 }

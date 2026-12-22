@@ -8,7 +8,7 @@ param(
     [string]$Race = "",       # 没连上游戏时要写，例如 c0201
     # 不想用身上穿的，就写物品名
     [string]$Body = "", [string]$Legs = "", [string]$Feet = "", [string]$Head = "", [string]$Hands = "", [string]$Weapon = "", [string]$Minion = "", [string]$Mount = "",
-    [string]$Cube = "",       # 第二轮：0.6 小方块的 .pmp
+    [string]$Cube = "",       # 第二轮：现成的 0.6 小方块 .pmp；不写就自动生成
     [string]$SlotFx = ""      # 第二轮：SlotFX Studio 导出的 .pmp
 )
 $ErrorActionPreference = 'Stop'

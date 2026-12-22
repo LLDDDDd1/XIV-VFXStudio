@@ -23,6 +23,8 @@
 
 骑上常用的坐骑，再双击 `生成第二轮.cmd`。没骑的话会用专属陆行鸟。
 
+0.6 的小方块和重新生成的衣服，要用包含 [PR 4](https://github.com/sparkbarry/XIV-VFXStudio/pull/4) 的 XIV-VFXStudio 才能生成。0.4.0 的测试包不含它，这两项会显示“没有生成”，其他项目照常。
+
 ## 不能自动找到时
 
 在 PowerShell 里运行 `make.ps1` 并加参数：
@@ -34,7 +36,7 @@
 | `-Out <文件夹>` | 换个地方放测试文件夹 |
 | `-Race c0201 -Body <物品名> -Legs … -Feet … -Weapon … -Minion …` | 没连上游戏，或不想用身上穿的 |
 | `-Mount <名称>` | 第二轮换哪只坐骑 |
-| `-Cube <文件.pmp>`、`-SlotFx <文件.pmp>` | 第二轮的小方块和 SlotFX 成品 |
+| `-Cube <文件.pmp>`、`-SlotFx <文件.pmp>` | 现成的小方块（不写就自动生成）和 SlotFX 成品 |
 
 脚本的退出和报错信息都留在黑色窗口里，没生成成功时把那段文字发回来。
 

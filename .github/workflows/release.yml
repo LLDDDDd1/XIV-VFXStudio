@@ -57,6 +57,16 @@ jobs:
           echo "version=$v" >> $env:GITHUB_OUTPUT
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
 
+      - name: Build the game plugin
+        shell: pwsh
+        run: |
+          $env:DALAMUD_HOME = ./tools/get-dalamud.ps1 -Build cn -OutDir (Join-Path $env:RUNNER_TEMP "dalamud")
+          dotnet build bridge/VfxStudio -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw "Plugin build failed" }
+          $zip = @(Get-ChildItem bridge/VfxStudio/bin -Recurse -Filter latest.zip)
+          if ($zip.Count -ne 1) { throw "Expected one plugin package, found $($zip.Count)" }
+          Copy-Item $zip[0].FullName dist/VfxStudio.zip -Force
+
       - name: Package unified GUI + CLI releases (Full + NoRuntime)
         shell: powershell
         run: |

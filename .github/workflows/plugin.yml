@@ -1,11 +1,12 @@
 name: Game plugin (Dalamud)
 
 # Builds bridge/VfxStudio against Dalamud's published files, so that the plugin package can be made without a game install.
-# The package lands in the run's artifacts; put it in dist/VfxStudio.zip to ship it.
+# The package lands in the run's artifacts, to try it in the game. A release builds its own the same way.
 on:
   push:
     paths:
       - 'bridge/**'
+      - 'tools/get-dalamud.ps1'
       - '.github/workflows/plugin.yml'
   workflow_dispatch:
 
@@ -45,18 +46,8 @@ jobs:
         env:
           DALAMUD: ${{ matrix.dalamud }}
         run: |
-          $url = "https://goatcorp.github.io/dalamud-distrib/latest.zip"
-          if ($env:DALAMUD -eq 'cn') {
-            $info = Invoke-RestMethod "https://aonyx.ffxiv.wang/Dalamud/Release/VersionInfo?track=release"
-            $info | ConvertTo-Json | Write-Host
-            $url = $info.downloadUrl
-          }
-          $zip = Join-Path $env:RUNNER_TEMP "dalamud.zip"
-          $dir = Join-Path $env:RUNNER_TEMP "dalamud"
-          Invoke-WebRequest $url -OutFile $zip
-          Expand-Archive $zip -DestinationPath $dir
-          Write-Host "Dalamud $((Get-Item (Join-Path $dir 'Dalamud.dll')).VersionInfo.FileVersion)"
-          "DALAMUD_HOME=$dir\" >> $env:GITHUB_ENV
+          $dir = ./tools/get-dalamud.ps1 -Build $env:DALAMUD -OutDir (Join-Path $env:RUNNER_TEMP "dalamud")
+          "DALAMUD_HOME=$dir" >> $env:GITHUB_ENV
 
       - name: Build
         run: dotnet build bridge/VfxStudio -c Release --nologo

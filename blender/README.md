@@ -80,7 +80,7 @@ the element flies from the caster's point to the middle of the target in that ma
 The curve's value is a place in the list (0 the `model`, 1 the first shape, 1.5 half way to the second). Every shape needs the same vertices and
 faces in the same order; one or two shapes besides the model, as the game's own effects never have more.
 `skin` covers the character's own body instead of a mesh: `"skin": { "edge": [5, 5, 6], "middle": [1, 1, 1], "power": 0.4, "texture": "coat.png", "tile": 2, "amount": [keys 0..1] }`.
-A curve holds at most 90 keys (the longest in the game's own effects has 95; one with 224 was not drawn and the game stopped responding). Position, rotation, scale and UV curves are thinned to fit; colour, alpha, brightness, stepped scroll and `fresnel` curves with more keys are refused. Keep one model below 12,966 vertices and 59,772 indices, the most any of the game's effects uses: the importer does not check this.
+A curve holds at most 90 keys (the longest in the game's own effects has 95; one with 224 was not drawn and the game stopped responding). Position, rotation, scale and UV curves are thinned to fit; colour, alpha, brightness, `fresnel`, `skin` and `morph` curves lose only keys that make no visible difference and are refused if still longer, as is stepped scroll. Keep one model below 12,966 vertices and 59,772 indices (19,924 triangles), the most any of the game's effects uses: more gives a warning.
 
 `look` (`"vfx/….avfx#3"`) takes the material of a game effect's particle instead of `texture`; with `"proxy": true` the whole particle, so `model` is not needed. `vfx spec <effect.avfx> --out x.json` writes this format.
 

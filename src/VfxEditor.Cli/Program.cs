@@ -54,6 +54,7 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
           vfx export --out <pmp> --name <name> <game path=file>...   write a mod (--into-mod with --use-mod: copy that mod with files replaced)
           vfx animation <pap> [--clip name] [--out x.glb]   list animations, or take one to Blender
           vfx animation <pap> --from x.glb --out new.pap    and back; .sklb skeletons work the same way
+          vfx animation <pap> --from x.bvh|x.vmd|x.fbx --out new.pap   retarget a motion of another skeleton (Mixamo, Unity humanoid, MMD; FBX needs Blender)
           vfx spec <json> [--out x.pmp|x.avfx] [--render x.png]   build an effect described by Blender
           vfx spec <effect.avfx> --out x.json   take an effect's meshes and their movement to Blender
           vfx template [id] [--main #rrggbb --accent #rrggbb --size 1 --length 1] [--replaces path] [--out x.pmp|x.avfx] [--render x.png]   start from a ready-made effect; no id lists them

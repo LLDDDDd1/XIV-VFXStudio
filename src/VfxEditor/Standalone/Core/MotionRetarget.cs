@@ -33,7 +33,8 @@ namespace VfxEditor.Standalone.Core {
                 PoseLayer.Enabled = true;
                 PoseLayer.Clear();
                 var (count, driven) = BvhImport.Apply( motion, skeleton, 0, moveHips );
-                if( driven.Count <= 1 ) throw new ArgumentException( "动作文件里的骨骼名一个也对不上（支持 Mixamo、Unity 人形、MMD 等命名）/ none of the file's joint names are known" );
+                // The hips are the file's first joint when no name says so, and carry n_hara with them: those alone are no match
+                if( driven.All( b => b is "j_kosi" or "n_hara" ) ) throw new ArgumentException( "动作文件里的骨骼名一个也对不上（支持 Mixamo、Unity 人形、MMD 等命名）/ none of the file's joint names are known" );
                 var old = pap.Animation( clip );
                 var wanted = driven.Select( skeleton.IndexOf ).Where( i => i >= 0 && !old.Bones.Contains( i ) ).Distinct().ToArray();
                 if( wanted.Length > 0 ) {

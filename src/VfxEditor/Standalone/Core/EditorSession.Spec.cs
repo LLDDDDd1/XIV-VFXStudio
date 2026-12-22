@@ -163,7 +163,7 @@ namespace VfxEditor.Standalone.Core {
                     foreach( var part in new AvfxBase[] { curve.PreBehavior, curve.PostBehavior, curve.Random, curve.KeyList } ) part.SetAssigned( true );
                     curve.PostBehavior.Value = morph["loop"]?.GetValue<bool>() == true ? CurveBehavior.Repeat : CurveBehavior.Const;
                     curve.Keys.Clear();
-                    foreach( var (time, value) in Keys( morph["curve"], 1, default ) ) {
+                    foreach( var (time, value) in Thin( Keys( morph["curve"], 1, default ), "morph.curve" ) ) {
                         if( value.X < 0 || value.X > others.Count ) throw new ArgumentException( $"morph.curve: {value.X}，应在 0..{others.Count} 之间 / out of range" );
                         curve.Keys.Add( new AvfxCurveKey( curve, KeyType.Linear, time, 1, 1, value.X ) );
                     }
@@ -206,7 +206,7 @@ namespace VfxEditor.Standalone.Core {
                     foreach( var part in EffectBatch.Children( owner ) ) if( part != owner && !kept.Contains( part ) && part is AvfxCurveData ) part.SetAssigned( false );
                 }
                 // One colour, or keys with four numbers each
-                List<(int Time, Vector4 Value)> Colours( string key ) => fresnel[key] is JsonArray { Count: > 0 } k && k[0] is JsonObject ? Keys( k, 4, Vector4.One ) is { Count: <= MostKeys } few ? few : throw new ArgumentException( $"fresnel.{key}: {k.Count} 个关键帧，最多 {MostKeys} / too many keys" ) : [(0, Colour( key ))];
+                List<(int Time, Vector4 Value)> Colours( string key ) => fresnel[key] is JsonArray { Count: > 0 } k && k[0] is JsonObject ? Thin( Keys( k, 4, Vector4.One ), $"fresnel.{key}" ) : [(0, Colour( key ))];
                 Vector4 Colour( string key ) => fresnel[key] is JsonArray c ? new( ( float )c[0]!.GetValue<double>(), ( float )c[1]!.GetValue<double>(), ( float )c[2]!.GetValue<double>(), c.Count > 3 ? ( float )c[3]!.GetValue<double>() : 1 ) : Vector4.One;
                 var (edge, middle) = (Colours( "edge" ), Colours( "middle" ));
                 var apart = fresnel["separateAlpha"]?.GetValue<bool>() == true;
@@ -355,9 +355,9 @@ namespace VfxEditor.Standalone.Core {
             }
 
             // Colour, at frames counted from the element's start
-            var colour = Keys( e["color"], 3, new( 1, 1, 1, 0 ) );
-            Data( Curve( id, $"{particle}.Color.RGB", Fits( [.. colour.Select( k => ( JsonNode )new JsonObject { ["time"] = k.Time, ["value"] = new JsonArray( k.Value.X, k.Value.Y, k.Value.Z ) } )], "color" ), "Const", "Const", null ) );
-            void Scalar( string path, string key, float fallback ) => Data( Curve( id, path, Fits( [.. Keys( e[key], 1, new( fallback ) ).Select( k => ( JsonNode )new JsonObject { ["time"] = k.Time, ["value"] = k.Value.X } )], key ), "Const", "Const", null ) );
+            var colour = Thin( Keys( e["color"], 3, new( 1, 1, 1, 0 ) ), "color" );
+            Data( Curve( id, $"{particle}.Color.RGB", [.. colour.Select( k => ( JsonNode )new JsonObject { ["time"] = k.Time, ["value"] = new JsonArray( k.Value.X, k.Value.Y, k.Value.Z ) } )], "Const", "Const", null ) );
+            void Scalar( string path, string key, float fallback ) => Data( Curve( id, path, [.. Thin( Keys( e[key], 1, new( fallback ) ), key ).Select( k => ( JsonNode )new JsonObject { ["time"] = k.Time, ["value"] = k.Value.X } )], "Const", "Const", null ) );
             Scalar( $"{particle}.Color.A", "alpha", 1 );
             Scalar( $"{particle}.Color.Bri", "brightness", 1 );
             Constant( $"{particle}.Color.SclA", 1 );
@@ -498,7 +498,7 @@ namespace VfxEditor.Standalone.Core {
                 foreach( var (time, v) in keys ) curve.Keys.Add( new AvfxCurveKey( curve, KeyType.Linear, time, v.X, v.Y, v.Z ) );
             }
             static Vector3 Last( float v ) => new( 1, 1, v );
-            List<(int Time, Vector4 Value)> edge = Keys( skin["edge"], 3, Vector4.One ), middle = Keys( skin["middle"], 3, Vector4.One ), amount = Keys( skin["amount"], 1, Vector4.One );
+            List<(int Time, Vector4 Value)> edge = Thin( Keys( skin["edge"], 3, Vector4.One ), "skin.edge" ), middle = Thin( Keys( skin["middle"], 3, Vector4.One ), "skin.middle" ), amount = Thin( Keys( skin["amount"], 1, Vector4.One ), "skin.amount" );
             foreach( var (colour, keys) in new[] { (data.ColorBegin, edge), (data.ColorEnd, middle) } ) {
                 Put( colour.RGB, keys.Select( k => (k.Time, new Vector3( k.Value.X, k.Value.Y, k.Value.Z )) ) );
                 Put( colour.A, amount.Select( k => (k.Time, Last( k.Value.X )) ) );
@@ -580,6 +580,22 @@ namespace VfxEditor.Standalone.Core {
 
         // The longest curve in the game's 4484 effects has 95 keys. One with 224 was not drawn, and the game stopped responding soon after.
         private const int MostKeys = 90;
+
+        /// <summary>A curve with more keys than the game takes loses those a straight line between its neighbours replaces unseen; what is still too long is refused.</summary>
+        private static List<(int Time, Vector4 Value)> Thin( List<(int Time, Vector4 Value)> keys, string what ) {
+            if( keys.Count <= MostKeys ) return keys;
+            var kept = new List<(int Time, Vector4 Value)> { keys[0] };
+            for( var from = 0; from < keys.Count - 1; ) {
+                bool Straight( int end ) => Enumerable.Range( from + 1, end - from - 1 ).All( i => {
+                    var off = Vector4.Abs( Vector4.Lerp( keys[from].Value, keys[end].Value, ( keys[i].Time - keys[from].Time ) / ( float )( keys[end].Time - keys[from].Time ) ) - keys[i].Value );
+                    return MathF.Max( MathF.Max( off.X, off.Y ), MathF.Max( off.Z, off.W ) ) <= 0.002f;
+                } );
+                var to = from + 1;
+                while( to + 1 < keys.Count && Straight( to + 1 ) ) to++;
+                kept.Add( keys[from = to] );
+            }
+            return kept.Count <= MostKeys ? kept : throw new ArgumentException( $"{what}: {keys.Count} 个关键帧，精简后还有 {kept.Count} 个，最多 {MostKeys} / too many keys" );
+        }
 
         private static JsonArray Fits( JsonArray keys, string what ) => keys.Count <= MostKeys ? keys : throw new ArgumentException( $"{what}: {keys.Count} 个关键帧，最多 {MostKeys} / too many keys" );
 

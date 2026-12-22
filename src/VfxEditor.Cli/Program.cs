@@ -767,7 +767,7 @@ switch( command ) {
         return worstTurned < 1 && worstOther < 1 ? 0 : 2;
     }
     case "animation": {
-        // vfx animation <pap> [--clip name] [--out x.glb]   |   vfx animation <pap> --from x.glb [--clip name] --out new.pap
+        // vfx animation <pap> [--clip name] [--out x.glb]   |   vfx animation <pap> --from x.glb|x.bvh|x.vmd|x.fbx [--clip name] --out new.pap
         var (clipName, motionOut, motionFrom, motionOver) = (Option( "--clip" ) ?? "", Option( "--out" ), Option( "--from" ), Flag( "--overwrite" ));
         var motions = new EditorSession();
         var motionPath = argList[1];

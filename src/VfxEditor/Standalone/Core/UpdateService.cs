@@ -61,7 +61,7 @@ namespace VfxEditor.Standalone.Core {
     /// Updating replaces the shared app/ directory and root launchers so GUI (XIV-VFXStudio.exe) and CLI (vfx.exe) stay in lockstep.
     /// </summary>
     public static class UpdateService {
-        public const string DefaultRepo = "LLDDDDd1/XIV-VFXStudio";
+        public const string DefaultRepo = "sparkbarry/XIV-VFXStudio";
         public static readonly TimeSpan AutoCheckInterval = TimeSpan.FromHours( 24 );
 
         private sealed class StateFile {

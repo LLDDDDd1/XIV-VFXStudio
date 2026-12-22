@@ -11,7 +11,7 @@
 <p align="center">
   <a href="#简体中文">简体中文</a> ·
   <a href="#english">English</a> ·
-  <a href="https://github.com/LLDDDDd1/XIV-VFXStudio/issues">问题反馈 / Issues</a> ·
+  <a href="https://github.com/sparkbarry/XIV-VFXStudio/issues">问题反馈 / Issues</a> ·
   <a href="LICENSE">MIT License</a>
 </p>
 
@@ -77,9 +77,9 @@
 
 ### 社区交流与问题反馈
 
-- **项目地址**：<https://github.com/LLDDDDd1/XIV-VFXStudio>
+- **项目地址**：<https://github.com/sparkbarry/XIV-VFXStudio>
 - **讨论 QQ 群**：`1136618652`
-- **提交反馈**：使用问题、Bug 或功能建议均可通过 **QQ 群（1136618652）** 或 **[GitHub Issues](https://github.com/LLDDDDd1/XIV-VFXStudio/issues)** 提交反馈。
+- **提交反馈**：使用问题、Bug 或功能建议均可通过 **QQ 群（1136618652）** 或 **[GitHub Issues](https://github.com/sparkbarry/XIV-VFXStudio/issues)** 提交反馈。
 
 ---
 
@@ -143,9 +143,9 @@ A **standalone desktop** authoring suite built on [VFXEditor](https://github.com
 
 ### Community & Feedback
 
-- **Repository**: <https://github.com/LLDDDDd1/XIV-VFXStudio>
+- **Repository**: <https://github.com/sparkbarry/XIV-VFXStudio>
 - **Discussion QQ Group**: `1136618652`
-- **Feedback**: Report bugs or submit feature suggestions via **QQ Group (`1136618652`)** or **[GitHub Issues](https://github.com/LLDDDDd1/XIV-VFXStudio/issues)**.
+- **Feedback**: Report bugs or submit feature suggestions via **QQ Group (`1136618652`)** or **[GitHub Issues](https://github.com/sparkbarry/XIV-VFXStudio/issues)**.
 
 ---
 

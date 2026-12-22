@@ -127,3 +127,4 @@ finally {
 }
 if ($script:failed -gt 0) { throw "$($script:failed) update check(s) failed" }
 Write-Host 'UPDATE PASSED'
+exit 0 # not the exit code of the refused update above

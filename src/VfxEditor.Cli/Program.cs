@@ -74,7 +74,7 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
           vfx pose [--race c0101] [--load x.pose|x.json] [--turn bone=x,y,z] [--ik bone=x,y,z --depth 2] [--mirror l|r|flip] [--export out.pose] [--pages] [--check]
           vfx render <avfx> ... [--ground] [--no-occlude] [--ground-height m]   the ground and what it hides
           vfx update [--check|--apply|--open|--skip]   check GitHub Releases or update GUI & CLI together
-          vfx version                         print version
+          vfx version [--newer <a> <b>]       print version, or say whether a is newer than b
 
         options: --game <install dir>  --json  --use-mod <pmp> (its files replace the game's)
         Paths that are not local files are read from the game install (Lumina).
@@ -83,6 +83,11 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
 }
 
 if( argList[0] is "version" or "--version" or "-v" ) {
+    if( argList.Count == 4 && argList[1] == "--newer" ) {
+        var newer = UpdateService.IsNewerVersion( argList[2], argList[3] );
+        Console.WriteLine( newer ? "newer" : "not newer" );
+        return newer ? 0 : 1;
+    }
     var installInfo = UpdateService.DetectInstall();
     if( json ) {
         Console.WriteLine( new JsonObject {

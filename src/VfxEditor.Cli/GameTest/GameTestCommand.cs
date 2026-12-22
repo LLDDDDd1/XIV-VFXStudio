@@ -257,9 +257,9 @@ public sealed class GameTestCommand {
             foreach( var line in ShaderEffect.Write( sample ) ) if( line.StartsWith( "ERROR" ) ) throw new InvalidOperationException( line );
             Add( sample );
             var necklace = ModelSwap.All().Find( t => t is { Kind: "neck", Model: 53 } )?.Name ?? "皇帝的新项链";
-            return Step( [$"戴上“{necklace}”（用 Glamourer 换上也行），转到背后看。", "在 Penumbra 里把这个模组的“步骤”依次选成 1、2、3，每次选完输入 /penumbra redraw。", "选到 3 时，做一次 /joy。"],
-                "步骤 1：背后有一块半透明的蓝色方块。步骤 2：一圈一直在流动的火焰光环。步骤 3：平时很暗，做 /joy 时从正上方开始顺时针亮起，动作结束时亮满。",
-                "三步分别写“有 / 没有”，看到的截图。前一步没有，后面的就不用测了。" );
+            return Step( [$"戴上“{necklace}”（用 Glamourer 换上也行），确认没有隐藏饰品，转到背后看。", "在 Penumbra 里把这个模组的“步骤”依次选成 1、2、3，每次选完输入 /penumbra redraw。", "选到 3 时，做一次 /joy。"],
+                "步骤 1：背后有一块约 1.2 米的半透明蓝色方块。步骤 2：一圈一直在流动的火焰光环。步骤 3：平时很暗，做 /joy 时从正上方开始顺时针亮起，动作结束时亮满。拉拉菲尔的光环会扁一些，算正常。",
+                "写下角色种族，三步分别是“有 / 没有”，附截图。步骤 2 写明是不动还是没有花纹；步骤 3 写明是一直全亮、全暗还是乱闪。前一步没有，后面的就不用测了。游戏崩溃的话，先在 Penumbra 里关掉这个模组。" );
         } );
 
         var picture = "";

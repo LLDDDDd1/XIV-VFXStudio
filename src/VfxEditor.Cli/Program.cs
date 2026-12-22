@@ -63,6 +63,7 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
           vfx swap [kind] [what changes] [what it becomes | model.mdl] [--from kind] [--out <pmp>]   replace the model of gear, a minion or a mount
           vfx parts <kind> <name> [files or folder…] [--export <folder>] [--out <pmp>]   its models, materials and textures; put files of your own in their place by name
           vfx replace <skill>=<other>[:motion|:effects]... [--out <pmp> --name <name>]   make a skill look like another
+          vfx material collect [--out vfx-materials.json.gz]   the settings of the game's materials in one file, to count elsewhere; changes nothing
           vfx check <path>...                 the checks an export runs
           vfx mod <pmp> [text] [--ext avfx]   list a mod's files by option
           vfx mod <pmp> --check               parse + write back every supported file of a mod
@@ -1546,6 +1547,7 @@ switch( command ) {
         Console.WriteLine( $"{looked} particles, {settings.Count} different settings, {bad} problems" );
         return bad == 0 && looked > 0 ? 0 : 1;
     }
+    case "material" when rest is ["collect", ..]: return VfxEditor.Cli.MaterialCollect.Run( Option( "--out" ) );
     case "template-check": {
         // vfx template-check: every template, as it is and at both ends of size and length, builds without warnings, shows something, and ends
         var (checker, wrong) = (new EditorSession(), 0);

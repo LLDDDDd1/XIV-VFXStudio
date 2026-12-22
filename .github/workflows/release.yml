@@ -8,7 +8,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/release.yml'
-      - 'tools/*.ps1'
+      - 'tools/**'
       - 'bridge/**'
       - 'Directory.Build.props'
   workflow_dispatch:
@@ -85,8 +85,13 @@ jobs:
 
       - name: Package unified GUI + CLI releases (Full + NoRuntime)
         shell: powershell
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          .\tools\package-release.ps1 -Configuration Release -Version "${{ steps.ver.outputs.version }}" -OutDir "out" -Variant All
+          # Builds to try (pull requests and test versions) bring the in-game test along; releases do not
+          $test = $env:EVENT_NAME -eq 'pull_request' -or $env:VERSION.Contains('-')
+          .\tools\package-release.ps1 -Configuration Release -Version $env:VERSION -OutDir "out" -Variant All -WithGameTest:$test
 
       # What a user does first: unpack the full package somewhere new and start it, with its own .NET and no game installed
       - name: Try the full package

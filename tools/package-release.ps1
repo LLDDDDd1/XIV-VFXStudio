@@ -3,7 +3,9 @@
     [string]$Version = "",
     [string]$OutDir = "",
     [ValidateSet("All", "Full", "NoRuntime")]
-    [string]$Variant = "All"
+    [string]$Variant = "All",
+    # Test packages also carry tools/game-test, for trying the build in the game
+    [switch]$WithGameTest
 )
 
 $ErrorActionPreference = "Stop"
@@ -291,6 +293,9 @@ foreach ($f in @("ffxiv_vfx.zip", "VfxStudio.zip", "README.md")) {
     $src = Join-Path $repoRoot "dist\$f"
     if (Test-Path $src) { Copy-Item -Path $src -Destination $pluginsDir -Force }
 }
+
+$gameTest = Join-Path $repoRoot "tools\game-test"
+if ($WithGameTest -and (Test-Path $gameTest)) { Copy-Item -Path $gameTest -Destination $commonDir -Recurse -Force }
 
 if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
 

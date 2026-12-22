@@ -11,7 +11,6 @@
 <p align="center">
   <a href="#简体中文">简体中文</a> ·
   <a href="#english">English</a> ·
-  <a href="docs/FEATURES.md">详细说明 / Details</a> ·
   <a href="https://github.com/LLDDDDd1/XIV-VFXStudio/issues">问题反馈 / Issues</a> ·
   <a href="LICENSE">MIT License</a>
 </p>

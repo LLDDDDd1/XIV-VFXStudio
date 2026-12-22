@@ -12,6 +12,8 @@ namespace VfxEditor.SklbFormat.Mapping {
             Mapping = mapping;
         }
 
+        public override string GetText( SklbSimpleMapping item, int idx ) => $"{item.BoneA.GetText( Mapping.MappedSkeleton )} → {item.BoneB.GetText( Mapping.Bones.Bones )}"; // standalone
+
         protected override bool DrawLeftItem( SklbSimpleMapping item, int idx ) {
             using var _ = ImRaii.PushId( idx );
 

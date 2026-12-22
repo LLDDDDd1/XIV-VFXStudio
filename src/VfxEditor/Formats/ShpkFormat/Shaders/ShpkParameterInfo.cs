@@ -25,6 +25,13 @@ namespace VfxEditor.Formats.ShpkFormat.Shaders {
             Type = type;
         }
 
+        public ShpkParameterInfo( ShaderFileType type, string name, int kind, int slot, int size ) : this( type ) {
+            Value.Value = name;
+            IsTexture.Value = kind;
+            Slot.Value = slot;
+            Size.Value = size;
+        }
+
         public ShpkParameterInfo( BinaryReader reader, ShaderFileType type ) : this( type ) {
             TempId = reader.ReadUInt32(); // Id
             TempStringOffset = reader.ReadInt32();

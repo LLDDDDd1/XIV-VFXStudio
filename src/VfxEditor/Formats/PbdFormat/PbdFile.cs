@@ -138,7 +138,7 @@ namespace VfxEditor.Formats.PbdFormat {
             using var right = ImRaii.Child( "Right" );
 
             if( Selected != null ) {
-                using var color = ImRaii.PushColor( ImGuiCol.Button, UiUtils.RED_COLOR );
+                using var color = ImRaii.PushColor( Standalone.Gui.Modern ? ImGuiCol.ButtonHovered : ImGuiCol.Button, UiUtils.RED_COLOR );
                 if( UiUtils.IconButton( FontAwesomeIcon.Trash, "Delete" ) ) Delete( Selected );
             }
 

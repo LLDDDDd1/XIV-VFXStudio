@@ -7,6 +7,8 @@ namespace VfxEditor.Formats.AtchFormat.Entry {
     public class AtchEntrySplitView : CommandSplitView<AtchEntry> {
         public AtchEntrySplitView( List<AtchEntry> items ) : base( "Entry", items, false, null, () => new() ) { }
 
+        public override string GetText( AtchEntry item, int idx ) => $"{item.Name.Value}  {item.WeaponName}"; // standalone
+
         protected override bool DrawLeftItem( AtchEntry item, int idx ) {
             using var _ = ImRaii.PushId( idx );
 

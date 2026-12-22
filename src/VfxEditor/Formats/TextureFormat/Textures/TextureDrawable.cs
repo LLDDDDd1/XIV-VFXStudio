@@ -18,6 +18,8 @@ namespace VfxEditor.Formats.TextureFormat.Textures {
         }
 
         protected abstract TexturePreview GetPreview();
+        /// <summary>standalone: the picture itself, to draw it any size.</summary>
+        public TexturePreview Picture => GetPreview();
         protected abstract TextureDataFile GetRawData();
 
         protected abstract void OnReplace( string importPath );

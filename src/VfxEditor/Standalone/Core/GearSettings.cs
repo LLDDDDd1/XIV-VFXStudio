@@ -16,8 +16,12 @@ namespace VfxEditor.Standalone.Core {
 
         /// <summary>What the effects among some files need, taken from a mod that has it or worked out from the game's tables.</summary>
         public static List<JObject> For( IEnumerable<string> gamePaths, ModPackage from, List<ModChecks.Issue> issues ) {
-            var result = new List<JObject>();
-            foreach( var path in gamePaths ) {
+            var paths = gamePaths.ToList();
+            // A model swap knows what it needs
+            var result = ModelSwap.SettingsFor( paths ).Select( s => ( JObject )s.DeepClone() ).ToList();
+            var swapped = ModelSwap.Swaps.SelectMany( s => s.Files.Keys ).ToHashSet();
+            foreach( var path in paths ) {
+                if( swapped.Contains( path ) ) continue;
                 if( Effect.Match( path ) is not { Success: true } m ) continue;
                 var (kind, set, number) = (m.Groups[1].Value, m.Groups[2].Value, int.Parse( m.Groups[3].Value ));
                 var id = int.Parse( set[1..] );
@@ -57,6 +61,13 @@ namespace VfxEditor.Standalone.Core {
             }
         }
 
-        public static string Describe( JObject setting ) => setting["Manipulation"] is JObject c ? $"{c["ObjectType"]} {c["PrimaryId"]} {c["EquipSlot"]} #{c["Variant"]} → VFX {c["Entry"]?["VfxId"]}" : "";
+        /// <summary>Whether settings already make the gear show this effect.</summary>
+        public static bool Shown( string path, IEnumerable<JToken> settings ) => Effect.Match( path ) is { Success: true } m && settings.Any( s => s["Type"]?.ToString() == "Imc"
+            && ( int? )s["Manipulation"]?["PrimaryId"] == int.Parse( m.Groups[2].Value[1..] ) && ( int? )s["Manipulation"]?["Entry"]?["VfxId"] == int.Parse( m.Groups[3].Value ) );
+
+        public static string Describe( JObject setting ) => setting["Manipulation"] is not JObject c ? "" : setting["Type"]?.ToString() switch {
+            "Imc" => $"{c["ObjectType"]} {c["PrimaryId"]} {c["EquipSlot"] ?? c["SecondaryId"]} #{c["Variant"]} → VFX {c["Entry"]?["VfxId"]}",
+            var type => $"{type} {c["SetId"]} {c["Slot"]} {c["Race"]} {c["Gender"]}".TrimEnd(),
+        };
     }
 }

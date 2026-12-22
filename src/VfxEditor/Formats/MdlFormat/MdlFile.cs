@@ -142,6 +142,12 @@ namespace VfxEditor.Formats.MdlFormat {
             }
 
             StringTablePadding = ( uint )( stringEndPos - reader.BaseStream.Position );
+            // Some tools leave gaps between the strings, so the last ones come after the count has run out
+            while( reader.BaseStream.Position < stringEndPos ) {
+                var pos = ( uint )( reader.BaseStream.Position - stringStartPos );
+                var value = FileUtils.ReadString( reader );
+                if( value.Length > 0 ) data.OffsetToString.TryAdd( pos, value );
+            }
             reader.BaseStream.Position = stringEndPos;
 
             // ====== MODEL HEADER =======
@@ -207,7 +213,7 @@ namespace VfxEditor.Formats.MdlFormat {
 
             OldStringTable = data.StringTable;
 
-            BoneTables = Version == VERSION_6 ? new MdlBoneTablesV6( reader, boneTableCount, data ) : new MdlBoneTables( reader, boneTableCount, data );
+            BoneTables = Version == VERSION_6 ? new MdlBoneTablesV6( reader, boneTableCount, data, ( ushort )Unknown7.Value ) : new MdlBoneTables( reader, boneTableCount, data );
 
             // // ======== SHAPES ============
 
@@ -379,7 +385,7 @@ namespace VfxEditor.Formats.MdlFormat {
             BgChangeMaterialIndex.Write( writer );
             BgCrestChangeMaterialIndex.Write( writer );
             Unknown6.Write( writer );
-            Unknown7.Write( writer );
+            writer.Write( ( ushort )( BoneTables is MdlBoneTablesV6 tables ? tables.Total : Unknown7.Value ) );
             Unknown8.Write( writer );
             Unknown9.Write( writer );
             FileUtils.Pad( writer, 6 ); // Padding

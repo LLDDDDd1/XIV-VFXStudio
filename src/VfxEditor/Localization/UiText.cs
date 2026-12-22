@@ -14,7 +14,9 @@ namespace VfxEditor.Localization {
         private static readonly Regex Chinese = new(@"[\u3400-\u9fff]", RegexOptions.Compiled);
 
         public static string Text(string english) {
-            if(string.IsNullOrEmpty(english) || Chinese.IsMatch(english) || english.StartsWith("##", StringComparison.Ordinal)) return english;
+            if(string.IsNullOrEmpty(english)) return english;
+            if(ReferenceEquals(english, Standalone.Editor.Pages.Muted)) return ""; // standalone: written on the left already
+            if(Chinese.IsMatch(english) || english.StartsWith("##", StringComparison.Ordinal)) return english;
             if(Cache.TryGetValue(english, out var cached)) return Standalone.Gui.Upstream(cached, english); // standalone: one language at a time
             var trimmed = english.Trim();
             string translated;
@@ -42,6 +44,7 @@ namespace VfxEditor.Localization {
 
         public static string Label(string english) {
             if(string.IsNullOrEmpty(english) || english.StartsWith("##", StringComparison.Ordinal)) return english;
+            if(ReferenceEquals(english, Standalone.Editor.Pages.Muted)) return "##" + english; // standalone: written on the left already
             var separator = english.IndexOf("##", StringComparison.Ordinal);
             var visible = separator < 0 ? english : english[..separator];
             var display = Text(visible);
@@ -63,6 +66,13 @@ namespace VfxEditor.Localization {
 
         private const string PhraseCatalog = """
 File=文件
+Partially Verified=部分已校验
+Parsing Issues=读写不一致
+Unsupported=无法校验
+Verification is not supported for this file or file type=这种文件没有办法自动校验，不代表有问题
+Clear Blue=清除蓝色
+Theme Flags=主题标志
+Classic FF=经典 FF
 New Window=新建窗口
 Close Window=关闭窗口
 Open Recent=最近打开

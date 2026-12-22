@@ -51,6 +51,8 @@ namespace VfxEditor.Formats.TmbFormat.Track {
             }
         }
 
+        public override string GetText( Tmtr item, int idx ) => $"Track {idx}"; // standalone
+
         protected override bool DrawLeftItem( Tmtr item, int idx ) {
             using var _ = ImRaii.PushId( idx );
 

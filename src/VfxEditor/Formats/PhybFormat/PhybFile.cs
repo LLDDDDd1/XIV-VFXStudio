@@ -126,7 +126,7 @@ namespace VfxEditor.PhybFormat {
             ImGui.Separator();
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 2 );
 
-            var size = SkeletonView.CalculateSize( SkeletonTabOpen, Plugin.Configuration.PhybSkeletonSplit );
+            var size = Standalone.Editor.Pages.New ? new Vector2( 0 ) /* standalone: the preview shows it */ : SkeletonView.CalculateSize( SkeletonTabOpen, Plugin.Configuration.PhybSkeletonSplit );
 
             using var style = ImRaii.PushStyle( ImGuiStyleVar.WindowPadding, new Vector2( 0, 0 ) );
             using( var child = ImRaii.Child( "Child", size, false ) ) {
@@ -161,7 +161,7 @@ namespace VfxEditor.PhybFormat {
                 }
             }
 
-            if( !SkeletonTabOpen ) Skeleton.DrawSplit( ref Plugin.Configuration.PhybSkeletonSplit );
+            if( !SkeletonTabOpen && !Standalone.Editor.Pages.New ) Skeleton.DrawSplit( ref Plugin.Configuration.PhybSkeletonSplit );
         }
 
         public void AddPhysicsObjects( MeshBuilders meshes, Dictionary<string, Bone> boneMatrixes ) {

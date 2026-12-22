@@ -38,6 +38,7 @@ internal sealed unsafe class HostUi {
         FirstRun = firstRun;
         Bench = new( scale, modern ) { Switched = OnSwitch, Restored = OpenPanels, Front = title => Gui.ToFront( title ), OnModeChanged = mode => { Start?.Dismiss(); ApplyModePanels( mode ); } };
         Preview = preview;
+        global::VfxEditor.Standalone.Editor.Pages.EffectPage = new InspectorWindow( preview.Selection ).Draw;
         global::VfxEditor.Standalone.Editor.PapMotionPanel.Preview = preview.PlayClip;
         global::VfxEditor.Standalone.Editor.PapMotionPanel.PlaySkill = preview.PlaySkill;
         global::VfxEditor.Standalone.Editor.PapMotionPanel.SendToBlender = SendToBlender;
@@ -205,6 +206,8 @@ internal sealed unsafe class HostUi {
         foreach( var m in Managers() ) m.IsOpen = false;
         if( Plugin.TextureManager != null ) Plugin.TextureManager.IsOpen = false;
         if( Outliner != null ) Outliner.IsOpen = false;
+        if( Pack != null ) Pack.IsOpen = false;
+        if( Slot != null ) Slot.IsOpen = false;
         if( Graph != null ) Graph.IsOpen = false;
         if( Timeline != null ) Timeline.IsOpen = false;
         if( Curves != null ) Curves.IsOpen = false;
@@ -214,6 +217,7 @@ internal sealed unsafe class HostUi {
         if( Lights != null ) Lights.IsOpen = false;
         if( Exports != null ) Exports.IsOpen = false;
         if( Replacing != null ) Replacing.IsOpen = false;
+        if( Swapping != null ) Swapping.IsOpen = false;
     }
 
     /// <summary>Activates each workspace's distinct set of UI panels & editors while hiding unrelated ones.</summary>
@@ -259,13 +263,18 @@ internal sealed unsafe class HostUi {
                 break;
             case 3: // 技能与模组: Center(wide)=Preview, Bottom(full)=Arrange, Right=TMB+SCD+ULD+Replace+Export (no left dock)
                 OpenArrange();
-                if( GamePath != null ) OpenReplace();
+                if( GamePath != null ) { OpenReplace(); OpenSwap(); }
                 OpenExport();
                 Plugin.UldManager?.Show();
                 Plugin.ScdManager?.Show();
                 Plugin.TmbManager?.Show();
                 if( Gui.Modern ) Gui.ToFront( ArrangeWindow.Title );
                 if( FirstManager( Plugin.TmbManager ) is { } tmb ) Gui.ToFront( tmb.WindowName );
+                break;
+            case 4: // 打包与 SlotFX: Center=the mod pack (the preview is the tab behind it), Right=SlotFX
+                OpenPack();
+                Gui.ToFront( PackWindow.Title );
+                Gui.ToFront( SlotFxWindow.Title );
                 break;
         }
     }
@@ -281,6 +290,7 @@ internal sealed unsafe class HostUi {
 
     private void FollowEditor() {
         if( !Gui.Modern || Preview == null || Gui.ShownEditor is not { } shown ) return;
+        if( Bench.Workspace == 4 ) return; // packing: a file opened from there is only a tab beside it
         // An animation in front: the pose studio opens as a tab beside the outliner
         var pap = shown.Group == ( object? )Plugin.PapManager;
         if( pap && !PapInFront ) {
@@ -360,7 +370,7 @@ internal sealed unsafe class HostUi {
                 FrameProfile.Time( "  preview: draw", Preview.Draw );
             } );
         }
-        foreach( var (name, draw) in new (string, Action?)[] { ("Mods", Mods == null ? null : Mods.Draw), ("Export", Exports == null ? null : Exports.Draw), ("Replace", Replacing == null ? null : Replacing.Draw), ("Templates", Templates == null ? null : Templates.Draw), ("Motions", Motions == null ? null : Motions.Draw), ("Texture", Textures == null ? null : Textures.Draw),
+        foreach( var (name, draw) in new (string, Action?)[] { ("Mods", Mods == null ? null : Mods.Draw), ("ModelSwap", Swapping == null ? null : Swapping.Draw), ("Export", Exports == null ? null : Exports.Draw), ("Pack", Pack == null ? null : Pack.Draw), ("SlotFx", Slot == null ? null : Slot.Draw), ("Replace", Replacing == null ? null : Replacing.Draw), ("Templates", Templates == null ? null : Templates.Draw), ("Motions", Motions == null ? null : Motions.Draw), ("Texture", Textures == null ? null : Textures.Draw),
             ("Lights", Lights == null ? null : Lights.Draw), ("Pose", Pose == null ? null : Pose.Draw), ("Arrange", Arrange == null ? null : Arrange.Draw), ("Library", Library == null ? null : Library.Draw), ("Character", Character == null ? null : Character.Draw), ("Materials", Materials == null ? null : Materials.Draw), ("Outliner", Outliner == null ? null : Outliner.Draw), ("Graph", Graph == null ? null : Graph.Draw),
             ("Timeline", Timeline == null ? null : Timeline.Draw), ("Curves", Curves == null ? null : Curves.Draw), ("Presets", Presets == null ? null : Presets.Draw) } ) if( draw != null ) Safely.Draw( name, draw );
         WatchSpec();
@@ -380,19 +390,58 @@ internal sealed unsafe class HostUi {
     }
 
     private AvfxFormat.AvfxNode Shown;
+    private int ShownClicks;
 
-    /// <summary>The editor beside the preview shows what was selected in the outliner, preview or node graph.</summary>
+    /// <summary>
+    /// The effect editor beside the preview comes forward and shows what was selected in the outliner, preview, timeline or
+    /// node graph, on its Properties page or on the old ones, whichever is chosen there.
+    /// </summary>
     private void FollowSelection() {
-        if( !Gui.Modern || Preview?.Selection is not { } selection || selection.Active == Shown ) return;
-        Shown = selection.Active;
+        if( !Gui.Modern || Preview?.Selection is not { } selection || selection.Active == Shown && selection.Clicks == ShownClicks ) return;
+        (Shown, ShownClicks) = (selection.Active, selection.Clicks);
         if( Shown == null ) return;
         selection.File?.SelectItem( Shown );
+        if( FirstManager( Plugin.AvfxManager ) is { IsOpen: true } pages ) { Gui.Raise( pages.WindowName ); return; }
         // The effect editor comes forward when another editor's tab was in front of it
         if( Gui.ShownEditor != null && Gui.ShownEditor != ( object? )FirstManager( Plugin.AvfxManager ) && FirstManager( Plugin.AvfxManager ) is { } effects ) Gui.ToFront( effects.WindowName );
     }
 
     private ModWindow Mods;
     private ExportWindow Exports;
+    private PackWindow Pack;
+    private bool SavingOption;
+    private Vector2 OptionCorner;
+    private SlotFxWindow Slot;
+
+    /// <summary>The mod pack and the SlotFX panel.</summary>
+    public (PackWindow Pack, SlotFxWindow Slot) OpenPack() {
+        PackParts().IsOpen = Slot.IsOpen = true;
+        return (Pack, Slot);
+    }
+
+    private PackWindow PackParts() {
+        List<(string, string, byte[])> Edited() => ( Exports ??= new( Hwnd ) ).Edited();
+        Pack ??= new( Hwnd, Edited, ( file, gamePath ) => { OpenModFile( file, gamePath, true ); Gui.ToFront( PreviewWindow.Title ); }, () => UseWorkspace( 0 ), () => Gui.ToFront( SlotFxWindow.Title ) );
+        Slot ??= new( Hwnd, OpenEffects, FindForPack, OpenPlain, Edited, path => Pack.AddProduct( path ) );
+        return Pack;
+    }
+
+    private static List<(string Name, string Source, byte[] Data)> OpenEffects() => [.. ( Plugin.AvfxManager?.Managers ?? [] ).SelectMany( m => m.Documents ).Where( d => d.File != null )
+        .Select( d => (Source: d.AutomationSummary()["source"]?.ToString() ?? "", d.File) ).Select( d => (d.Source.Length > 0 ? Path.GetFileName( d.Source ) : Gui.T( "新特效.avfx¦new.avfx" ), d.Source, d.File.ToBytes()) )];
+
+    /// <summary>A texture an effect uses that is not the game's: replaced in the editors, in the pack, or in the open mod.</summary>
+    private byte[] FindForPack( string gamePath ) {
+        if( Exports?.Edited().FirstOrDefault( e => e.Target.Equals( gamePath, StringComparison.OrdinalIgnoreCase ) ) is { Data: { } data } ) return data;
+        if( Pack?.Pack.Options.SelectMany( o => o.Option.Files ).FirstOrDefault( f => f.GamePath == gamePath ) is { } packed ) return ModPack.Read( packed.Stored );
+        return ( EffectMod.Resolve( gamePath ) ?? GameOverlay.Resolve( gamePath ) ) is { } local && File.Exists( local ) ? File.ReadAllBytes( local ) : null;
+    }
+
+    /// <summary>A local effect with nothing it replaces, or one of the game's when there is no local file.</summary>
+    private void OpenPlain( string file, string gamePath ) {
+        Gui.ToFront( PreviewWindow.Title );
+        if( file.Length == 0 ) OpenGameFile( gamePath, newTab: true );
+        else OpenInEditor( file, new SelectResult( SelectResultType.Local, Path.GetFileName( file ), $"[SlotFX] {Path.GetFileName( file )}", file ), true, quiet: true );
+    }
     // ===== Projects =====
 
     public JsonNode GraphLayout( FileManagerFile file ) => file is AvfxFormat.AvfxFile effect ? Graph?.Save( effect ) : null;
@@ -413,6 +462,7 @@ internal sealed unsafe class HostUi {
     public Projects Projects { get; private set; }
 
     private SkillReplaceWindow Replacing;
+    private ModelSwapWindow? Swapping;
     private TemplatesWindow? Templates;
     private MotionWindow Motions;
     private TexViewer? Textures;
@@ -432,7 +482,7 @@ internal sealed unsafe class HostUi {
     public void OpenLibrary() => ( Library ??= new( Hwnd, OpenMod, () => ( Exports ??= new( Hwnd ) ).Changed(), OpenModFile ) ).Open();
 
     /// <summary>A file dropped on a row of the mod browser replaces that file in the mod.</summary>
-    public bool DropOnLibrary( string path ) => Library?.TakeDrop( path ) == true;
+    public bool DropOnLibrary( string path ) => Library?.TakeDrop( path ) == true || Swapping?.TakeDrop( path ) == true || Slot?.TakeDrop( path ) == true || Pack?.TakeDrop( path ) == true;
 
     private GameCharacterWindow Character;
     public void OpenCharacter() => ( Character ??= new( path => OpenGameFile( path ), OpenModFile ) ).Open();
@@ -859,6 +909,12 @@ internal sealed unsafe class HostUi {
         foreach( var (path, (time, _)) in Specs.ToList() ) if( File.Exists( path ) && File.GetLastWriteTimeUtc( path ) != time ) OpenSpec( path );
     }
 
+    /// <summary>Replacing the model of gear, a minion or a mount.</summary>
+    public void OpenSwap( string? test = null, bool front = false ) {
+        ( Swapping ??= new( Hwnd, Preview.ShowThing, () => SavingOption = true, () => UseWorkspace( 4 ) ) ).Open( test );
+        if( front ) Gui.ToFront( ModelSwapWindow.Title );
+    }
+
     public void OpenReplace( string pair = null ) => ( Replacing ??= new( Preview.PlaySkill, () => OpenExport() ) ).Open( pair );
 
     /// <summary>Reminds of exported mods a game update has overtaken.</summary>
@@ -923,18 +979,20 @@ internal sealed unsafe class HostUi {
     }
 
     public void OpenMod( string path ) {
-        ( Mods ??= new( ( file, gamePath ) => OpenModFile( file, gamePath ), path => Preview?.PlaySkill( path ) ) ).Open( path );
+        ( Mods ??= new( ( file, gamePath ) => OpenModFile( file, gamePath ), path => Preview?.PlaySkill( path ), ( pap, clip, name ) => Preview?.PlayClip( pap, clip, name ), () => Preview?.ShaderProblems ?? [] ) ).Open( path );
         Recent.Record( path, "mod" );
         Start.Dismiss();
     }
 
     /// <summary>A file of the open mod, in its editor, replacing the game path it replaces in the mod.</summary>
-    private void OpenModFile( string file, string gamePath ) {
+    private void OpenModFile( string file, string gamePath ) => OpenModFile( file, gamePath, false );
+
+    private void OpenModFile( string file, string gamePath, bool newTab ) {
         if( IsTexture( file ) || IsTexture( gamePath ) ) {
             OpenTexture( file, gamePath );
             return;
         }
-        if( OpenInEditor( file, new SelectResult( SelectResultType.Local, Path.GetFileName( file ), $"[MOD] {Path.GetFileName( gamePath )}", file ), false, quiet: true ) is { } manager ) {
+        if( OpenInEditor( file, new SelectResult( SelectResultType.Local, Path.GetFileName( file ), $"[MOD] {Path.GetFileName( gamePath )}", file ), newTab, quiet: true ) is { } manager ) {
             manager.SetReplace( new SelectResult( SelectResultType.GamePath, gamePath, $"[GAME] {gamePath}", gamePath ) );
             Notify( $"已打开 {gamePath}（模组）¦Opened {gamePath} (mod)" );
         }
@@ -994,6 +1052,7 @@ internal sealed unsafe class HostUi {
             var editor = CurrentEditor();
             if( Gui.MenuItem( $"导出当前文件{( editor != null ? $" (.{editor.Extension})" : "" )}…¦Export current file…", "", false, editor?.ActiveCommands != null ) ) editor?.ExportActiveStandalone();
             if( Gui.MenuItem( "导出模组…¦Export mod", "Ctrl+E" ) ) OpenExport();
+            if( Gui.Modern && Gui.MenuItem( "打包带选项的模组…¦Pack a mod with options…" ) ) UseWorkspace( 4 );
             if( Gui.MenuItem( "导出（旧版）¦Export (old)" ) ) Plugin.PenumbraExportDialog?.Show();
             ImGui.Separator();
             if( Gui.MenuItem( "退出¦Exit" ) ) QuitRequested = true;
@@ -1026,6 +1085,7 @@ internal sealed unsafe class HostUi {
             if( GamePath != null && Gui.MenuItem( "角色动作¦Animations" ) ) OpenMotions();
             if( Gui.MenuItem( "查看贴图…¦View a texture…" ) ) OpenTexture( "" );
             if( GamePath != null && Gui.MenuItem( "技能替换¦Replace skill" ) ) OpenReplace();
+            if( GamePath != null && Gui.MenuItem( "替换模型（装备、宠物、坐骑）¦Replace model (gear, minions, mounts)" ) ) OpenSwap( front: true );
             if( Gui.MenuItem( "节点库¦Library" ) ) Plugin.LibraryManager?.Show();
             if( Preview != null && Gui.MenuItem( "实时预览¦Live preview", "", Preview.IsOpen ) ) Preview.IsOpen = !Preview.IsOpen;
             ImGui.EndMenu();
@@ -1101,9 +1161,10 @@ internal sealed unsafe class HostUi {
         // Right Delivery Zone: optional Update badge, Blender status, Export CTA, Classic toggle
         var classicTxt = Gui.T( Gui.Modern ? "经典¦Classic" : "新版¦New UI" );
         var exportTxt = Gui.T( "导出¦Export" );
+        var optionTxt = Gui.T( "存为选项¦Save option" );
         var blenderTxt = "Blender";
         var updW = Updates.BadgeWidth( s );
-        var rightTotal = ( updW > 0 ? updW + 6 * s : 0 ) + ImGui.CalcTextSize( classicTxt ).X + ImGui.CalcTextSize( exportTxt ).X + ImGui.CalcTextSize( blenderTxt ).X + 76 * s;
+        var rightTotal = ( updW > 0 ? updW + 6 * s : 0 ) + ImGui.CalcTextSize( classicTxt ).X + ImGui.CalcTextSize( exportTxt ).X + ( Gui.Modern ? ImGui.CalcTextSize( optionTxt ).X + 20 * s : 0 ) + ImGui.CalcTextSize( blenderTxt ).X + 76 * s;
         if( barW - rightTotal > ImGui.GetCursorPosX() + 8 * s ) {
             ImGui.SameLine( barW - rightTotal );
             ImGui.PushStyleVar( ImGuiStyleVar.FrameRounding, 4 * s );
@@ -1119,6 +1180,12 @@ internal sealed unsafe class HostUi {
                 if( ImGui.IsItemHovered() ) Gui.SetTooltip( Blender.Connected ? "Blender 已连接，点击同步 (Ctrl+B)¦Blender connected, click to sync (Ctrl+B)" : "发送到 Blender (Ctrl+B)¦Send to Blender (Ctrl+B)" );
                 ImGui.SameLine( 0, 4 * s );
             }
+            if( Gui.Modern ) {
+                if( ImGui.Button( $"{optionTxt}###topOption" ) ) SavingOption = true;
+                if( ImGui.IsItemHovered() ) Gui.SetTooltip( "把现在的改动存成模组里的一个选项，然后接着改下一种 (Ctrl+D)¦Save the current changes as an option of a mod, then go on to the next (Ctrl+D)" );
+                OptionCorner = new Vector2( ImGui.GetItemRectMax().X, ImGui.GetItemRectMax().Y + 4 * s );
+                ImGui.SameLine( 0, 4 * s );
+            }
             ImGui.PushStyleColor( ImGuiCol.Button, Gui.Accent );
             ImGui.PushStyleColor( ImGuiCol.ButtonHovered, Gui.AeBlueActive );
             if( ImGui.Button( $"{exportTxt}###topExport" ) ) OpenExport();
@@ -1130,9 +1197,13 @@ internal sealed unsafe class HostUi {
         }
 
         ImGui.EndMainMenuBar();
+        if( SavingOption ) { SavingOption = false; ImGui.OpenPopup( "###saveOption" ); }
+        if( OptionCorner.X > 0 ) ImGui.SetNextWindowPos( OptionCorner, ImGuiCond.Appearing, new Vector2( 1, 0 ) );
+        if( Gui.Modern && ImGui.IsPopupOpen( "###saveOption" ) ) PackParts().SavePopup( "###saveOption", () => UseWorkspace( 4 ) );
 
         var io = ImGui.GetIO();
         if( ImGui.IsKeyPressed( ImGuiKey.F1, false ) ) ShortcutWindow.IsOpen = !ShortcutWindow.IsOpen;
+        if( Gui.Modern && io.KeyCtrl && !io.KeyShift && ImGui.IsKeyPressed( ImGuiKey.D, false ) && !io.WantTextInput ) SavingOption = true;
         if( io.KeyCtrl && ImGui.IsKeyPressed( ImGuiKey.S, false ) ) Projects.Save( io.KeyShift );
         if( io.KeyCtrl && ImGui.IsKeyPressed( ImGuiKey.E ) ) OpenExport();
         if( io.KeyCtrl && ImGui.IsKeyPressed( ImGuiKey.O ) ) OpenLocalFileDialog();
@@ -1582,8 +1653,61 @@ internal static unsafe class NativeDialogs {
 
     public static string OpenFile( nint owner, string description, string patterns ) => Show( owner, description, patterns, "", null );
 
-    private static string Show( nint owner, string description, string patterns, string name, string saveAs ) {
-        const int size = 4096;
+    /// <summary>One or more files.</summary>
+    public static List<string> OpenFiles( nint owner, string description, string patterns ) {
+        if( Show( owner, description, patterns, "", null, true ) is not { } picked ) return [];
+        var parts = picked.Split( '\0' ); // a folder and names, or one full path
+        return parts.Length == 1 ? [.. parts] : [.. parts.Skip( 1 ).Select( p => Path.Combine( parts[0], p ) )];
+    }
+
+    [ComImport, Guid( "DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7" )]
+    private class FolderPicker;
+
+    [ComImport, Guid( "42f85136-db7e-439c-85f1-e4075d135fc8" ), InterfaceType( ComInterfaceType.InterfaceIsIUnknown )]
+    private interface IFileDialog {
+        [PreserveSig] int Show( nint owner );
+        void SetFileTypes( uint count, nint types );
+        void SetFileTypeIndex( uint index );
+        void GetFileTypeIndex( out uint index );
+        void Advise( nint events, out uint cookie );
+        void Unadvise( uint cookie );
+        void SetOptions( uint options );
+        void GetOptions( out uint options );
+        void SetDefaultFolder( nint item );
+        void SetFolder( nint item );
+        void GetFolder( out nint item );
+        void GetCurrentSelection( out nint item );
+        void SetFileName( [MarshalAs( UnmanagedType.LPWStr )] string name );
+        void GetFileName( [MarshalAs( UnmanagedType.LPWStr )] out string name );
+        void SetTitle( [MarshalAs( UnmanagedType.LPWStr )] string title );
+        void SetOkButtonLabel( [MarshalAs( UnmanagedType.LPWStr )] string text );
+        void SetFileNameLabel( [MarshalAs( UnmanagedType.LPWStr )] string label );
+        void GetResult( out IShellItem item );
+    }
+
+    [ComImport, Guid( "43826d1e-e718-42ee-bc55-a1e261c37bfe" ), InterfaceType( ComInterfaceType.InterfaceIsIUnknown )]
+    private interface IShellItem {
+        void BindToHandler( nint context, ref Guid handler, ref Guid id, out nint result );
+        void GetParent( out IShellItem parent );
+        void GetDisplayName( uint form, [MarshalAs( UnmanagedType.LPWStr )] out string name );
+    }
+
+    public static string OpenFolder( nint owner, string title ) {
+        var dialog = ( IFileDialog )new FolderPicker();
+        try {
+            dialog.GetOptions( out var options );
+            dialog.SetOptions( options | 0x20 | 0x40 | 0x8 ); // PICKFOLDERS, FORCEFILESYSTEM, NOCHANGEDIR
+            dialog.SetTitle( Gui.T( title ) );
+            if( dialog.Show( owner ) != 0 ) return null;
+            dialog.GetResult( out var item );
+            item.GetDisplayName( 0x80058000, out var path );
+            return path;
+        }
+        finally { Marshal.ReleaseComObject( dialog ); }
+    }
+
+    private static string Show( nint owner, string description, string patterns, string name, string saveAs, bool many = false ) {
+        var size = many ? 65536 : 4096;
         var buffer = Marshal.AllocHGlobal( size * 2 );
         try {
             foreach( var c in Path.GetInvalidFileNameChars() ) name = name.Replace( c, '_' );
@@ -1596,9 +1720,9 @@ internal static unsafe class NativeDialogs {
                 lpstrFile = buffer,
                 nMaxFile = size,
                 lpstrDefExt = saveAs,
-                Flags = 0x00000800 | 0x00080000 | 0x00000008 | ( saveAs == null ? 0x00001000 : 0x00000002 ), // PATHMUSTEXIST | EXPLORER | NOCHANGEDIR, FILEMUSTEXIST or OVERWRITEPROMPT
+                Flags = 0x00000800 | 0x00080000 | 0x00000008 | ( saveAs == null ? 0x00001000 : 0x00000002 ) | ( many ? 0x200 : 0 ), // ALLOWMULTISELECT, PATHMUSTEXIST | EXPLORER | NOCHANGEDIR, FILEMUSTEXIST or OVERWRITEPROMPT
             };
-            return ( saveAs == null ? GetOpenFileName( ref ofn ) : GetSaveFileName( ref ofn ) ) ? Marshal.PtrToStringUni( buffer ) : null;
+            return ( saveAs == null ? GetOpenFileName( ref ofn ) : GetSaveFileName( ref ofn ) ) ? many ? Marshal.PtrToStringUni( buffer, size ) is var all ? all[..all.IndexOf( "\0\0", StringComparison.Ordinal )] : null : Marshal.PtrToStringUni( buffer ) : null;
         }
         finally {
             Marshal.FreeHGlobal( buffer );

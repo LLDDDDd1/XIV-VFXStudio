@@ -163,27 +163,27 @@ namespace VfxEditor.UldFormat {
             if( UiUtils.BeginTabItem<UldTexture>( "Textures" ) ) {
                 TextureList.Draw();
                 TextureSplitView.Draw();
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
             if( UiUtils.BeginTabItem<UldPartList>( "Part Lists" ) ) {
                 PartList.Draw();
                 PartsSplitView.Draw();
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
             if( UiUtils.BeginTabItem<UldComponent>( "Components" ) ) {
                 ComponentList.Draw();
                 ComponentDropdown.Draw();
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
             if( UiUtils.BeginTabItem<UldTimeline>( "Timelines" ) ) {
                 TimelineList.Draw();
                 TimelineDropdown.Draw();
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
             if( UiUtils.BeginTabItem<UldWidget>( "Widgets" ) ) {
                 WidgetList.Draw();
                 WidgetDropdown.Draw();
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
         }
 

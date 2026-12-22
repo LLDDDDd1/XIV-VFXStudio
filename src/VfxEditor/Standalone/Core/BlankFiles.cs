@@ -79,8 +79,8 @@ namespace VfxEditor.Standalone.Core {
 
                 case "skp":
                     return (GameStarter(
-                        $"chara/human/{race}/skeleton/base/b0001/skp_{race}b0001.skp",
-                        "chara/human/c0101/skeleton/base/b0001/skp_c0101b0001.skp" ), $"blank_{race}.skp");
+                        $"chara/human/{race}/skeleton/base/b0001/skl_{race}b0001.skp",
+                        "chara/human/c0101/skeleton/base/b0001/skl_c0101b0001.skp" ), $"blank_{race}.skp");
 
                 case "pbd":
                     return (GameStarter( "chara/xls/boneDeformer/human.pbd" ), "blank.pbd");
@@ -95,13 +95,13 @@ namespace VfxEditor.Standalone.Core {
                     return (GameStarter( "ui/uld/actionmenu.uld" ), "blank.uld");
 
                 case "kdb":
-                    return (GameStarter( "chara/human/c0101/skeleton/base/b0001/kdb_c0101b0001.kdb" ), "blank.kdb");
+                    return (GameStarter( "chara/human/c0101/skeleton/base/b0001/kdi_c0101b0001.kdb" ), "blank.kdb");
 
                 case "shpk":
-                    return (GameStarter( "shader/shpk/character.shpk" ), "blank.shpk");
+                    return (GameStarter( "shader/sm5/shpk/character.shpk" ), "blank.shpk");
 
                 case "shcd":
-                    return (GameStarter( "shader/shcd/bg.shcd" ), "blank.shcd");
+                    return (GameStarter( "shader/sm5/shcd/primitiveuidiffuseps.shcd" ), "blank.shcd");
 
                 default:
                     throw new NotSupportedException( $"暂不支持新建空白 .{ext} 文件 / Blank .{ext} is not supported" );

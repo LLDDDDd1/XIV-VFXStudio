@@ -18,6 +18,12 @@ namespace VfxEditor.Formats.AvfxFormat.Components {
         public override string DisplayName => Parsed.Name;
         public override bool AtDefault => EqualityComparer<S>.Default.Equals( Parsed.Value, Default );
         public override ICommand ResetCommand() => AtDefault ? null : new ParsedSimpleCommand<S>( Parsed, Default );
+        public override object Held => Parsed.Value;
+        public override System.Type HeldType => typeof( S );
+        public override void Hold( object value ) {
+            if( !IsAssigned() ) CommandManager.Add( new Assign.AvfxAssignCommand( this, true ) );
+            Parsed.Update( ( S )value );
+        }
 
         public S Value {
             get => Parsed.Value;

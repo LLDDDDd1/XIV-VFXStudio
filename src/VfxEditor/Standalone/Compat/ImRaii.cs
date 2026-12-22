@@ -114,11 +114,11 @@ namespace Dalamud.Interface.Utility.Raii {
         public static EndUnconditionally Child( string strId, Vector2 size, bool border, ImGuiWindowFlags flags ) =>
             new( ImGui.EndChild, ImGui.BeginChild( strId, size, border ? ImGuiChildFlags.Borders : ImGuiChildFlags.None, flags ) );
 
-        public static EndConditionally TabBar( string label ) => new( ImGui.EndTabBar, ImGui.BeginTabBar( label ) );
-        public static EndConditionally TabBar( string label, ImGuiTabBarFlags flags ) => new( ImGui.EndTabBar, ImGui.BeginTabBar( label, flags ) );
+        public static EndConditionally TabBar( string label ) => new( VfxEditor.Standalone.Editor.Pages.EndBar, VfxEditor.Standalone.Editor.Pages.BeginBar( label, ImGuiTabBarFlags.None ) );
+        public static EndConditionally TabBar( string label, ImGuiTabBarFlags flags ) => new( VfxEditor.Standalone.Editor.Pages.EndBar, VfxEditor.Standalone.Editor.Pages.BeginBar( label, flags ) );
 
-        public static EndConditionally TabItem( string label ) => new( ImGui.EndTabItem, ImGui.BeginTabItem( label ) );
-        public static EndConditionally TabItem( string label, ImGuiTabItemFlags flags ) => new( ImGui.EndTabItem, ImGui.BeginTabItem( label, flags ) );
+        public static EndConditionally TabItem( string label ) => new( VfxEditor.Standalone.Editor.Pages.EndItem, VfxEditor.Standalone.Editor.Pages.BeginItem( label ) );
+        public static EndConditionally TabItem( string label, ImGuiTabItemFlags flags ) => new( VfxEditor.Standalone.Editor.Pages.EndItem, VfxEditor.Standalone.Editor.Pages.BeginItem( label, flags ) );
         public static EndConditionally TabItem( string label, ref bool open ) => new( ImGui.EndTabItem, ImGui.BeginTabItem( label, ref open ) );
         public static EndConditionally TabItem( string label, ref bool open, ImGuiTabItemFlags flags ) => new( ImGui.EndTabItem, ImGui.BeginTabItem( label, ref open, flags ) );
 

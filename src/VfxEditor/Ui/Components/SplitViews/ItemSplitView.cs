@@ -11,11 +11,16 @@ namespace VfxEditor.Ui.Components.SplitViews {
 
         protected virtual void DrawControls() { }
 
-        protected override void DrawLeftColumn() {
+        protected override void Settle() { // standalone
             if( Selected != null && !Items.Contains( Selected ) ) Selected = null;
             if( VfxEditor.Standalone.Reveal.Active && VfxEditor.Standalone.Reveal.Target is T shown && Items.Contains( shown ) ) Selected = shown; // standalone: picked in the preview
             if( Selected == null && Items.Count > 0 && VfxEditor.Standalone.Gui.Modern ) Selected = Items[0]; // standalone: shown at once, not after another click
+        }
+
+        protected override void DrawLeftColumn() {
+            Settle();
             for( var idx = 0; idx < Items.Count; idx++ ) {
+                if( VfxEditor.Standalone.Editor.Pages.Hides( GetText( Items[idx], idx ) ) ) continue; // standalone
                 if( DrawLeftItem( Items[idx], idx ) ) break; // break if list modified
             }
         }

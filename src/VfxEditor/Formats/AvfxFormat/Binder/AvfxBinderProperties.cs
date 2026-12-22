@@ -29,7 +29,7 @@ namespace VfxEditor.AvfxFormat {
         private readonly UiDisplayList Parameters;
         private readonly List<INamedUiItem> DisplayTabs;
 
-        private static readonly Dictionary<int, string> BinderIds = new() {
+        public static readonly Dictionary<int, string> BinderIds = new() {
             { 0, "(null)" },
             { 1, "Face (j_kao)" },
             { 3, "Base of weapon (relative)" },

@@ -1,21 +1,34 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using VfxEditor.Formats.MdlFormat.Utils;
 using VfxEditor.Utils;
 
 namespace VfxEditor.Formats.MdlFormat.Bone.V6 {
     public class MdlBoneTablesV6 : MdlBoneTables {
-        public MdlBoneTablesV6( BinaryReader reader, int count, MdlFileData data ) : base() {
+        public MdlBoneTablesV6( BinaryReader reader, int count, MdlFileData data, int total ) : base() {
+            Room = total;
+            var start = reader.BaseStream.Position;
             var header = new List<(ushort, ushort)>(); // offset, count
 
             for( var i = 0; i < count; i++ ) header.Add( (reader.ReadUInt16(), reader.ReadUInt16()) );
 
             for( var i = 0; i < count; i++ ) {
-                var (_, tableCount) = header[i];
+                var (offset, tableCount) = header[i];
+                reader.BaseStream.Position = start + 4 * ( i + offset ); // counted from where the offset itself is
                 Tables.Add( new MdlBoneTableV6( reader, data.StringTable.BoneStrings, tableCount ) );
-                FileUtils.PadTo( reader, 4 );
             }
+            // Tools may leave room after the tables; the header says how much there is in all
+            var end = start + 4 * count + 2 * total;
+            if( reader.BaseStream.Position <= end ) reader.BaseStream.Position = end;
+            else FileUtils.PadTo( reader, 4 );
         }
+
+        private readonly int Room;
+        private int Used => Tables.Sum( t => t.Bones.Count + t.Bones.Count % 2 );
+        /// <summary>The indices all tables take up, with what was left free after them.</summary>
+        public int Total => Math.Max( Room, Used );
 
         public override void Write( BinaryWriter writer, MdlWriteData data ) {
             var startPos = writer.BaseStream.Position;
@@ -30,6 +43,7 @@ namespace VfxEditor.Formats.MdlFormat.Bone.V6 {
                 Tables[i].Write( writer, data );
                 FileUtils.PadTo( writer, 4 );
             }
+            FileUtils.Pad( writer, 2 * ( Total - Used ) );
             var endPos = writer.BaseStream.Position;
 
             writer.BaseStream.Position = startPos;

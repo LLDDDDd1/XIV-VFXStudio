@@ -169,6 +169,31 @@ namespace VfxEditor.Standalone.Core {
             } );
         } );
 
+        /// <summary>Adds the same to every key of single curves, or gives them a first key; with auto key on, at the frame shown.</summary>
+        /// <param name="curves">Each with its node, the property it is part of (or itself) and what it is worth without keys.</param>
+        public bool AddToCurves( IEnumerable<(AvfxNode Node, AvfxBase Property, AvfxCurveData Curve, float Unkeyed)> curves, float by ) => Run( () => {
+            foreach( var (node, property, curve, rest) in curves ) {
+                Assign( property );
+                Keyed( node, () => {
+                    if( KeyTime is { } time ) KeyAt( curve, time, rest, v => v + by );
+                    else if( curve.IsAssigned() && curve.Keys.Count > 0 ) Map( curve, k => k with { Z = k.Z + by } );
+                    else Replace( curve, [(KeyType.Linear, 0, new Vector3( 1, 1, rest + by ))] );
+                } );
+            }
+        } );
+
+        /// <summary>A key at a frame, with the value the curve has there.</summary>
+        public bool AddKeys( IEnumerable<(AvfxNode Node, AvfxBase Property, AvfxCurveData Curve, float Unkeyed)> curves, int time ) => Run( () => {
+            foreach( var (_, property, curve, rest) in curves ) {
+                Assign( property );
+                if( !curve.IsColor ) { KeyAt( curve, time, rest, v => v ); continue; }
+                var keys = curve.IsAssigned() ? curve.Keys.Select( k => (Type: k.Type.Value, Time: ( int )k.Time.Value, Data: k.Data.Value) ).ToList() : [];
+                if( keys.Any( k => k.Time == time ) ) continue;
+                keys.Add( (KeyType.Linear, time, keys.Count == 0 ? Vector3.One : Preview.CurveEval.EvalColor( curve, time, Vector3.One )) );
+                Replace( curve, keys.OrderBy( k => k.Time ) );
+            }
+        } );
+
         /// <summary>Sets where the selected things stop: the end frame of the timeline entries that play them, and their life when asked.</summary>
         public bool End( int endFrame, float life ) => Run( () => {
             if( endFrame >= 0 ) foreach( var item in Played() ) Set( item.EndTime.Parsed, Math.Max( endFrame, item.StartTime.Value ) );

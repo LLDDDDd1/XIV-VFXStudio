@@ -271,7 +271,8 @@ namespace VfxEditor.Ui.NodeGraphViewer.Canvas {
 
             // Get this canvas' origin' screenPos   (only scaling for zooming)
             if( Map.CheckNeedInitOfs() ) {
-                Map.AddBaseOffset( pInitBaseOffset );
+                if( Standalone.Gui.Modern ) Map.ShowCorner( pInitBaseOffset ); // standalone: begins at the first nodes, not cut off
+                else Map.AddBaseOffset( pInitBaseOffset );
                 Map.MarkUnneedInitOfs();
             }
             var tCanvasOSP = pBaseOSP + Map.GetBaseOffset() * Config.Scaling;

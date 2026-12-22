@@ -30,6 +30,8 @@ namespace VfxEditor.AvfxFormat {
             node.Selectors.Add( this );
         }
 
+        public override AvfxBase Target => Literal; // standalone
+
         // an item was removed from the group, for example
         // 255 = -1 = nothing selected
         public override void UpdateLiteral() => Literal.SetItems( [.. Selected.Select( x => x == null ? 255 : x.GetIdx() )] );

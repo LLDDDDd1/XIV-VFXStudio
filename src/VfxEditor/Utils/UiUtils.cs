@@ -81,7 +81,12 @@ namespace VfxEditor.Utils {
         public static readonly Vector4 QUIET_COLOR = new( 0.30f, 0.30f, 0.32f, 1.0f );
         public static bool Dangerous( string label ) => !VfxEditor.Standalone.Gui.Modern || label.Contains( FontAwesomeIcon.Trash.ToIconString() );
 
-        public static bool RemoveButton( string label, bool small = false ) => ColorButton( label, Dangerous( label ) ? RED_COLOR : QUIET_COLOR, small );
+        public static bool RemoveButton( string label, bool small = false ) {
+            if( !VfxEditor.Standalone.Gui.Modern ) return ColorButton( label, RED_COLOR, small );
+            // Standalone: quiet until the mouse is on it
+            using var hover = ImRaii.PushColor( ImGuiCol.ButtonHovered, RED_COLOR, Dangerous( label ) );
+            return ColorButton( label, QUIET_COLOR, small );
+        }
 
         public static bool OkButton( string label, bool small = false ) => ColorButton( label, GREEN_COLOR, small );
 
@@ -219,7 +224,7 @@ namespace VfxEditor.Utils {
 
         public static float GetOffsetInputSize( FontAwesomeIcon icon ) => GetOffsetInputSize( GetPaddedIconSize( icon ) );
 
-        public static float GetOffsetInputSize( float size ) => ( ImGui.GetWindowSize().X ) * 0.65f - size;
+        public static float GetOffsetInputSize( float size ) => Standalone.Editor.Pages.WidthLess( size ) is > 0 and var row ? row /* standalone */ : ( ImGui.GetWindowSize().X ) * 0.65f - size;
 
         public static float GetPaddedIconSize( FontAwesomeIcon icon ) {
             var style = ImGui.GetStyle();
@@ -401,6 +406,7 @@ namespace VfxEditor.Utils {
             var type = typeof( T );
             var forceOpen = ForceOpenTabs.Contains( type );
             if( forceOpen ) ForceOpenTabs.Remove( type );
+            if( Standalone.Editor.Pages.New ) return Standalone.Editor.Pages.BeginItem( UiText.Label( label ), forceOpen ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None ); // standalone
             return ImGuiNative.BeginTabItem( labelRef, null, forceOpen ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None ) == 1;
         }
     }

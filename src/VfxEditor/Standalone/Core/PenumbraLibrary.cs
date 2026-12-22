@@ -140,6 +140,51 @@ namespace VfxEditor.Standalone.Core {
             return folder;
         }
 
+        private static string InstalledPath => Path.Combine( ModPack.Folder, "installed.json" );
+
+        private static JObject Installed() {
+            try { return File.Exists( InstalledPath ) ? JObject.Parse( File.ReadAllText( InstalledPath ) ) : []; }
+            catch( Exception ) { return []; }
+        }
+
+        /// <summary>The folder a pack was installed in from here, while it is still there.</summary>
+        public static string FolderOf( string packId ) => Installed()[packId]?["Folder"]?.ToString() is { Length: > 0 } folder && Directory.Exists( folder )
+            && string.Equals( Path.GetDirectoryName( folder ), Path.GetFullPath( Root.Length > 0 ? Root : "." ).TrimEnd( '\\', '/' ), StringComparison.OrdinalIgnoreCase ) ? folder : "";
+
+        /// <summary>
+        /// Installs a pack, or brings the folder it was installed in before up to date. Only files written from here are
+        /// replaced or removed; anything else in the folder stays.
+        /// </summary>
+        public static (string Folder, bool Updated) InstallPack( string packId, string pmp ) {
+            var known = FolderOf( packId );
+            var folder = known;
+            if( known.Length == 0 ) folder = Install( pmp );
+            using var zip = ZipFile.OpenRead( pmp );
+            var full = Path.GetFullPath( folder ) + Path.DirectorySeparatorChar;
+            var written = zip.Entries.Where( e => !e.FullName.EndsWith( '/' ) ).Select( e => (Entry: e, Target: Path.GetFullPath( Path.Combine( folder, e.FullName.Replace( '\\', '/' ) ) )) ).Where( e => e.Target.StartsWith( full, StringComparison.OrdinalIgnoreCase ) ).ToList();
+            var all = Installed();
+            if( known.Length > 0 ) {
+                var before = ( all[packId]["Files"] as JArray ?? [] ).Select( f => f.ToString() ).ToList();
+                var groups = ( all[packId]["Groups"] as JArray ?? [] ).Select( g => g.ToString() ).ToHashSet();
+                foreach( var (entry, target) in written ) {
+                    Directory.CreateDirectory( Path.GetDirectoryName( target )! );
+                    entry.ExtractToFile( target, true );
+                }
+                var now = written.Select( w => w.Target ).ToHashSet( StringComparer.OrdinalIgnoreCase );
+                foreach( var old in before.Select( f => Path.GetFullPath( Path.Combine( folder, f ) ) ).Where( f => f.StartsWith( full, StringComparison.OrdinalIgnoreCase ) && !now.Contains( f ) ) ) File.Delete( old );
+                // Penumbra gives the group files names of its own: the ones for our groups would show them twice
+                foreach( var file in Directory.GetFiles( folder, "group_*.json" ).Where( f => !now.Contains( Path.GetFullPath( f ) ) ) ) {
+                    string name = null;
+                    try { name = JObject.Parse( File.ReadAllText( file ) )["Name"]?.ToString(); } catch( Exception ) { }
+                    if( name != null && groups.Contains( name ) ) File.Delete( file );
+                }
+            }
+            var names = written.Where( w => Path.GetFileName( w.Target ).StartsWith( "group_", StringComparison.OrdinalIgnoreCase ) && Path.GetDirectoryName( w.Target ) == full.TrimEnd( Path.DirectorySeparatorChar ) ).Select( w => JObject.Parse( File.ReadAllText( w.Target ) )["Name"]?.ToString() ).OfType<string>();
+            all[packId] = new JObject { ["Folder"] = Path.GetFullPath( folder ), ["Files"] = new JArray( written.Select( w => w.Target[full.Length..] ) ), ["Groups"] = new JArray( names ) };
+            WriteJson( InstalledPath, all );
+            return (folder, known.Length > 0);
+        }
+
         /// <summary>
         /// Asks a running Penumbra to load (or reload) a mod folder, through its HTTP API (on by default, localhost:42069):
         /// a new folder is added, a changed one read again. False when Penumbra is not running or its HTTP API is off.

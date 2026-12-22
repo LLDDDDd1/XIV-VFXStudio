@@ -48,7 +48,11 @@ namespace VfxEditor.AvfxFormat {
         public override void Draw() {
             using var _ = ImRaii.PushId( "Clip" );
             DrawRename();
+            DrawSettings();
+        }
 
+        /// <summary>standalone: without the name, for the properties page.</summary>
+        public void DrawSettings() {
             Type.Draw();
 
             if( Type.Value == ClipType.Kill ) DrawKill();
@@ -64,6 +68,7 @@ namespace VfxEditor.AvfxFormat {
 
         private void DrawKill() {
             var duration = RawInts.Value.X;
+            using var row = Standalone.Editor.Pages.Row( "Fade Out Duration" ); // standalone
             if( ImGui.InputInt( UiText.Label( "Fade Out Duration" ), ref duration ) ) {
                 CommandManager.Add( new ParsedSimpleCommand<Int4>( RawInts, RawInts.Value with {
                     X = duration

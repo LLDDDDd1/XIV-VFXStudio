@@ -321,6 +321,11 @@ namespace VfxEditor.FileManager {
                 return;
             }
 
+            if( File != null && Standalone.Editor.Pages.New ) { // standalone: one line says where it came from; the rest opens when needed
+                DrawSourceLine();
+                if( !Standalone.Editor.Pages.SourceOpen ) { DrawBody(); return; }
+            }
+
             var searchWidth = ImGui.GetContentRegionAvail().X - 160 - 125;
 
             using( var style = ImRaii.PushStyle( ImGuiStyleVar.WindowPadding, new Vector2( 0 ) ) )
@@ -345,6 +350,32 @@ namespace VfxEditor.FileManager {
             ImGui.Columns( 1 );
 
             DrawBody();
+        }
+
+        /// <summary>standalone: what is open and what it replaces, in one line.</summary>
+        private void DrawSourceLine() {
+            var open = Standalone.Editor.Pages.SourceOpen;
+            var replace = Replace == null ? Standalone.Gui.T( "未设置替换目标¦Replaces nothing yet" ) : Standalone.Gui.T( $"替换 {ReplaceDisplay}¦Replaces {ReplaceDisplay}" );
+            if( Disabled ) replace += Standalone.Gui.T( "（已停用）¦ (off)" );
+            var at = ImGui.GetCursorScreenPos();
+            var size = new Vector2( ImGui.GetContentRegionAvail().X, ImGui.GetFrameHeight() );
+            if( ImGui.InvisibleButton( "##source", size ) ) Standalone.Editor.Pages.SourceOpen = !open;
+            var hovered = ImGui.IsItemHovered();
+            if( hovered ) ImGui.SetTooltip( $"{SourceDisplay}\n{replace}\n{Standalone.Gui.T( "点击展开，可换文件或设置替换目标¦Click to open: choose another file, or what it replaces" )}" );
+            var draw = ImGui.GetWindowDrawList();
+            draw.AddRectFilled( at, at + size, ImGui.GetColorU32( hovered ? Standalone.Gui.AeInputBg : Standalone.Gui.AeCardBg ), 3 );
+            var y = at.Y + ( size.Y - ImGui.GetFontSize() ) / 2;
+            var x = at.X + 8;
+            void Put( string text, uint color, float width ) { text = Standalone.Editor.Pages.Fit( text, width ); draw.AddText( new Vector2( x, y ), color, text ); x += ImGui.CalcTextSize( text ).X + 10; }
+            Put( ( open ? FontAwesomeIcon.ChevronDown : FontAwesomeIcon.ChevronRight ).ToIconString(), 0xFF9A9A9A, 40 );
+            var room = at.X + size.X - x - 16;
+            var right = MathF.Min( ImGui.CalcTextSize( replace ).X, room * 0.45f );
+            var source = SourceDisplay ?? "";
+            var name = source[( source.LastIndexOfAny( ['/', '\\'] ) + 1 )..];
+            Put( name, 0xFFE6E6E6, room - right );
+            x = MathF.Max( x, at.X + size.X - 8 - right );
+            Put( replace, Replace == null ? 0xFF8A8A8A : 0xFFB8D8FF, right + 1 );
+            ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 2 );
         }
 
         protected virtual void DrawInputTextColumn() {

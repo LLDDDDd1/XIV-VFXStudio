@@ -60,6 +60,8 @@ namespace VfxEditor.AvfxFormat {
 
             using var _ = ImRaii.PushId( "Main" );
 
+            if( Standalone.Editor.Pages.New && Standalone.Editor.Pages.EffectPage != null ) { Standalone.Editor.Pages.EffectPage( this ); return; } // standalone
+
             if( Standalone.Gui.Modern ) DrawFocusBar();
 
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
@@ -123,6 +125,7 @@ namespace VfxEditor.AvfxFormat {
         public static void SelectItem<T>( IUiNodeView<T> view, T item ) where T : AvfxNode {
             if( item == null ) return;
             view.SetSelected( item );
+            UiUtils.ForceOpenTabs.RemoveWhere( typeof( AvfxNode ).IsAssignableFrom ); // chosen while this editor was behind another: only the last one counts
             UiUtils.ForceOpenTabs.Add( typeof( T ) );
         }
 

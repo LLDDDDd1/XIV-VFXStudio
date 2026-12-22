@@ -1,6 +1,7 @@
 ﻿# The link between the editor and Blender, both ways, for an effect, an animation, a skeleton and a model.
 # powershell -File tests/bridge.ps1 [-Blender F:\path\blender.exe]   (needs the game files, like regression.ps1)
-param( [string]$Blender = "blender" )
+# -Only effect,model runs just those, so that two can run side by side
+param( [string]$Blender = "blender", [string[]]$Only = @() )
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
 $exe = Join-Path $root "src/VfxEditor.App/bin/x64/Debug/net10.0-windows/XIV-VFXStudio.exe"
@@ -13,6 +14,9 @@ $cases = @(
     @{ Name = "skeleton";  Open = "chara/human/c0101/skeleton/base/b0001/skl_c0101b0001.sklb";     Expect = "已从 Blender 更新骨骼：移动 1 根，新增 1 根" },
     @{ Name = "model";     Open = "chara/equipment/e0469/model/c0101e0469_top.mdl";                Expect = "已从 Blender 更新模型：移动了 879 个顶点" }
 )
+$Only = @( $Only | ForEach-Object { $_ -split "," } | Where-Object { $_ } )
+foreach( $name in $Only ) { if( $cases.Name -notcontains $name ) { throw "no such case: $name" } }
+if( $Only.Count -gt 0 ) { $cases = @( $cases | Where-Object { $Only -contains $_.Name } ) }
 $failed = 0
 foreach( $case in $cases ) {
     $config = Join-Path $work "config-$($case.Name)"

@@ -28,12 +28,12 @@ internal static class Modern {
     public static bool Primary( FontAwesomeIcon icon, string text, Vector4 colour, bool enabled = true, float width = 0 ) {
         var label = $"{icon.ToIconString()}  {Gui.T( text )}";
         ImGui.PushStyleVar( ImGuiStyleVar.FrameRounding, 6 * S );
-        ImGui.PushStyleVar( ImGuiStyleVar.FramePadding, new Vector2( 14, 8 ) * S );
-        var shown = enabled ? colour : Mix( Grey, 0.7f );
+        ImGui.PushStyleVar( ImGuiStyleVar.FramePadding, new Vector2( 14, 6 ) * S );
+        var shown = enabled ? colour : new Vector4( 0.24f, 0.24f, 0.26f, 1 );
         ImGui.PushStyleColor( ImGuiCol.Button, shown );
         ImGui.PushStyleColor( ImGuiCol.ButtonHovered, enabled ? Mix( colour, 1.15f ) : shown );
         ImGui.PushStyleColor( ImGuiCol.ButtonActive, enabled ? Mix( colour, 0.85f ) : shown );
-        ImGui.PushStyleColor( ImGuiCol.Text, enabled ? new Vector4( 1, 1, 1, 1 ) : new Vector4( 0.8f, 0.8f, 0.8f, 0.7f ) );
+        ImGui.PushStyleColor( ImGuiCol.Text, enabled ? new Vector4( 1, 1, 1, 1 ) : new Vector4( 0.8f, 0.8f, 0.8f, 0.45f ) );
         var hit = ImGui.Button( $"{label}###{text}", new Vector2( width, 0 ) ) && enabled;
         ImGui.PopStyleColor( 4 );
         ImGui.PopStyleVar( 2 );

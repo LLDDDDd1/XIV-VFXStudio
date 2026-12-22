@@ -23,6 +23,8 @@ namespace VfxEditor.Standalone.Preview {
         public readonly List<System.Numerics.Vector2> Uvs = [];
         /// <summary>Runs of triangle corners drawn with one material: its colour texture (a game path), or none.</summary>
         public readonly List<(int Start, int Count, string Texture, string Material)> Parts = [];
+        /// <summary>The parts (by their start) that are drawn by a shader of their own.</summary>
+        public readonly Dictionary<int, ShaderPart> ShaderParts = [];
         /// <summary>Bone weights per triangle corner (indices into SkinBones); empty for unrigged models.</summary>
         public readonly List<(int Bone, float Weight)[]> Skin = [];
         public readonly List<string> SkinBones = [];
@@ -52,6 +54,7 @@ namespace VfxEditor.Standalone.Preview {
                 else result.Uvs.AddRange( Enumerable.Repeat( System.Numerics.Vector2.Zero, part.Triangles.Count ) );
                 if( part.Parts.Count > 0 ) foreach( var (from, count, texture, material) in part.Parts ) result.Parts.Add( (first + from, count, texture, material) );
                 else result.Parts.Add( (first, part.Triangles.Count, null, null) );
+                foreach( var (from, own) in part.ShaderParts ) result.ShaderParts[first + from] = own.In( start, rig.Length == 1 );
                 var rigid = new[] { (start, 1f) };
                 for( var i = 0; i < part.Triangles.Count; i++ )
                     result.Skin.Add( rig.Length == 1 || i >= part.Skin.Count || part.Skin[i].Length == 0 ? rigid : start == 0 ? part.Skin[i] : [.. part.Skin[i].Select( w => (w.Bone + start, w.Weight) )] );

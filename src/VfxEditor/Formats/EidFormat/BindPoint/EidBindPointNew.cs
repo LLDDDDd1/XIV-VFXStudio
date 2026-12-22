@@ -41,7 +41,7 @@ namespace VfxEditor.EidFormat {
             Position.Draw();
             Rotation.Draw();
 
-            File.Skeleton?.DrawSplit( ref Plugin.Configuration.EidSkeletonSplit );
+            if( !Standalone.Editor.Pages.New ) File.Skeleton?.DrawSplit( /* standalone: it has a tab of its own */ ref Plugin.Configuration.EidSkeletonSplit );
         }
 
         protected override Vector3 GetOffset() => new( Position.Value.X, Position.Value.Y, Position.Value.Z );

@@ -35,6 +35,15 @@ namespace VfxEditor.Ui.NodeGraphViewer {
             return true;
         }
 
+        /// <summary>Standalone: the upper left of what there is, a little in from the edge.</summary>
+        public void ShowCorner( Vector2 corner ) {
+            OffsetBase = corner + new Vector2( 24, 24 );
+            if( Data.Count == 0 ) return;
+            var least = new Vector2( float.MaxValue );
+            foreach( var at in Data.Values ) least = Vector2.Min( least, at );
+            OffsetBase -= least;
+        }
+
         // ========================= NODE =========================
 
         public Vector2? GetNodeScreenPos( Node node, Vector2 canvasOrigninScreenPos, float canvasScaling ) {

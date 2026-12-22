@@ -142,12 +142,12 @@ namespace VfxEditor.ScdFormat {
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
 
-            if( ImGui.BeginTabItem( UiText.Label( "Entries" ) ) ) {
+            if( Standalone.Editor.Pages.BeginItem( UiText.Label( "Entries" ) ) ) {
                 if( RandomTracksEnabled ) RandomTracks.Draw( Type.Value );
                 else Tracks.Draw();
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
-            if( ImGui.BeginTabItem( UiText.Label( "Parameters" ) ) ) {
+            if( Standalone.Editor.Pages.BeginItem( UiText.Label( "Parameters" ) ) ) {
                 using( var child = ImRaii.Child( "Child" ) ) {
                     Attributes.Draw();
                     BusNumber.Draw();
@@ -157,55 +157,55 @@ namespace VfxEditor.ScdFormat {
                     UserId.Draw();
                     PlayHistory.Draw();
                 }
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
-            if( ImGui.BeginTabItem( UiText.Label( "Layout" ) ) ) {
+            if( Standalone.Editor.Pages.BeginItem( UiText.Label( "Layout" ) ) ) {
                 using( var child = ImRaii.Child( "Child" ) ) {
                     Layout.Draw();
                 }
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
-            if( RoutingEnabled && ImGui.BeginTabItem( UiText.Label( "Routing" ) ) ) {
+            if( RoutingEnabled && Standalone.Editor.Pages.BeginItem( UiText.Label( "Routing" ) ) ) {
                 using( var child = ImRaii.Child( "Child" ) ) {
                     RoutingInfo.Draw();
                 }
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
-            if( BusDuckingEnabled && ImGui.BeginTabItem( UiText.Label( "Bus Ducking" ) ) ) {
+            if( BusDuckingEnabled && Standalone.Editor.Pages.BeginItem( UiText.Label( "Bus Ducking" ) ) ) {
                 using( var child = ImRaii.Child( "Child" ) ) {
                     BusDucking.Draw();
                 }
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
-            if( AccelerationEnabled && ImGui.BeginTabItem( UiText.Label( "Acceleration" ) ) ) {
+            if( AccelerationEnabled && Standalone.Editor.Pages.BeginItem( UiText.Label( "Acceleration" ) ) ) {
                 using( var child = ImRaii.Child( "Child" ) ) {
                     Acceleration.Draw();
                 }
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
-            if( AtomosEnabled && ImGui.BeginTabItem( UiText.Label( "Atomos" ) ) ) {
+            if( AtomosEnabled && Standalone.Editor.Pages.BeginItem( UiText.Label( "Atomos" ) ) ) {
                 using( var child = ImRaii.Child( "Child" ) ) {
                     Atomos.Draw();
                 }
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
-            if( ExtraEnabled && ImGui.BeginTabItem( UiText.Label( "Extra" ) ) ) {
+            if( ExtraEnabled && Standalone.Editor.Pages.BeginItem( UiText.Label( "Extra" ) ) ) {
                 using( var child = ImRaii.Child( "Child" ) ) {
                     Extra.Draw();
                 }
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
-            if( BypassEnabled && ImGui.BeginTabItem( UiText.Label( "Bypass PLIIz" ) ) ) {
+            if( BypassEnabled && Standalone.Editor.Pages.BeginItem( UiText.Label( "Bypass PLIIz" ) ) ) {
                 using( var child = ImRaii.Child( "Child" ) ) {
                     BypassPLIIz.Draw();
                 }
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
-            if( IsEmptyLoop && ImGui.BeginTabItem( UiText.Label( "Empty Loop" ) ) ) {
+            if( IsEmptyLoop && Standalone.Editor.Pages.BeginItem( UiText.Label( "Empty Loop" ) ) ) {
                 using( var child = ImRaii.Child( "Child" ) ) {
                     EmptyLoop.Draw();
                 }
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
         }
     }

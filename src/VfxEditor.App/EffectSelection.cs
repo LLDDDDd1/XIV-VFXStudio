@@ -172,6 +172,9 @@ internal sealed class EffectSelection {
         Nodes.RemoveAll( n => !there.Contains( n ) );
     }
 
+    /// <summary>Counts clicks on nodes, so that one on a node already selected is noticed too.</summary>
+    public int Clicks;
+
     public void Set( IEnumerable<AvfxNode> nodes ) {
         var next = nodes.ToList();
         Nodes.Clear();
@@ -182,6 +185,7 @@ internal sealed class EffectSelection {
     public void Click( AvfxNode? node, bool extend ) {
         if( !extend ) Nodes.Clear();
         if( node == null ) return;
+        Clicks++;
         if( !Nodes.Remove( node ) || !extend ) Nodes.Add( node );
     }
 

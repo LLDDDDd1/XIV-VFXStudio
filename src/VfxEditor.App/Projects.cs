@@ -10,7 +10,9 @@ namespace VfxEditor.App;
 /// <summary>Saving and opening projects, and keeping copies by itself so that work survives a crash or a forgotten save.</summary>
 internal sealed class Projects( EditorSession session, nint owner, Action<string> notify, Action<string>? onUsed = null ) {
     private const int Copies = 8;
-    private const double Every = 60; // seconds
+    /// <summary>Self-test: keeps copies this often, in seconds, also while a screenshot is being made.</summary>
+    public static readonly double? Testing = double.TryParse( Environment.GetEnvironmentVariable( "VFXSTUDIO_AUTOSAVE_SECONDS" ), out var asked ) && asked > 0 ? asked : null;
+    private static readonly double Every = Testing ?? 60; // seconds
 
     private readonly string Folder = StudioPaths.AutosaveDir;
     private string Running => Path.Combine( Folder, "running" ); // holds the process id while the editor is open
@@ -18,6 +20,7 @@ internal sealed class Projects( EditorSession session, nint owner, Action<string
     private double Next;
     private int LastContent;
     private bool Keeping;
+    private string KeepProblem = ""; // why the last automatic copy failed, said once
 
     private bool Do( JsonObject result, string done ) {
         var ok = result["ok"]!.GetValue<bool>();
@@ -95,11 +98,23 @@ internal sealed class Projects( EditorSession session, nint owner, Action<string
         Next = ImGui.GetTime() + Every;
         try {
             if( !session.HasWork( out var content ) || content == LastContent ) return;
-            session.SaveProject( Path.Combine( Folder, $"{DateTime.Now:yyyyMMdd-HHmmss}.vfxproj" ), true );
+            var result = session.SaveProject( Path.Combine( Folder, $"{DateTime.Now:yyyyMMdd-HHmmss}.vfxproj" ), true );
+            if( !result["ok"]!.GetValue<bool>() ) { // tried again in a minute
+                KeepFailed( result["error"]!["message"]!.ToString() );
+                return;
+            }
+            KeepProblem = "";
             LastContent = content;
             foreach( var old in Kept().Skip( Copies ) ) old.Delete();
         }
-        catch( Exception e ) { Dalamud.Error( e, "Automatic copy failed" ); } // never in the way of the work itself
+        catch( Exception e ) { KeepFailed( e.Message ); } // never in the way of the work itself
+    }
+
+    private void KeepFailed( string why ) {
+        if( why == KeepProblem ) return;
+        KeepProblem = why;
+        Dalamud.Error( $"Automatic copy failed: {why}" );
+        notify( $"自动保存失败，请手动保存工程（Ctrl+S）：{why}¦Automatic copy failed, please save the project yourself (Ctrl+S): {why}" );
     }
 
     public void Draw() {

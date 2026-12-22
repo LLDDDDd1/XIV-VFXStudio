@@ -18,6 +18,12 @@ namespace VfxEditor.AvfxFormat {
             File = node.File;
         }
 
+        // standalone: for the properties page
+        public abstract AvfxBase Target { get; }
+        public virtual AvfxNode Choice => null;
+        public virtual IEnumerable<AvfxNode> Choices => [];
+        public virtual void Choose( AvfxNode node ) { }
+
         public abstract void UpdateLiteral();
 
         public abstract void Initialize();
@@ -86,6 +92,11 @@ namespace VfxEditor.AvfxFormat {
             }
             node.Selectors.Add( this );
         }
+
+        public override AvfxBase Target => Literal;
+        public override AvfxNode Choice => Selected;
+        public override IEnumerable<AvfxNode> Choices => Group.Items;
+        public override void Choose( AvfxNode node ) => CommandManager.Add( new AvfxNodeSelectCommand<T>( this, ( T )node ) );
 
         public override void UpdateLiteral() => Literal.Value = Selected != null ? Selected.GetIdx() : Math.Min( Literal.Value, -1 ); // standalone: the game also writes -2. An item was removed from the group, for example
 

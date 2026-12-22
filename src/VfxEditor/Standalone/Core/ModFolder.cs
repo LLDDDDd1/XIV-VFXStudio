@@ -105,7 +105,7 @@ namespace VfxEditor.Standalone.Core {
             var saved = new List<string>();
             var created = new List<string>();
             foreach( var relative in Directory.GetFiles( folder, "*.json" ).Select( Path.GetFileName ).Concat( touched.Select( Clean ) ).Distinct( StringComparer.OrdinalIgnoreCase ) ) {
-                var source = Path.Combine( folder, relative );
+                var source = Inside( folder, relative ); // before anything is changed
                 if( !File.Exists( source ) ) { created.Add( relative ); continue; }
                 var copy = Path.Combine( target, "files", relative );
                 Directory.CreateDirectory( Path.GetDirectoryName( copy )! );
@@ -164,9 +164,23 @@ namespace VfxEditor.Standalone.Core {
 
         // ===== Writing =====
 
-        /// <summary>Where a new file of an option goes: its own folder per option, so options never share it.</summary>
-        private static string Place( string group, string option, string gamePath ) =>
-            group.Length == 0 ? $"files/{gamePath}" : $"options/{Slug( group )}/{Slug( option )}/{gamePath}";
+        /// <summary>
+        /// Where a file of an option goes: a folder per option. When another option (or another game path) already uses that file,
+        /// because the names differ only in signs ("Big +", "Big -") or Penumbra merged equal files, a numbered folder instead,
+        /// so that writing into one option never changes another.
+        /// </summary>
+        private static string Place( Layout layout, string group, string option, string gamePath ) {
+            bool Own( Entry e ) => e.GamePath == gamePath && Is( e.Option, group, option );
+            var others = layout.Entries.Where( e => !Own( e ) ).Select( e => e.Relative ).ToHashSet( StringComparer.OrdinalIgnoreCase );
+            for( var n = 1; ; n++ ) {
+                var number = n == 1 ? "" : $"_{n}";
+                var place = group.Length == 0 ? $"files{number}/{gamePath}" : $"options/{Slug( group )}/{Slug( option )}{number}/{gamePath}";
+                if( !others.Contains( place ) ) return place;
+            }
+        }
+
+        private static bool Is( Option have, string group, string option ) => group.Length == 0 ? have.IsDefault
+            : string.Equals( have.Group.Trim(), group, StringComparison.OrdinalIgnoreCase ) && string.Equals( have.Name.Trim(), option, StringComparison.OrdinalIgnoreCase );
 
         private static string Slug( string name ) {
             var slug = new string( [.. name.Trim().Select( c => char.IsLetterOrDigit( c ) ? char.ToLowerInvariant( c ) : '_' )] ).Trim( '_' );
@@ -185,10 +199,10 @@ namespace VfxEditor.Standalone.Core {
             option = option.Trim();
             if( group.Length > 0 && option.Length == 0 ) throw new ArgumentException( "选项名不能为空 / the option needs a name" );
             var layout = Read( folder );
-            var places = items.Select( i => Place( group, option, i.Path ) ).ToList();
+            var places = items.Select( i => Place( layout, group, option, i.Path ) ).ToList();
             // The files the option had for those paths go once nothing uses them: they are kept too
             var paths = items.Select( i => i.Path ).ToHashSet();
-            var replaced = layout.Entries.Where( e => paths.Contains( e.GamePath ) && ( group.Length == 0 ? e.Option.IsDefault : string.Equals( e.Option.Group, group, StringComparison.OrdinalIgnoreCase ) && string.Equals( e.Option.Name, option, StringComparison.OrdinalIgnoreCase ) ) )
+            var replaced = layout.Entries.Where( e => paths.Contains( e.GamePath ) && Is( e.Option, group, option ) )
                 .Select( e => e.Relative ).ToList();
             var backup = Keep( folder, $"写入 {items.Count} 个文件到 {( group.Length == 0 ? "默认" : $"{group} / {option}" )}¦{items.Count} files into {( group.Length == 0 ? "Default" : $"{group} / {option}" )}", places.Concat( replaced ) );
 

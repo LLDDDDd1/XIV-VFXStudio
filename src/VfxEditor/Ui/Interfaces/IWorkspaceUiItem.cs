@@ -25,6 +25,9 @@ namespace VfxEditor.Ui.Interfaces {
             item.SetChildrenRename( renameDict );
         }
 
-        public static void DrawRenameInput( IWorkspaceUiItem item, string label, ref string renamed ) => ImGui.InputTextWithHint( UiText.Label( label ), item.GetDefaultText(), ref renamed, 255 );
+        public static void DrawRenameInput( IWorkspaceUiItem item, string label, ref string renamed ) {
+            using var row = Standalone.Editor.Pages.Row( label ); // standalone
+            ImGui.InputTextWithHint( UiText.Label( label ), UiText.Text( item.GetDefaultText() ), ref renamed, 255 );
+        }
     }
 }

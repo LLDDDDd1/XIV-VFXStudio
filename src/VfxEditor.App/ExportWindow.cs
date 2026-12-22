@@ -14,6 +14,7 @@ internal sealed class ExportWindow( nint owner ) {
     private sealed class Row {
         public bool Chosen = true;
         public string Source = "", Target = "", Original = "", Option = "";
+        public string Place = ""; // where it was opened from
         public required Func<byte[]> Data;
         public ModPackage.Entry? Entry;
     }
@@ -38,6 +39,12 @@ internal sealed class ExportWindow( nint owner ) {
     public List<(string Target, byte[] Data)> Changed() {
         Refresh();
         return [.. Rows.Where( r => r.Target.Length > 0 ).Select( r => (r.Target, r.Data()) )];
+    }
+
+    /// <summary>The same with where each was opened from, for packing; those without a place in the game too.</summary>
+    public List<(string Place, string Target, byte[] Data)> Edited() {
+        Refresh();
+        return [.. Rows.Select( r => (r.Place, r.Target, r.Data()) )];
     }
 
     /// <summary>Every open file whose contents differ from where it was opened from, and every replaced texture.</summary>
@@ -65,7 +72,7 @@ internal sealed class ExportWindow( nint owner ) {
                     }
                     var entry = local ? EffectMod.EntryOf( source ) : EffectMod.Current?.Find( source );
                     var target = summary["replace"]?.ToString() is { Length: > 0 } replace ? replace : entry?.GamePath ?? ( local ? SkillReplace.GamePathOf( source ) : null ) ?? ( local ? "" : source );
-                    Rows.Add( new Row { Source = Path.GetFileName( source ), Target = target, Original = target, Data = file.ToBytes, Entry = entry } );
+                    Rows.Add( new Row { Source = Path.GetFileName( source ), Place = source, Target = target, Original = target, Data = file.ToBytes, Entry = entry } );
                 }
             }
         }

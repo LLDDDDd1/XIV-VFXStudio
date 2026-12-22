@@ -33,14 +33,17 @@ namespace VfxEditor.Standalone.Core {
         private static readonly Dictionary<string, string> Written = []; // game path -> file on disk
 
         /// <summary>The stand-in for a game path, as a file on disk; null when no replacement touches it.</summary>
-        public static string Resolve( string gamePath ) => Written.GetValueOrDefault( gamePath.ToLowerInvariant() );
+        public static string Resolve( string gamePath ) => Paused ? null : Written.GetValueOrDefault( gamePath.ToLowerInvariant() );
+
+        /// <summary>For the moment only the untouched files count, to show how something looked before.</summary>
+        public static bool Paused;
 
         public static string GamePathOf( string localPath ) => Written.FirstOrDefault( w => string.Equals( w.Value, Path.GetFullPath( localPath ), StringComparison.OrdinalIgnoreCase ) ).Key;
 
         /// <summary>Everything to export, except paths that are exported from elsewhere (an open editor).</summary>
         public static IEnumerable<ModExport.Item> Items( IEnumerable<string> except ) {
             var skip = except.ToHashSet( StringComparer.OrdinalIgnoreCase );
-            return Loose.Concat( Changes.SelectMany( c => c.Files ).Where( f => !Loose.ContainsKey( f.Key ) ) ).Where( f => !skip.Contains( f.Key ) )
+            return Loose.Concat( Changes.SelectMany( c => c.Files ) ).Concat( ModelSwap.Swaps.AsEnumerable().Reverse().SelectMany( s => s.Files ) ).DistinctBy( f => f.Key ).Where( f => !skip.Contains( f.Key ) )
                 .Select( f => new ModExport.Item( f.Key, f.Value, Entries.TryGetValue( f.Key, out var file ) ? EffectMod.Current?.Entries.FirstOrDefault( e => e.FilePath == file ) : null ) );
         }
 
@@ -55,6 +58,8 @@ namespace VfxEditor.Standalone.Core {
             Changes.Clear();
             Loose.Clear();
             Entries.Clear();
+            ModelSwap.Swaps.Clear();
+            ModelSwap.Changed();
             Written.Clear();
         }
 
@@ -94,7 +99,13 @@ namespace VfxEditor.Standalone.Core {
             Loose.Remove( gamePath );
             Entries.Remove( gamePath );
             Written.Remove( gamePath );
-            if( Changes.SelectMany( c => c.Files ).FirstOrDefault( f => f.Key == gamePath ) is { Value: not null } below ) Write( gamePath, below.Value );
+            Rewrite( gamePath );
+        }
+
+        /// <summary>Puts on disk what stands in for a path now: a single file, a skill's, a model swap's or nothing.</summary>
+        internal static void Rewrite( string gamePath ) {
+            if( ( Loose.GetValueOrDefault( gamePath ) ?? Changes.LastOrDefault( c => c.Files.ContainsKey( gamePath ) )?.Files[gamePath] ?? ModelSwap.FileOf( gamePath ) ) is { } data ) Write( gamePath, data );
+            else Written.Remove( gamePath );
         }
 
         private static void Write( string path, byte[] data ) => Written[path] = Store( path, data );

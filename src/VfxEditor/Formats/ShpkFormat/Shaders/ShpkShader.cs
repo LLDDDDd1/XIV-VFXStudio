@@ -3,6 +3,7 @@ using Dalamud.Interface;
 using Dalamud.Interface.Utility.Raii;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using VfxEditor.FileBrowser;
 using VfxEditor.Interop;
@@ -42,6 +43,37 @@ namespace VfxEditor.Formats.ShpkFormat.Shaders {
 
         private byte[] ExtraData = [];
         private byte[] Data = [];
+
+        /// <summary>
+        /// A program of one's own (Direct3D 11), its constants, samplers and textures listed as the program itself names them; a sampler
+        /// is named after its texture with "_S". A vertex shader also takes the marks for the vertex data it reads from one like it.
+        /// </summary>
+        public ShpkShader( ShaderStage stage, uint version, ShaderFileType type, byte[] program, ShpkShader like = null ) : this( stage, version, DX.DX11, true, type, false ) {
+            Data = program;
+            ExtraData = like?.ExtraData ?? [];
+            unknown1.Value = stage == ShaderStage.Vertex ? 1u : 4u;
+            using var code = new SharpDX.D3DCompiler.ShaderBytecode( program );
+            using var look = new SharpDX.D3DCompiler.ShaderReflection( code );
+            var bound = Enumerable.Range( 0, look.Description.BoundResources ).Select( look.GetResourceBindingDescription ).ToList();
+            foreach( var b in bound ) if( b.Type == SharpDX.D3DCompiler.ShaderInputType.ConstantBuffer ) Constants.Add( new( type, b.Name, 0, b.BindPoint, look.GetConstantBuffer( b.Name ).Description.Size / 16 ) );
+            var samplers = new List<string>();
+            foreach( var b in bound ) if( b.Type == SharpDX.D3DCompiler.ShaderInputType.Sampler ) {
+                var name = b.Name.EndsWith( "_S" ) ? b.Name[..^2] : b.Name;
+                Samplers.Add( new( type, name, 0, b.BindPoint, samplers.Count ) );
+                samplers.Add( name );
+            }
+            foreach( var b in bound ) if( b.Type is SharpDX.D3DCompiler.ShaderInputType.Texture or SharpDX.D3DCompiler.ShaderInputType.Structured ) {
+                var data = b.Type == SharpDX.D3DCompiler.ShaderInputType.Structured;
+                Textures.Add( new( type, b.Name, data ? 2 : 1, b.BindPoint, data ? 1 : samplers.IndexOf( b.Name ) ) );
+            }
+        }
+
+        public bool Uses( string name ) => Constants.Concat( Textures ).Any( p => p.GetText() == name );
+        /// <summary>What it reads and where: C constants, S samplers, T textures.</summary>
+        public IEnumerable<string> Bindings => Constants.Select( p => $"C{p.Slot.Value}={p.GetText()}" ).Concat( Samplers.Select( p => $"S{p.Slot.Value}={p.GetText()}" ) ).Concat( Textures.Select( p => $"T{p.Slot.Value}={p.GetText()}" ) );
+
+        /// <summary>The compiled program itself.</summary>
+        public byte[] Program => Data;
 
         private int ExtraSize => Stage switch {
             ShaderStage.Vertex => DxVersion == DX.DX9 ? 4 : 8,

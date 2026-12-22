@@ -12,7 +12,10 @@ namespace VfxEditor.Standalone.Core {
     /// instead of numbers, so one can be made in any colours, size and length.
     /// </summary>
     public static class EffectTemplates {
-        public sealed record Template( string Id, string Title, string Help, string Use, string Group, Vector3 Main, Vector3 Accent, int Frames, string Path, string Picture );
+        public sealed record Template( string Id, string Title, string Help, string Use, string Group, Vector3 Main, Vector3 Accent, int Frames, string Path, string Picture ) {
+            /// <summary>The game has nothing that lives longer than 600 frames, so a long template stretches less.</summary>
+            public float Longest => MathF.Min( LongestLength, MathF.Floor( 5900f / Frames ) / 10 );
+        }
 
         /// <summary>What is chosen for an effect; nothing chosen leaves it as the template has it.</summary>
         public sealed record Options( Vector3? Main = null, Vector3? Accent = null, float Size = 1, float Length = 1, string Name = null, string Replaces = null );
@@ -39,7 +42,7 @@ namespace VfxEditor.Standalone.Core {
         /// <summary>The template's description with the chosen colours, size and length written in.</summary>
         public static JsonObject Make( Template template, Options options ) {
             if( options.Size is not (>= SmallestSize and <= LargestSize) ) throw new ArgumentException( $"大小应在 {SmallestSize} 到 {LargestSize} 之间 / size out of range: {options.Size}" );
-            if( options.Length is not (>= ShortestLength and <= LongestLength) ) throw new ArgumentException( $"时长倍率应在 {ShortestLength} 到 {LongestLength} 之间 / length out of range: {options.Length}" );
+            if( options.Length is not (>= ShortestLength and <= LongestLength) || options.Length > template.Longest ) throw new ArgumentException( $"时长倍率应在 {ShortestLength} 到 {template.Longest} 之间 / length out of range: {options.Length}" );
             var spec = ( JsonObject )JsonNode.Parse( File.ReadAllText( template.Path ) )!;
             spec.Remove( "template" );
             spec["name"] = options.Name is { Length: > 0 } ? options.Name : template.Id;

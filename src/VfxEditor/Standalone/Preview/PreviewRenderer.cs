@@ -255,7 +255,7 @@ float4 PS(PSIn i) : SV_TARGET {
 
         // Characters: the mesh follows its bones on the GPU, lit by a fixed light in actor space.
         private const string CharacterShader = @"
-cbuffer C : register(b0) { row_major float4x4 ViewProj; float4 Flags; }; // x: textured
+cbuffer C : register(b0) { row_major float4x4 ViewProj; float4 Flags; float4 Second; }; // x: textured
 Texture2D Base : register(t1); SamplerState Wrap : register(s0);
 struct Bone { row_major float4x4 m; };
 StructuredBuffer<Bone> Bones : register(t0);
@@ -283,7 +283,20 @@ float4 PS(PSIn i) : SV_TARGET {
         light += Glow[k].rgb * pow(near, Glow[k].w) * saturate(dot(n, normalize(to + 1e-5)));
     }
     float3 albedo = Flags.x > 0 ? Base.Sample(Wrap, i.uv).rgb : Flags.x < 0 ? Flags.yzw : float3(0.74, 0.76, 0.80); // -1: the material's flat colour
-    return float4(albedo * light, 1);
+    float a = 1;
+    if (Flags.x == 2) { // the picture is a shape: its alpha is what is there, its blue where the second colour goes
+        float4 s = Base.Sample(Wrap, i.uv);
+        albedo = lerp(Flags.yzw, Second.rgb, s.b); a = s.a;
+        if (Second.w > 0) { clip(a - 0.5); a = 1; }
+    }
+    if (Flags.x == 3) { a = Base.Sample(Wrap, i.uv).a * Flags.w; albedo = 0; }
+    if (Flags.x == 5) { // cloth with its own opacity
+        float4 s = Base.Sample(Wrap, i.uv);
+        albedo = s.rgb; a = s.a;
+        if (Second.w > 0) { clip(a - 0.5); a = 1; }
+    }
+    if (Flags.x == 4) { albedo = Base.Sample(Wrap, i.uv).rgb; a = Flags.w; }
+    return float4(albedo * light, a);
 }";
 
         private const int MaxLights = 8;
@@ -321,6 +334,15 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
     return float4(min(c, 0.7) + 0.3 * over / (1 + over), 1);
 }";
 
+        // Puts what mods' own shaders drew over the picture. They give light as the game adds it up, before it is made fit for the screen
+        private const string OverShader = @"
+Texture2D Scene : register(t0); Texture2D Over : register(t1);
+float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
+    float3 c = max(Scene.Load(int3(pos.xy, 0)).rgb, 0);
+    float4 o = Over.Load(int3(pos.xy, 0));
+    return float4(sqrt(max(c * c * (1 - saturate(o.a)) + max(o.rgb, 0), 0)), 1);
+}";
+
         public readonly Device Device;
         private readonly DeviceContext Ctx;
         private readonly VertexShader Vs;
@@ -333,6 +355,16 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
         private readonly VertexShader CharacterVs;
         private readonly PixelShader CharacterPs;
         private readonly InputLayout CharacterLayout;
+        private readonly PixelShader OverPs;
+        private readonly BlendState Premultiplied;
+        private readonly Buffer ShaderCamera, ShaderCommon;
+        private Texture2D OverTexture;
+        private RenderTargetView OverView;
+        private ShaderResourceView OverSrv;
+        private readonly Dictionary<string, ModShader> ModShaders = new( StringComparer.OrdinalIgnoreCase );
+        private int ModShadersAt;
+        /// <summary>The time mods' shaders move by, in seconds; the clock on the wall when not set.</summary>
+        public float? Seconds;
         private Buffer BoneBuffer;
         private ShaderResourceView BoneView;
         private readonly VertexShader ResolveVs;
@@ -486,6 +518,11 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 new InputElement( "BLENDWEIGHT", 1, Format.R8G8B8A8_UNorm, 44, 0 ),
                 new InputElement( "TEXCOORD", 0, Format.R32G32_Float, 48, 0 ),
             ] );
+            using var overPs = ShaderBytecode.Compile( OverShader, "PS", "ps_5_0" );
+            OverPs = new PixelShader( device, overPs );
+            Premultiplied = MakeBlend( BlendOption.One, BlendOption.InverseSourceAlpha, BlendOperation.Add );
+            ShaderCamera = new Buffer( device, 59 * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0 );
+            ShaderCommon = new Buffer( device, 5 * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0 );
             using var resolveVs = ShaderBytecode.Compile( ResolveShader, "VS", "vs_5_0" );
             using var resolvePs = ShaderBytecode.Compile( ResolveShader, "PS", "ps_5_0" );
             ResolveVs = new VertexShader( device, resolveVs );
@@ -1219,6 +1256,7 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             NMatrix Placed( ActorRig actor ) => NMatrix.CreateFromQuaternion( actor.Rotation ) * NMatrix.CreateTranslation( actor.Position );
             var placed = meshes.Select( m => (m.Model, m.Bones, World: Placed( m.Item1 )) )
                 .Concat( SceneProps.All.Where( p => p.Visible ).Select( p => (p.Model, p.Bones, World: p.OnCharacter ? p.World * Placed( scene.Caster ) : p.World) ) ).ToList();
+            var shaded = new List<(ShaderPart Part, NMatrix[] Bones, NMatrix World, string Material)>();
             foreach( var (model, bones, world) in placed ) {
                 if( model.Triangles.Count == 0 ) continue;
                 var buffer = MeshBuffer( model );
@@ -1242,7 +1280,10 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 else {
                     // Each material with its colour texture; the sampler repeats, as scenery tiles its textures
                     Ctx.PixelShader.SetSampler( 0, Samplers[0] );
-                    foreach( var (start, count, texture, _) in model.Parts ) {
+                    var over = new List<(int Start, int Count, string Kind, string Of, string Material)>();
+                    foreach( var (start, count, texture, material) in model.Parts ) {
+                        if( model.ShaderParts.TryGetValue( start, out var own ) ) { shaded.Add( (own, bones, world, PartPaint.Read( texture ).Of) ); continue; }
+                        if( PartPaint.Read( texture ) is { Kind.Length: > 0 } paint ) { over.Add( (start, count, paint.Kind, paint.Of, material ?? "") ); continue; }
                         var flat = MdlMaterials.FlatColour( texture );
                         var srv = texture == null || flat != null ? null : TextureSrv( texture );
                         constants.Flags = flat is { } colour ? new( -1, colour.X, colour.Y, colour.Z ) : new( srv != null ? 1 : 0, 0, 0, 0 );
@@ -1250,9 +1291,34 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                         Ctx.PixelShader.SetShaderResource( 1, srv );
                         Ctx.Draw( count, start );
                     }
+                    // Then what lies over them: hair first as cut-outs, so it hides what is behind it, then every soft edge, mark and shadow
+                    var look = CharacterLook.Current;
+                    foreach( var soft in new[] { false, true } ) {
+                        Ctx.OutputMerger.SetBlendState( soft ? Blends[DrawMode.Blend] : Opaque );
+                        Ctx.OutputMerger.SetDepthStencilState( soft ? DepthRead : DepthReadWrite );
+                        foreach( var (start, count, kind, of, material) in over ) {
+                            if( kind is "none" or "shader" || ( soft ? kind == "cut" : kind is not ( "hair" or "veil" or "cut" ) ) ) continue;
+                            var flat = MdlMaterials.FlatColour( of );
+                            var face = material.Contains( "_etc_", StringComparison.OrdinalIgnoreCase );
+                            NVector4 Colour( float x, NVector3 c ) => new( x, c.X, c.Y, c.Z );
+                            constants.Flags = kind switch {
+                                "hair" => Colour( 2, look.Hair ), "tattoo" => Colour( 2, look.Feature ), "shade" => new( 3, 0, 0, 0.5f ),
+                                "veil" or "cut" => new( 5, 0, 0, 0 ), _ => flat is { } plain ? Colour( -1, plain ) : new( 4, 0, 0, 0.3f ),
+                            };
+                            if( kind == "glass" && flat != null ) continue; // clear
+                            constants.Layer1 = new( kind == "tattoo" || face ? look.Feature : look.Highlight, soft ? 0 : 1 );
+                            Ctx.UpdateSubresource( ref constants, ConstantBuffer );
+                            Ctx.PixelShader.SetShaderResource( 1, TextureSrv( of ) );
+                            Ctx.Draw( count, start );
+                        }
+                    }
+                    constants.Layer1 = default;
+                    Ctx.OutputMerger.SetBlendState( Opaque );
+                    Ctx.OutputMerger.SetDepthStencilState( DepthReadWrite );
                     Ctx.PixelShader.SetShaderResource( 1, null );
                 }
             }
+            if( shaded.Count > 0 ) DrawShaded( shaded, viewProj );
             Ctx.InputAssembler.InputLayout = Layout;
             Ctx.VertexShader.Set( Vs );
             Ctx.PixelShader.Set( Ps );
@@ -1279,6 +1345,71 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
             }
             Draw( viewProj, PrimitiveTopology.LineList, Blends[DrawMode.Blend], DepthRead );
         }
+
+        /// <summary>The parts whose material has a shader package of its own, drawn by that package's programs over everything solid.</summary>
+        private void DrawShaded( List<(ShaderPart Part, NMatrix[] Bones, NMatrix World, string Material)> parts, NMatrix viewProj ) {
+            if( ModShadersAt != MdlMaterials.Version ) {
+                foreach( var old in ModShaders.Values ) old?.Dispose();
+                ModShaders.Clear();
+                ModShadersAt = MdlMaterials.Version;
+            }
+            if( OverTexture == null || OverTexture.Description.Width != Width || OverTexture.Description.Height != Height ) {
+                OverSrv?.Dispose(); OverView?.Dispose(); OverTexture?.Dispose();
+                OverTexture = new Texture2D( Device, HdrTexture.Description );
+                OverView = new RenderTargetView( Device, OverTexture );
+                OverSrv = new ShaderResourceView( Device, OverTexture );
+            }
+            var camera = new float[59 * 4];
+            for( var r = 0; r < 4; r++ ) for( var c = 0; c < 4; c++ ) camera[( 22 + r ) * 4 + c] = viewProj[c, r];
+            Ctx.UpdateSubresource( camera, ShaderCamera );
+            var common = new float[20];
+            common[0] = common[1] = Seconds ?? Environment.TickCount64 % 3600000 / 1000f;
+            Ctx.UpdateSubresource( common, ShaderCommon );
+
+            Ctx.OutputMerger.SetRenderTargets( DepthView, OverView );
+            Ctx.ClearRenderTargetView( OverView, new SharpDX.Mathematics.Interop.RawColor4( 0, 0, 0, 0 ) );
+            Ctx.OutputMerger.SetBlendState( Premultiplied );
+            Ctx.OutputMerger.SetDepthStencilState( DepthRead );
+            Ctx.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
+            foreach( var (part, bones, world, material) in parts ) {
+                if( !ModShaders.TryGetValue( material, out var shader ) ) {
+                    var (mtrl, package) = MdlMaterials.WithPackage( material );
+                    ModShaders[material] = shader = mtrl == null ? null : ModShader.Load( Device, mtrl, package );
+                }
+                if( shader == null || shader.Problem.Length > 0 || part.Vertices.Count == 0 || part.Bones.Length == 0 ) continue;
+                // The images of the three axes, then the place: how the game keeps a joint
+                var joints = new float[part.Bones.Length * 12];
+                for( var i = 0; i < part.Bones.Length; i++ ) {
+                    var m = ( part.Bones[i] < bones.Length ? bones[part.Bones[i]] : NMatrix.Identity ) * world;
+                    for( var r = 0; r < 4; r++ ) for( var c = 0; c < 3; c++ ) joints[i * 12 + r * 3 + c] = m[r, c];
+                }
+                using var jointBuffer = Buffer.Create( Device, joints, new BufferDescription( joints.Length * 4, ResourceUsage.Default, BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 48 ) );
+                using var jointView = new ShaderResourceView( Device, jointBuffer );
+                if( !ShaderMeshes.TryGetValue( part, out var vertices ) ) {
+                    if( ShaderMeshes.Count >= 24 ) { foreach( var old in ShaderMeshes.Values ) old.Dispose(); ShaderMeshes.Clear(); }
+                    ShaderMeshes[part] = vertices = Buffer.Create( Device, BindFlags.VertexBuffer, part.Vertices.ToArray() );
+                }
+                shader.Draw( Ctx, vertices, part.Vertices.Count, jointView, ShaderCamera, ShaderCommon, Samplers[0], path => path == null ? WhiteSrv( "" ) : TextureSrv( path ) );
+            }
+
+            Ctx.CopyResource( HdrTexture, BehindTexture );
+            Ctx.OutputMerger.SetRenderTargets( HdrView );
+            Ctx.OutputMerger.SetBlendState( Opaque );
+            Ctx.InputAssembler.InputLayout = null;
+            Ctx.VertexShader.Set( ResolveVs );
+            Ctx.PixelShader.Set( OverPs );
+            Ctx.PixelShader.SetShaderResource( 0, BehindSrv );
+            Ctx.PixelShader.SetShaderResource( 1, OverSrv );
+            Ctx.Draw( 3, 0 );
+            Ctx.PixelShader.SetShaderResource( 0, null );
+            Ctx.PixelShader.SetShaderResource( 1, null );
+            Ctx.OutputMerger.SetRenderTargets( DepthView, HdrView );
+            Ctx.VertexShader.SetConstantBuffer( 0, ConstantBuffer );
+            Ctx.PixelShader.SetConstantBuffer( 0, ConstantBuffer );
+        }
+        private readonly Dictionary<ShaderPart, Buffer> ShaderMeshes = [];
+        /// <summary>Why a mod's shader cannot be shown, for those that cannot.</summary>
+        public IEnumerable<string> ShaderProblems => ModShaders.Where( s => s.Value?.Problem.Length > 0 ).Select( s => $"{System.IO.Path.GetFileName( s.Key )}: {s.Value.Problem}" );
 
         /// <summary>The AVFX-embedded mesh: position, UV1 and vertex colour, scaled/rotated/translated by the particle.</summary>
         private void AddModel( ParticleState p, List<AvfxFormat.AvfxModel> models, NVector3 eye ) {
@@ -1478,6 +1609,9 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
         public void Dispose() {
             foreach( var blend in Blends.Values.Distinct() ) blend.Dispose();
             Opaque.Dispose();
+            foreach( var shader in ModShaders.Values ) shader?.Dispose();
+            foreach( var mesh in ShaderMeshes.Values ) mesh.Dispose();
+            OverPs.Dispose(); Premultiplied.Dispose(); ShaderCamera.Dispose(); ShaderCommon.Dispose(); OverSrv?.Dispose(); OverView?.Dispose(); OverTexture?.Dispose();
             White?.Dispose();
             DepthReadWrite.Dispose(); DepthRead.Dispose(); DepthOff.Dispose();
             Raster.Dispose(); FrontOnly.Dispose(); BackOnly.Dispose(); foreach( var sampler in Samplers ) sampler.Dispose(); ResolveVs.Dispose(); ResolvePs.Dispose(); CharacterVs.Dispose(); CharacterPs.Dispose(); CharacterLayout.Dispose(); BoneView?.Dispose(); BoneBuffer?.Dispose(); foreach( var mesh in Meshes.Values ) mesh.Dispose(); ConstantBuffer.Dispose(); LightBuffer.Dispose(); BlurBuffer.Dispose(); VertexBuffer?.Dispose();

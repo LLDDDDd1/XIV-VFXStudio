@@ -65,11 +65,23 @@ namespace VfxEditor {
                 AutomationCommands.Add( command );
                 return;
             }
-            Commands.Add( command );
+            if( Gesture != null && Commands.Last is GestureCommand last && last.Gesture == Gesture ) last.Add( command );
+            else Commands.Add( Gesture == null ? command : new GestureCommand( Gesture, command ) );
             Changes++;
             AllChanges++;
             File.OnChange();
             Edited.SetEdited();
+        }
+
+        /// <summary>standalone: while set, edits made with the same object undo together, so dragging a value is one step and not one a frame.</summary>
+        public object Gesture { get; set; }
+
+        private sealed class GestureCommand( object gesture, ICommand first ) : ICommand {
+            public readonly object Gesture = gesture;
+            private readonly List<ICommand> Steps = [first];
+            public void Add( ICommand step ) => Steps.Add( step );
+            public void Redo() => Steps.ForEach( s => s.Redo() );
+            public void Undo() { for( var i = Steps.Count - 1; i >= 0; i-- ) Steps[i].Undo(); }
         }
 
         public bool CanUndo => Commands.CanUndo;

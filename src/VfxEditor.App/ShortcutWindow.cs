@@ -25,7 +25,7 @@ internal static class ShortcutWindow {
             ("A / Alt+A", "全选 / 取消¦All, none"), ("Shift+D / X", "复制 / 删除¦Duplicate, delete"), ("Home", "显示全部¦Fit")]),
         ("物理（打开 .phyb）¦Physics (.phyb)", [("右键骨骼", "创建骨链或碰撞体¦Make a chain or collision shape"), ("拖动碰撞体 / 黄点", "移动 / 改粗细¦Move, resize"), ("拖动骨链", "拉扯试手感¦Pull at it"), ("M / X", "镜像到另一侧 / 删除¦Mirror, delete")]),
         ("时间轴¦Timeline", [("拖动标尺", "预览跟着走¦Move the preview"), ("[  /  ]", "开始 / 结束改到当前帧¦Start, end at the playhead"), ("Ctrl+滚轮 / 中键 / Home", "缩放 / 平移 / 显示全部¦Zoom, pan, fit"), ("Ctrl 或 Shift+点击", "多选，拖动时一起移动¦Select several, drag together"), ("Ctrl+C / V / X 或右键", "复制 / 粘贴 / 剪切，可以贴到别的时间轴¦Copy, paste, cut, also between timelines"), ("A / Shift+D / X / H", "全选 / 复制 / 删除 / 开关¦All, duplicate, delete, toggle")]),
-        ("全局¦Global", [("Ctrl+S / Ctrl+Shift+S", "保存工程 / 另存为¦Save project"), ("Ctrl+O / Ctrl+G", "打开本地 / 游戏文件¦Open"), ("Ctrl+E", "导出模组¦Export"), ("F1", "这个列表¦This list")]),
+        ("全局¦Global", [("Ctrl+S / Ctrl+Shift+S", "保存工程 / 另存为¦Save project"), ("Ctrl+D", "把改动存成模组选项¦Save the changes as a mod option"), ("Ctrl+O / Ctrl+G", "打开本地 / 游戏文件¦Open"), ("Ctrl+E", "导出模组¦Export"), ("F1", "这个列表¦This list")]),
     ];
 
     public static void Draw() {

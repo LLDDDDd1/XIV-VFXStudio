@@ -24,7 +24,7 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
     private bool FocusRename;
 
     private float Hue, Saturation = 1, Brightness = 1, Alpha = 1, Size = 1, Speed = 1;
-    private int Delay, OffsetWhat, EndFrame = 60;
+    private int Delay, Stagger, OffsetWhat, EndFrame = 60;
     private Vector3 OffsetBy;
     private float Life = 60;
     private Vector3 Tint = Vector3.One;
@@ -255,7 +255,7 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         }
         Clicked = false;
 
-        var panel = selection.Nodes.Count > 0 ? ImGui.GetFrameHeightWithSpacing() * 10.5f : ImGui.GetTextLineHeightWithSpacing() * 3;
+        var panel = selection.Nodes.Count > 0 ? ImGui.GetFrameHeightWithSpacing() * 8.15f + ( selection.Note.Length > 0 ? ImGui.GetTextLineHeightWithSpacing() * 2 : 0 ) : ImGui.GetTextLineHeightWithSpacing() * 3;
         ImGui.BeginChild( "##nodes", new Vector2( 0, -panel ), ImGuiChildFlags.Borders, ImGuiWindowFlags.HorizontalScrollbar );
         var nodes = CachedRowNodes;
         var flags = ImGuiMultiSelectFlags.ClearOnEscape | ImGuiMultiSelectFlags.BoxSelect1D | ImGuiMultiSelectFlags.ClearOnClickVoid;
@@ -389,7 +389,7 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
             }
             if( ImGui.IsItemHovered() && ImGui.IsMouseReleased( ImGuiMouseButton.Right ) ) Menu.Open( [node] );
             // One click opens it in the editor (with Ctrl or Shift it only joins the selection)
-            if( ImGui.IsItemClicked( ImGuiMouseButton.Left ) && !ImGui.GetIO().KeyCtrl && !ImGui.GetIO().KeyShift ) file.SelectItem( node );
+            if( ImGui.IsItemClicked( ImGuiMouseButton.Left ) && !ImGui.GetIO().KeyCtrl && !ImGui.GetIO().KeyShift ) { file.SelectItem( node ); selection.Clicks++; }
             if( Detail( node ) is { Length: > 0 } detail ) {
                 ImGui.SameLine();
                 Gui.TextDisabled( detail );
@@ -461,88 +461,133 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
             Gui.TextWrapped( selection.Note.Length > 0 ? selection.Note : "Ctrl / Shift 点选，A 全选；选中后拖到别的节点上，就换到它下面¦Ctrl / Shift click to select, A for all; drag what is selected onto another node to put it there" );
             return;
         }
-        Gui.TextUnformatted( $"已选 {selection.Nodes.Count} 个¦{selection.Nodes.Count} selected" );
-        ImGui.SameLine();
-        if( Gui.SmallButton( "复制¦Duplicate" ) ) selection.Duplicate();
-        ImGui.SameLine();
-        if( Gui.SmallButton( "删除¦Delete" ) ) { selection.Delete(); return; }
-        if( selection.Note.Length > 0 ) { ImGui.SameLine(); Gui.TextDisabled( selection.Note ); }
+        ImGui.AlignTextToFramePadding();
+        Gui.TextUnformatted( selection.Nodes.Count == 1 ? "调整选中的节点¦Adjust the selected node" : $"一起调整 {selection.Nodes.Count} 个节点¦Adjust {selection.Nodes.Count} nodes together" );
+        var icon = ImGui.CalcTextSize( FontAwesomeIcon.Clone.ToIconString() ).X + ImGui.GetStyle().FramePadding.X * 2;
+        ImGui.SameLine( ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X - icon * 2 );
+        if( Modern.Icon( FontAwesomeIcon.Clone, "复制选中的节点¦Duplicate the selection", "copynodes" ) ) selection.Duplicate();
+        ImGui.SameLine( 0, 0 );
+        if( Modern.Icon( FontAwesomeIcon.TrashAlt, "删除选中的节点¦Delete the selection", "deletenodes" ) ) { selection.Delete(); return; }
 
-        var third = ( ImGui.GetContentRegionAvail().X - ( Gui.Modern ? 64 : 110 ) * ImGuiHelpers.GlobalScale ) / 2;
-        var half = ( ImGui.GetContentRegionAvail().X - ImGui.GetStyle().ItemSpacing.X ) / 2;
-        // Takes effect when the slider is let go (one undo step), then the slider goes back to "no change"
-        void Pair( string idA, ref float a, float minA, float maxA, string formatA, string idB, ref float b, float minB, float maxB, string formatB, Action apply ) {
-            ImGui.SetNextItemWidth( half );
-            Gui.SliderFloat( idA, ref a, minA, maxA, formatA );
-            if( ImGui.IsItemDeactivatedAfterEdit() ) apply();
-            if( ImGui.IsItemHovered() && !ImGui.IsItemActive() ) Gui.SetTooltip( "拖动后松手就用到选中的节点上，按住 Ctrl 点击可以输入数字¦Applies to the selection when let go; Ctrl+click to type a number" );
-            ImGui.SameLine();
-            ImGui.SetNextItemWidth( half );
-            Gui.SliderFloat( idB, ref b, minB, maxB, formatB );
-            if( ImGui.IsItemDeactivatedAfterEdit() ) apply();
-            if( ImGui.IsItemHovered() && !ImGui.IsItemActive() ) Gui.SetTooltip( "拖动后松手就用到选中的节点上，按住 Ctrl 点击可以输入数字¦Applies to the selection when let go; Ctrl+click to type a number" );
+        // Three short pages instead of one block of everything
+        string[] pages = ["外观¦Look", "时间¦Time", "位置和大小¦Place and size"];
+        var gap = 2 * ImGuiHelpers.GlobalScale;
+        var each = ( ImGui.GetContentRegionAvail().X - gap * 2 ) / 3;
+        for( var i = 0; i < pages.Length; i++ ) {
+            if( i > 0 ) ImGui.SameLine( 0, gap );
+            ImGui.PushStyleColor( ImGuiCol.Button, Page == i ? Gui.Accent : new Vector4( 1, 1, 1, 0.05f ) );
+            if( ImGui.Button( $"{Gui.T( pages[i] )}###page{i}", new Vector2( each, 0 ) ) ) Page = i;
+            ImGui.PopStyleColor();
         }
-        Pair( "##hue", ref Hue, -180, 180, "色相 %.0f¦hue %.0f", "##sat", ref Saturation, 0, 2, "饱和 %.2f¦sat %.2f", () => { selection.Batch.Recolor( Hue, Saturation, 1, 1 ); (Hue, Saturation) = (0, 1); } );
-        Pair( "##bri", ref Brightness, 0, 4, "亮度 %.2f¦bright %.2f", "##alpha", ref Alpha, 0, 2, "透明 %.2f¦alpha %.2f", () => { selection.Batch.Recolor( 0, 1, Brightness, Alpha ); (Brightness, Alpha) = (1, 1); } );
-        Pair( "##size", ref Size, 0.1f, 5, "大小 ×%.2f¦size ×%.2f", "##speed", ref Speed, 0.1f, 5, "速度 ×%.2f¦speed ×%.2f", () => {
-            if( Size != 1 ) selection.Movable.Scale( new Vector3( Size ) );
-            if( Speed != 1 ) selection.Batch.Speed( Speed );
-            (Size, Speed) = (1, 1);
-        } );
-        ImGui.SetNextItemWidth( MathF.Max( third, 100 * ImGuiHelpers.GlobalScale ) );
+        Follow();
+        if( Page == 0 ) LookPage();
+        else if( Page == 1 ) TimePage();
+        else PlacePage();
+        if( selection.Note.Length > 0 ) Modern.Hint( selection.Note );
+    }
+    private int Page;
+
+    // ===== Rows: what it is at the left, the value, then what to do with it =====
+
+    private static float NameWidth => MathF.Max( ImGui.CalcTextSize( Gui.T( "每个错开¦Stagger by" ) ).X, ImGui.CalcTextSize( Gui.T( "整体颜色¦One colour" ) ).X ) + 10 * ImGuiHelpers.GlobalScale;
+
+    /// <summary>The name of a row; the next item takes the rest of the line, less <paramref name="button"/>.</summary>
+    private static void Field( string name, string help, string button = "" ) {
+        ImGui.AlignTextToFramePadding();
+        Gui.TextDisabled( name );
+        if( help.Length > 0 && ImGui.IsItemHovered() ) Gui.SetTooltip( help );
+        ImGui.SameLine( ImGui.GetStyle().WindowPadding.X + NameWidth );
+        ImGui.SetNextItemWidth( button.Length > 0 ? ImGui.GetContentRegionAvail().X - ImGui.CalcTextSize( Gui.T( button ) ).X - ImGui.GetStyle().FramePadding.X * 2 - ImGui.GetStyle().ItemSpacing.X : -1 );
+    }
+
+    /// <summary>A slider that counts from "no change": the number stands beside it, not under the grip, and it goes back once applied.</summary>
+    private static void Change( string name, string id, ref float value, float none, float min, float max, string format, bool log, Action apply ) {
+        var room = ImGui.CalcTextSize( "+180°" ).X + 8 * ImGuiHelpers.GlobalScale;
+        Field( name, "拖动后松手，就用到选中的节点上；按住 Ctrl 点击可以输入数字¦Applies to the selection when let go; Ctrl+click to type a number" );
+        var width = ImGui.GetContentRegionAvail().X - room;
+        ImGui.SetNextItemWidth( width );
+        // Typing needs the number in the box; dragging does not
+        ImGui.SliderFloat( id, ref value, min, max, ImGui.GetIO().KeyCtrl || ImGui.GetIO().WantTextInput ? "%.2f" : " ", log ? ImGuiSliderFlags.Logarithmic : 0 );
+        var done = ImGui.IsItemDeactivatedAfterEdit();
+        var changed = value != none;
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        var text = value.ToString( format, System.Globalization.CultureInfo.InvariantCulture );
+        ImGui.SetCursorPosX( ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X - ImGui.CalcTextSize( text ).X );
+        ImGui.TextColored( changed ? Gui.AeCyan : Modern.Grey, text );
+        if( !done ) return;
+        if( changed ) apply();
+        value = none;
+    }
+
+    private bool Press( string text, string help ) {
+        ImGui.SameLine();
+        var hit = Gui.Button( text );
+        if( ImGui.IsItemHovered() ) Gui.SetTooltip( help );
+        return hit;
+    }
+
+    private void LookPage() {
+        Change( "色相¦Hue", "##hue", ref Hue, 0, -180, 180, "+0°;-0°;0°", false, () => selection.Batch.Recolor( Hue, 1, 1, 1 ) );
+        Change( "饱和度¦Saturation", "##sat", ref Saturation, 1, 0, 2, "×0.00", false, () => selection.Batch.Recolor( 0, Saturation, 1, 1 ) );
+        Change( "亮度¦Brightness", "##bri", ref Brightness, 1, 0, 4, "×0.00", false, () => selection.Batch.Recolor( 0, 1, Brightness, 1 ) );
+        Change( "不透明度¦Opacity", "##alpha", ref Alpha, 1, 0, 2, "×0.00", false, () => selection.Batch.Recolor( 0, 1, 1, Alpha ) );
+        const string all = "全部改成这个颜色¦Use this colour";
+        Field( "整体颜色¦One colour", "选中的节点都改成同一个颜色，明暗变化保留¦One colour for the selection; its light and dark stay" );
+        if( Gui.ColorEdit3( "##tint", ref Tint, ImGuiColorEditFlags.NoInputs ) ) TintTyped = true;
+        if( Press( all, "先点左边的色块选颜色¦Pick the colour with the swatch at the left" ) ) { selection.Batch.Tint( Tint ); TintTyped = false; }
+        Field( "混合方式¦Blending", "只对粒子有效¦Particles only" );
+        var now = selection.Active is AvfxParticle bp && bp.DrawModeType.IsAssigned() ? Gui.Choice( bp.DrawModeType.Value ) ?? bp.DrawModeType.Value.ToString() : "选择…¦Choose…";
+        if( Gui.BeginCombo( "##blend", now ) ) {
+            foreach( var mode in Enum.GetValues<DrawMode>() ) if( Gui.Selectable( Gui.Choice( mode ) ?? mode.ToString() ) ) selection.Batch.Blend( mode );
+            ImGui.EndCombo();
+        }
+    }
+
+    private void TimePage() {
+        Change( "播放速度¦Speed", "##speed", ref Speed, 1, 0.1f, 5, "×0.00", true, () => selection.Batch.Speed( Speed ) );
+        const string delay = "推迟¦Delay", stagger = "错开¦Stagger";
+        Field( "推迟帧数¦Delay by", "选中的节点晚这么多帧才出现，负数提前¦The selection starts this many frames later; negative is earlier", delay );
         Gui.InputInt( "##delay", ref Delay );
-        ImGui.SameLine();
-        if( Gui.Button( "推迟（帧）¦Delay frames" ) ) { selection.Batch.Delay( Delay ); Delay = 0; }
-        ImGui.SameLine();
-        if( Gui.Button( "循环错开¦Offset loops" ) && !selection.Batch.Offset( Delay ) ) selection.Say( "没有循环的曲线，或帧数是 0¦No looping curves, or 0 frames" );
-        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "循环的关键帧整体偏移；选中多个时，每个比前一个多偏这么多帧¦Moves looping keys round; each node by this much more than the one before" );
-        if( Gui.Button( "圆周运动…¦Circle…" ) ) Gui.OpenPopup( "##circle" );
-        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "自动 K 帧：按半径和速度转圈¦Writes the keys to go round, by radius and speed" );
-        if( ImGui.BeginPopup( "##circle" ) ) {
-            if( ShapePanel.DrawOrbit( Circle, null ) && !selection.Batch.Circle( Circle, Spread ) ) selection.Say( "选粒子、发射器或灯光¦Select particles, emitters or lights" );
-            if( selection.Nodes.Count > 1 ) Gui.Checkbox( "沿圆周均匀分布¦Spread evenly round the circle", ref Spread );
-            ImGui.EndPopup();
+        if( Press( delay, "全部一起推迟¦All of them, by the same amount" ) ) { if( Delay != 0 ) selection.Batch.Delay( Delay ); Delay = 0; }
+        Field( "每个错开¦Stagger by", "循环的关键帧整体偏移；选中多个时，每个比前一个多偏这么多帧¦Moves looping keys round; each node by this much more than the one before", stagger );
+        Gui.InputInt( "##stagger", ref Stagger );
+        if( Press( stagger, "只对循环的关键帧有效¦Looping keys only" ) ) { if( !selection.Batch.Offset( Stagger ) ) selection.Say( "没有循环的曲线，或帧数是 0¦No looping curves, or 0 frames" ); else Stagger = 0; }
+        // These two are what the node has: a new number counts as soon as it is entered
+        Field( "结束帧¦End frame", "时间轴里播放选中项的条目，都在这一帧结束。填好就生效¦The timeline entries that play the selection end at this frame. Counts once entered" );
+        if( Gui.InputInt( "##endframe", ref EndFrame ) ) EndTyped = true;
+        if( ImGui.IsItemDeactivatedAfterEdit() ) {
+            if( !selection.Batch.End( EndFrame, -1 ) ) selection.Say( "没有播放它们的时间轴条目¦No timeline entry plays them" );
+            EndTyped = false;
         }
+        Field( "寿命（帧）¦Life (frames)", "粒子和发射器存在多少帧，-1 = 一直存在。填好就生效¦How long particles and emitters last; -1 for ever. Counts once entered" );
+        if( VfxEditor.Standalone.Editor.Scrub.Float( "##life", ref Life, "%.0f" ) ) LifeTyped = true;
+        if( LifeTyped && !ImGui.IsAnyItemActive() ) { selection.Batch.End( -1, Life ); LifeTyped = false; }
+    }
+
+    private void PlacePage() {
+        Change( "大小¦Size", "##size", ref Size, 1, 0.1f, 5, "×0.00", true, () => selection.Movable.Scale( new Vector3( Size ) ) );
         // Every key of the curve moves by the same amount
-        ImGui.SetNextItemWidth( third * 0.7f );
-        string[] whats = ["位置¦Position", "旋转°¦Rotation°", "缩放¦Scale"];
+        Field( "整体偏移¦Shift", "所有关键帧都加上同样的 xyz，动画形状不变¦Adds the same xyz to every key; the motion keeps its shape" );
+        string[] whats = ["位置（米）¦Position (m)", "旋转（度）¦Rotation (°)", "缩放¦Scale"];
         if( Gui.BeginCombo( "##offsetwhat", whats[OffsetWhat] ) ) {
             for( var i = 0; i < whats.Length; i++ ) if( Gui.Selectable( whats[i], i == OffsetWhat ) ) OffsetWhat = i;
             ImGui.EndCombo();
         }
-        ImGui.SameLine();
-        ImGui.SetNextItemWidth( third * 1.3f );
+        const string add = "加上¦Add";
+        Field( "X / Y / Z", "", add );
         VfxEditor.Standalone.Editor.Scrub.Float3( "##offsetby", ref OffsetBy );
-        ImGui.SameLine();
-        if( Gui.Button( "每帧加上¦Add to all keys" ) ) {
+        if( Press( add, "所有关键帧都加上这个 xyz¦Adds this xyz to every key" ) ) {
             if( !selection.Batch.AddToKeys( OffsetWhat, OffsetBy ) ) selection.Say( "选粒子、发射器或灯光¦Select particles, emitters or lights" );
             OffsetBy = Vector3.Zero;
         }
-        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "所有关键帧都加上这个 xyz，动画形状不变¦Adds this xyz to every key; the motion keeps its shape" );
-        ImGui.SetNextItemWidth( third * 0.7f );
-        Follow();
-        if( Gui.InputInt( "##endframe", ref EndFrame ) ) EndTyped = true;
-        ImGui.SameLine();
-        if( Gui.Button( "结束帧¦End frame" ) ) {
-            if( !selection.Batch.End( EndFrame, -1 ) ) selection.Say( "没有播放它们的时间轴条目¦No timeline entry plays them" );
-            EndTyped = false;
-        }
-        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "时间轴里播放选中项的条目，结束帧都改成这个¦The timeline entries that play the selection end at this frame" );
-        ImGui.SameLine();
-        ImGui.SetNextItemWidth( third * 0.7f );
-        if( VfxEditor.Standalone.Editor.Scrub.Float( "##life", ref Life, "%.0f" ) ) LifeTyped = true;
-        ImGui.SameLine();
-        if( Gui.Button( "寿命¦Life" ) ) { selection.Batch.End( -1, Life ); LifeTyped = false; }
-        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "粒子和发射器的寿命（帧），-1 为一直存在¦Life of particles and emitters in frames; -1 for ever" );
-        if( Gui.ColorEdit3( "##tint", ref Tint, ImGuiColorEditFlags.NoInputs ) ) TintTyped = true;
-        ImGui.SameLine();
-        if( Gui.Button( "统一颜色¦Tint" ) ) { selection.Batch.Tint( Tint ); TintTyped = false; }
-        ImGui.SameLine();
-        ImGui.SetNextItemWidth( third );
-        var blendNow = selection.Active is AvfxParticle bp && bp.DrawModeType.IsAssigned() ? $"{Gui.T( "混合¦Blend" )}：{Gui.Choice( bp.DrawModeType.Value ) ?? bp.DrawModeType.Value.ToString()}" : "混合¦Blend";
-        if( Gui.BeginCombo( "##blend", blendNow ) ) {
-            foreach( var mode in Enum.GetValues<DrawMode>() ) if( Gui.Selectable( Gui.Choice( mode ) ?? mode.ToString() ) ) selection.Batch.Blend( mode );
-            ImGui.EndCombo();
+        Field( "自动动画¦Motion", "" );
+        if( Gui.Button( "绕圈运动…¦Go round…" ) ) Gui.OpenPopup( "##circle" );
+        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "自动写关键帧：按半径和速度转圈¦Writes the keys to go round, by radius and speed" );
+        if( ImGui.BeginPopup( "##circle" ) ) {
+            if( ShapePanel.DrawOrbit( Circle, null ) && !selection.Batch.Circle( Circle, Spread ) ) selection.Say( "选粒子、发射器或灯光¦Select particles, emitters or lights" );
+            if( selection.Nodes.Count > 1 ) Gui.Checkbox( "沿圆周均匀分布¦Spread evenly round the circle", ref Spread );
+            ImGui.EndPopup();
         }
     }
 }

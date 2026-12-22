@@ -167,7 +167,7 @@ internal static unsafe class Program {
         Ui = new HostUi( gamePath, Hwnd, firstRun, preview, DpiScale, args.Contains( "--modern" ) ? true : args.Contains( "--classic" ) ? false : null );
         if( int.TryParse( GetArg( args, "--workspace" ), out var wsIdx ) ) Ui.UseWorkspace( wsIdx );
         var droppedAny = false;
-        foreach( var file in args.Where( ( a, i ) => !a.StartsWith( "--" ) && ( i == 0 || args[i - 1] is not ("--capture" or "--export" or "--config" or "--game" or "--workspace" or "--frames" or "--camera" or "--input" or "--open" or "--skill" or "--set" or "--replace" or "--spec" or "--lights" or "--pose" or "--pose-bone" or "--pose-card" or "--pose-frame" or "--library") ) && File.Exists( a ) ) ) {
+        foreach( var file in args.Where( ( a, i ) => !a.StartsWith( "--" ) && ( i == 0 || args[i - 1] is not ("--penumbra-root" or "--pack" or "--pack-export" or "--slotfx" or "--capture" or "--export" or "--config" or "--game" or "--workspace" or "--frames" or "--camera" or "--input" or "--open" or "--skill" or "--set" or "--replace" or "--spec" or "--lights" or "--pose" or "--pose-bone" or "--pose-card" or "--pose-frame" or "--library") ) && File.Exists( a ) ) ) {
             OpenDropped( file );
             droppedAny = true;
         }
@@ -186,6 +186,7 @@ internal static unsafe class Program {
             try { new global::VfxEditor.Automation.EditorParameter( edited, parameter ).Set( edited, new JsonObject { ["value"] = JsonNode.Parse( value ) } ); }
             catch( Exception e ) { Dalamud.Error( e, "--set " + parameter ); } // a wrong path is reported, not a crash
         if( GetArg( args, "--replace" ) is { } pair ) Ui.OpenReplace( pair );
+        if( GetArg( args, "--swap" ) is { } swap ) Ui.OpenSwap( swap, true );
         if( GetArg( args, "--spec" ) is { } specs ) foreach( var spec in specs.Split( ';' ) ) Ui.OpenSpec( spec );
         if( GetArg( args, "--templates" ) is { } template ) Ui.OpenTemplates( template );
         if( GetArg( args, "--lights" ) is { } stage ) Ui.OpenLights( stage );
@@ -196,12 +197,18 @@ internal static unsafe class Program {
             if( int.TryParse( GetArg( args, "--pose-frame" ), out var poseFrame ) ) Ui.PoseFrame( poseFrame );
         }
         if( args.Contains( "--arrange" ) ) Ui.OpenArrange();
+        if( GetArg( args, "--penumbra-root" ) is { } modFolder && Directory.Exists( modFolder ) ) VfxEditor.Standalone.Core.PenumbraLibrary.Override = modFolder; // (self-test)
         if( args.Contains( "--library" ) ) {
             // A folder of its own instead of Penumbra's (self-test)
             if( GetArg( args, "--library" ) is { } root && Directory.Exists( root ) ) VfxEditor.Standalone.Core.PenumbraLibrary.Override = root;
             Ui.OpenLibrary();
         }
         if( args.Contains( "--export" ) ) Ui.OpenExport( GetArg( args, "--export" ) is { } target && target.EndsWith( ".pmp" ) ? target : null );
+        if( GetArg( args, "--pack" ) is { } packing ) { // brought in one after another, then written (self-test)
+            Ui.UseWorkspace( 4 );
+            Ui.OpenPack().Pack.Test( packing.Split( '|', StringSplitOptions.RemoveEmptyEntries ), GetArg( args, "--pack-export" ) );
+        }
+        if( GetArg( args, "--slotfx" ) is { } slot ) { Ui.UseWorkspace( 4 ); Ui.OpenPack().Slot.OpenProject( slot ); }
         var capturePath = GetArg( args, "--capture" );
         var captureFrames = int.TryParse( GetArg( args, "--frames" ), out var cf ) ? cf : 90;
         var frame = 0;
@@ -209,17 +216,17 @@ internal static unsafe class Program {
         var script = GetArg( args, "--input" ) is { } input ? new InputScript( input ) : null;
         Scripted = script != null;
         Ui.WatchMods();
-        if( capturePath == null ) Ui.Projects.StartKeeping();
+        if( capturePath == null || Projects.Testing != null ) Ui.Projects.StartKeeping();
         if( args.Contains( "--outliner" ) ) Ui.ToggleOutliner();
         if( args.Contains( "--graph" ) ) Ui.OpenGraph();
         if( args.Contains( "--curves" ) ) Ui.OpenCurves();
 
         var hasStartupTarget = droppedAny || opening > 0
             || args.Contains( "--workspace" ) || args.Contains( "--show-source" ) || args.Contains( "--materials" )
-            || args.Contains( "--templates" ) || args.Contains( "--skill" ) || args.Contains( "--replace" ) || args.Contains( "--spec" )
+            || args.Contains( "--templates" ) || args.Contains( "--skill" ) || args.Contains( "--replace" ) || args.Contains( "--swap" ) || args.Contains( "--spec" )
             || args.Contains( "--lights" ) || args.Contains( "--pose" ) || args.Contains( "--arrange" )
             || args.Contains( "--library" ) || args.Contains( "--export" ) || args.Contains( "--input" )
-            || args.Contains( "--outliner" ) || args.Contains( "--graph" ) || args.Contains( "--curves" );
+            || args.Contains( "--pack" ) || args.Contains( "--slotfx" ) || args.Contains( "--outliner" ) || args.Contains( "--graph" ) || args.Contains( "--curves" );
         Ui.ConfigureStartupHub( hasStartupTarget, args.Contains( "--start-page" ), args.Contains( "--first-run" ) );
 
         Win32.ShowWindow( Hwnd, Win32.SW_SHOWMAXIMIZED );

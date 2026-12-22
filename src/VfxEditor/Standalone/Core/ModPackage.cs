@@ -50,6 +50,19 @@ namespace VfxEditor.Standalone.Core {
             ? Zip.Entries.Where( e => e.FullName.EndsWith( ".json", StringComparison.OrdinalIgnoreCase ) && !e.FullName.Contains( '/' ) ).Select( e => e.FullName )
             : Directory.GetFiles( Folder, "*.json" ).Select( Path.GetFileName );
 
+        /// <summary>A group of options: which are on, one bit each. A single one can have only one on.</summary>
+        public sealed record Choice( string Group, bool Multi, IReadOnlyList<string> Options, ulong On );
+        public IReadOnlyList<Choice> Choices => choices;
+        private readonly List<Choice> choices = [];
+        private readonly Dictionary<string, ulong> picked = [];
+
+        /// <summary>Turns options on or off as the mod manager would; the files on by default follow.</summary>
+        public void Choose( string group, ulong on ) {
+            picked[group] = on;
+            entries.Clear(); choices.Clear(); Manipulations.Clear();
+            ReadManifest();
+        }
+
         private void ReadManifest() {
             var meta = ReadText( "meta.json" );
             if( meta != null ) {
@@ -79,8 +92,10 @@ namespace VfxEditor.Standalone.Core {
             // Single groups store the chosen index, multi groups a bit mask.
             var settings = ( ulong? )group["DefaultSettings"] ?? 0;
             var multi = string.Equals( group["Type"]?.ToString(), "Multi", StringComparison.OrdinalIgnoreCase );
+            var on = picked.TryGetValue( groupName, out var mine ) ? mine : multi ? settings : settings < 64 ? 1ul << ( int )settings : 0;
+            choices.Add( new( groupName, multi, [.. options.Select( o => o["Name"]?.ToString() ?? "" )], on ) );
             for( var i = 0; i < options.Count; i++ ) {
-                var chosen = multi ? i < 64 && ( settings & ( 1ul << i ) ) != 0 : settings == ( ulong )i;
+                var chosen = i < 64 && ( on & ( 1ul << i ) ) != 0;
                 AddFiles( options[i]["Files"], $"{groupName} / {options[i]["Name"]}", chosen );
                 if( chosen ) AddSettings( options[i]["Manipulations"] );
             }

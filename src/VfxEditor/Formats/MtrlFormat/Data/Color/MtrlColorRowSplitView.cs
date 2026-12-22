@@ -6,6 +6,8 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
     public class MtrlColorRowSplitView<T> : UiSplitView<T> where T : MtrlColorRowBase {
         public MtrlColorRowSplitView( List<T> rows ) : base( "Row", rows, false ) { }
 
+        public override string GetText( T item, int idx ) => $"#{idx}"; // standalone
+
         protected override void DrawLeftColumn() {
             if( Selected != null && !Items.Contains( Selected ) ) Selected = null;
             if( Selected == null && Items.Count > 0 ) Selected = Items[0];

@@ -30,6 +30,7 @@ namespace VfxEditor.Parsing {
 
         public override void Draw() {
             using var _ = ImRaii.PushId( Name );
+            using var row = Standalone.Editor.Pages.Row( Name ); // standalone
             CopyPaste();
             DrawBody();
         }

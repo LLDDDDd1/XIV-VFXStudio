@@ -43,6 +43,7 @@ namespace VfxEditor.Parsing {
         public override void Draw() => Draw( 255, Name, 0, ImGuiInputTextFlags.None );
 
         public void Draw( uint maxSize, string label, float offset, ImGuiInputTextFlags flags ) {
+            using var row = Standalone.Editor.Pages.Row( Name, 480 ); // standalone
             DrawInput( maxSize, label, offset, flags );
             DrawIcons();
         }

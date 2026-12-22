@@ -14,6 +14,11 @@ namespace VfxEditor.AvfxFormat {
         public virtual bool AtDefault => true;
         /// <summary>A command putting the field back to that value (already done), or null when it is there.</summary>
         public virtual ICommand ResetCommand() => null;
+        /// <summary>The value of a plain field, or null for anything else (<see cref="HeldType"/> tells them apart).</summary>
+        public virtual object Held => null;
+        public virtual System.Type HeldType => null;
+        /// <summary>Gives a plain field a value, writing it into the file if it was not there. Adds its undo steps itself.</summary>
+        public virtual void Hold( object value ) { }
 
         private static bool UnassignPopup( string name ) {
             if( ImGui.IsItemClicked( ImGuiMouseButton.Right ) ) ImGui.OpenPopup( UiText.Label( $"Unassign/{name}" ) );

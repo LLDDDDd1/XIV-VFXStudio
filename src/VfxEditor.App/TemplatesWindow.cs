@@ -129,7 +129,7 @@ internal sealed unsafe class TemplatesWindow( HostUi ui ) {
             ImGui.SliderFloat( "##size", ref Size, EffectTemplates.SmallestSize, EffectTemplates.LargestSize, "%.2f ×", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp );
             Gui.TextDisabled( $"时长：{t.Frames * Length / 30:0.0} 秒¦Length: {t.Frames * Length / 30:0.0} s" );
             ImGui.SetNextItemWidth( field );
-            ImGui.SliderFloat( "##length", ref Length, EffectTemplates.ShortestLength, EffectTemplates.LongestLength, "%.2f ×", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp );
+            ImGui.SliderFloat( "##length", ref Length, EffectTemplates.ShortestLength, Chosen?.Longest ?? EffectTemplates.LongestLength, "%.2f ×", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp );
             if( Modern.Secondary( FontAwesomeIcon.Undo, "恢复默认¦Defaults" ) ) (Main, Accent, Size, Length) = (t.Main, t.Accent, 1, 1);
         } );
         ImGui.Dummy( new Vector2( 0, 2 * s ) );

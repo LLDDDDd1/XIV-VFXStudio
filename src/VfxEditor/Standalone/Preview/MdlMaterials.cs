@@ -62,14 +62,122 @@ namespace VfxEditor.Standalone.Preview {
                 foreach( var path in places ) {
                     if( Read( path ) is not { } data ) continue;
                     var textures = Textures( data );
+                    if( Opacity( data ).Veil && OwnPackage( data ) != null ) { found = "shader:" + path; break; }
+                    if( Special( data, textures ) is { } paint ) { found = paint; break; }
                     // Dawntrail materials colour their texture (or nothing) by the table rows the id texture picks
                     found = BakeFromTable( data, textures, Colour( textures ) ) ?? Colour( textures ) ?? Flat( data );
+                    found = Sheer( data, textures, found ) ?? found;
                     break;
                 }
             }
             catch( Exception e ) { Dalamud.Error( e, $"Could not read material {material}" ); }
             return Known[key] = found;
         }
+
+        /// <summary>For looking into a material: where it was found, its shader and its textures.</summary>
+        public static string Describe( string material, string model ) {
+            var places = Places( material, model ).ToList();
+            foreach( var path in places ) if( Read( path ) is { } data ) return $"{path} [{Shader( data )}] {string.Join( " ", Textures( data ).Select( t => t + ( Load( t ) == null ? "(!)" : "" ) ) )}";
+            return "not found: " + string.Join( " ", places );
+        }
+
+        /// <summary>Materials whose picture is only a shape, or that lie over another: hair, brows, beards and marks, shadows, glass.</summary>
+        private static string Special( byte[] data, List<string> textures ) {
+            var shape = textures.FirstOrDefault( t => Regex.IsMatch( t, @"_(n|norm)(_[^/]*)?\.tex$", RegexOptions.IgnoreCase ) && Exists( t ) );
+            return Shader( data ).ToLowerInvariant() switch {
+                "hair.shpk" when shape != null => "hair:" + shape,
+                "charactertattoo.shpk" => shape != null ? "tattoo:" + shape : PartPaint.None,
+                "characterocclusion.shpk" => textures.FirstOrDefault( Exists ) is { } shadow ? "shade:" + shadow : PartPaint.None,
+                "characterreflection.shpk" => PartPaint.None, // only a gleam on the eye
+                "characterglass.shpk" => "glass:" + ( BakeFromTable( data, textures, Colour( textures ) ) ?? Colour( textures ) ?? Flat( data ) ?? "#ffffff" ),
+                _ => null,
+            };
+        }
+
+        /// <summary>
+        /// Gear keeps how solid it is in its normal map's blue. When some of it is see-through: the colour with that as its alpha,
+        /// as "veil:" (the material blends, like gauze) or "cut:" (it only has holes, like lace). Null when all of it is solid.
+        /// </summary>
+        private static string Sheer( byte[] data, List<string> textures, string colour ) {
+            if( colour == null || !Shader( data ).StartsWith( "character", StringComparison.OrdinalIgnoreCase ) ) return null;
+            if( textures.FirstOrDefault( t => Regex.IsMatch( t, @"_(n|norm)(_[^/]*)?\.tex$", RegexOptions.IgnoreCase ) && Exists( t ) ) is not { } normal ) return null;
+            var (veil, threshold) = Opacity( data );
+            static string Stamp( string p ) => ( Core.EffectMod.Resolve( p ) ?? Core.GameOverlay.Resolve( p ) ) is { } local && File.Exists( local ) ? $"{p}:{local}:{new FileInfo( local ).Length}:{File.GetLastWriteTimeUtc( local ).Ticks}" : p;
+            var hash = Convert.ToHexString( System.Security.Cryptography.SHA1.HashData( Encoding.UTF8.GetBytes( $"sheer1|{Stamp( normal )}|{Stamp( colour )}|{veil}|{threshold}" ) ) )[..20];
+            var folder = Core.StudioPaths.BakedCacheDir;
+            var (local, solid, gamePath) = (Path.Combine( folder, hash + ".tex" ), Path.Combine( folder, hash + ".solid" ), $"vfxstudio/baked/{hash}.tex");
+            if( File.Exists( solid ) ) return null;
+            if( !File.Exists( local ) ) {
+                if( Load( normal ) is not { } map ) return null;
+                Directory.CreateDirectory( folder );
+                int mapW = map.Header.Width, mapH = map.Header.Height, open = 0;
+                var opacity = map.ImageData; // R G B A
+                for( var i = 2; i < mapW * mapH * 4; i += 4 ) if( opacity[i] < 128 ) open++;
+                if( open * 1000L < mapW * ( long )mapH ) { File.WriteAllBytes( solid, [] ); return null; }
+                var flat = FlatColour( colour );
+                var under = flat == null ? Load( colour ) : null;
+                if( flat == null && under == null ) return null;
+                int w = mapW, h = mapH, underW = under?.Header.Width ?? 1, underH = under?.Header.Height ?? 1;
+                while( w > 2048 || h > 2048 ) (w, h) = (w / 2, h / 2);
+                var pixels = under?.ImageData;
+                var bgra = new byte[w * h * 4];
+                for( var y = 0; y < h; y++ )
+                    for( var x = 0; x < w; x++ ) {
+                        var o = ( y * w + x ) * 4;
+                        if( flat is { } f ) (bgra[o], bgra[o + 1], bgra[o + 2]) = (( byte )( f.Z * 255 ), ( byte )( f.Y * 255 ), ( byte )( f.X * 255 ));
+                        else { var at = ( y * underH / h * underW + x * underW / w ) * 4; (bgra[o], bgra[o + 1], bgra[o + 2]) = (pixels[at + 2], pixels[at + 1], pixels[at]); }
+                        var value = opacity[( y * mapH / h * mapW + x * mapW / w ) * 4 + 2];
+                        bgra[o + 3] = veil ? value : value >= threshold * 255 ? ( byte )255 : ( byte )0;
+                    }
+                File.WriteAllBytes( local, PlainTex( w, h, bgra ) );
+            }
+            Core.GameOverlay.AddMade( gamePath, local );
+            return ( veil ? "veil:" : "cut:" ) + gamePath;
+        }
+
+        /// <summary>Whether a material blends with what is behind it, and below which opacity nothing of it is drawn.</summary>
+        private static (bool Veil, float Threshold) Opacity( byte[] data ) {
+            try {
+                using var reader = new BinaryReader( new MemoryStream( data ) );
+                reader.BaseStream.Position = 6;
+                int dataSetSize = reader.ReadUInt16(), stringsSize = reader.ReadUInt16();
+                reader.ReadUInt16();
+                int entries = reader.ReadByte() + reader.ReadByte() + reader.ReadByte(), additional = reader.ReadByte();
+                reader.BaseStream.Position += entries * 4 + stringsSize + additional + dataSetSize;
+                reader.ReadUInt16();
+                int keys = reader.ReadUInt16(), constants = reader.ReadUInt16(), samplers = reader.ReadUInt16();
+                var veil = ( reader.ReadUInt32() & 0x10 ) != 0;
+                reader.BaseStream.Position += keys * 8;
+                var values = reader.BaseStream.Position + constants * 8 + samplers * 12;
+                for( var i = 0; i < constants; i++ ) {
+                    var (id, offset) = (reader.ReadUInt32(), reader.ReadUInt16());
+                    reader.ReadUInt16();
+                    if( id != 0x29AC0223 ) continue; // the alpha threshold
+                    reader.BaseStream.Position = values + offset;
+                    return (veil, Math.Clamp( reader.ReadSingle(), 0.02f, 1 ));
+                }
+                return (veil, 0.5f);
+            }
+            catch( EndOfStreamException ) { return (false, 0.5f); }
+        }
+
+        private static bool Exists( string path ) => Core.EffectMod.Resolve( path ) != null || Core.GameOverlay.Resolve( path ) != null || Dalamud.GameFileExists( path );
+
+        /// <summary>The shader package a material names.</summary>
+        public static string Shader( byte[] data ) {
+            using var reader = new BinaryReader( new MemoryStream( data ) );
+            reader.BaseStream.Position = 8;
+            int stringsSize = reader.ReadUInt16(), shader = reader.ReadUInt16(), sets = reader.ReadByte() + reader.ReadByte() + reader.ReadByte();
+            reader.ReadByte();
+            reader.BaseStream.Position += sets * 4;
+            var strings = reader.ReadBytes( stringsSize );
+            if( shader >= strings.Length ) return "";
+            var end = Array.IndexOf( strings, ( byte )0, shader );
+            return Encoding.UTF8.GetString( strings, shader, ( end < 0 ? strings.Length : end ) - shader );
+        }
+
+        /// <summary>Which of its looks a thing is shown in (its folder in the game, the material number); otherwise the first.</summary>
+        public static readonly Dictionary<string, int> Looks = new( StringComparer.OrdinalIgnoreCase );
 
         /// <summary>Where the material may be.</summary>
         private static IEnumerable<string> Places( string material, string model ) {
@@ -88,6 +196,9 @@ namespace VfxEditor.Standalone.Preview {
                     .Distinct( StringComparer.OrdinalIgnoreCase );
                 foreach( var mp in modMatches ) yield return mp;
             }
+            // A character file holds just the materials its character wears, in whichever look's folder that is
+            var ending = "/" + file;
+            foreach( var path in Core.GameOverlay.GamePaths.Where( p => p.EndsWith( ending, StringComparison.OrdinalIgnoreCase ) ).OrderBy( p => p, StringComparer.Ordinal ) ) yield return path;
             // Beside a model on disk, or in a "material" folder next to it
             if( File.Exists( model ) ) {
                 var dir = Path.GetDirectoryName( model ) ?? "";
@@ -99,6 +210,7 @@ namespace VfxEditor.Standalone.Preview {
             else if( model.Contains( '/' ) ) {
                 var dir = model[..model.LastIndexOf( '/' )];
                 var up = dir.EndsWith( "/model" ) ? dir[..^6] : dir;
+                if( Looks.TryGetValue( up, out var look ) ) yield return $"{up}/material/v{look:0000}/{file}";
                 yield return $"{up}/material/v0001/{file}";
                 yield return $"{up}/material/{file}";
             }
@@ -130,7 +242,18 @@ namespace VfxEditor.Standalone.Preview {
             }
         }
 
-        public static void Forget() => Known.Clear();
+        public static void Forget() { Known.Clear(); Version++; }
+        /// <summary>Goes up whenever materials may have changed.</summary>
+        public static int Version { get; private set; }
+
+        /// <summary>The shader package a material brings along because the game has none of that name; null for the game's. Only blended materials are drawn by it: solid ones are finished by the game's lighting, which is not here.</summary>
+        private static byte[] OwnPackage( byte[] data ) {
+            var path = "shader/sm5/shpk/" + Shader( data ).ToLowerInvariant();
+            return !path.EndsWith( ".shpk" ) || Dalamud.DataManager == null || Dalamud.GameFileExists( path ) ? null : Read( path );
+        }
+
+        /// <summary>A material with a shader package of its own, and that package.</summary>
+        public static (byte[] Material, byte[] Package) WithPackage( string path ) => Read( path ) is { } data && OwnPackage( data ) is { } package ? (data, package) : default;
 
         private static byte[] Read( string path ) {
             if( OpenMtrl?.Invoke( path ) is { } live ) return live;

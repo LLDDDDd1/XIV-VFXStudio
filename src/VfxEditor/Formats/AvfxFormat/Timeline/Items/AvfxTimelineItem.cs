@@ -19,6 +19,8 @@ namespace VfxEditor.AvfxFormat {
         public readonly AvfxInt ClipIdx = new( "Clip Index", "ClNo" );
 
         private readonly List<AvfxBase> Parsed;
+        /// <summary>standalone: every setting it has in the file.</summary>
+        public IReadOnlyList<AvfxBase> Settings => Parsed;
 
         public AvfxNodeSelect<AvfxBinder> BinderSelect;
         public AvfxNodeSelect<AvfxEmitter> EmitterSelect;

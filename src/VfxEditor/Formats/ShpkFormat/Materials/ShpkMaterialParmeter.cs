@@ -35,6 +35,15 @@ namespace VfxEditor.Formats.ShpkFormat.Materials {
             UpdateDefaultValue();
         }
 
+        /// <summary>The default as plain numbers, or null.</summary>
+        public float[] Default => DefaultValue switch {
+            ParsedFloat f => [f.Value],
+            ParsedFloat2 f => [f.Value.X, f.Value.Y],
+            ParsedFloat3 f => [f.Value.X, f.Value.Y, f.Value.Z],
+            ParsedFloat4 f => [f.Value.X, f.Value.Y, f.Value.Z, f.Value.W],
+            _ => null
+        };
+
         private void UpdateDefaultValue() {
             DefaultValue = Size.Value switch {
                 MaterialParameterSize.Float => new ParsedFloat( "Default Value" ),

@@ -41,6 +41,17 @@ namespace VfxEditor.Ui.Components {
             else if( VfxEditor.Standalone.Reveal.Active && Holding( VfxEditor.Standalone.Reveal.Target ) is { } holder ) Selected = holder; // standalone: or the item it is in
             if( Selected == null && Items.Count > 0 && VfxEditor.Standalone.Gui.Modern ) Selected = Items[0]; // standalone: shown at once, not after another click
 
+            if( Standalone.Editor.Pages.New ) { // standalone
+                Standalone.Editor.Pages.Picker( Items, Selected, GetText, item => Selected = item, DrawControls, () => {
+                    for( var idx = 0; idx < Items.Count; idx++ ) if( !Standalone.Editor.Pages.Hides( GetText( Items[idx], idx ) ) ) DrawSelectItem( Items[idx], idx );
+                } );
+                ImGui.Dummy( new Vector2( 0, 2 ) );
+                using var item = ImRaii.PushId( Items.IndexOf( Selected ) );
+                if( Selected != null ) DrawSelected();
+                else ImGui.TextDisabled( Standalone.Gui.T( "还没有内容¦Nothing here yet" ) );
+                return;
+            }
+
             using( var style = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, new Vector2( 2, 4 ) ) ) {
                 var leftRightSize = UiUtils.GetPaddedIconSize( FontAwesomeIcon.ChevronLeft ) - 5;
                 var inputSize = UiUtils.GetOffsetInputSize( leftRightSize * 2 );

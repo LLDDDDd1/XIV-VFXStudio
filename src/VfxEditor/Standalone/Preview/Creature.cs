@@ -24,17 +24,30 @@ namespace VfxEditor.Standalone.Preview {
 
         public static HavokSkeleton LoadSkeleton( string code ) {
             var path = $"{Root( code )}/skeleton/base/b0001/skl_{code}b0001.sklb";
-            return Dalamud.GameFileExists( path ) ? HavokSkeleton.FromSklb( Dalamud.DataManager.GetFile( path ).Data, path ) : throw new FileNotFoundException( $"{code} 没有骨架 / no skeleton" );
+            return Read( path ) is { } data ? HavokSkeleton.FromSklb( data, path ) : throw new FileNotFoundException( $"{code} 没有骨架 / no skeleton" );
         }
 
+        /// <summary>Replaced files count, so that a swapped creature shows as it will look.</summary>
+        private static byte[] Read( string path ) => CharacterSetup.ReadCharacterFile( path );
+
+        /// <summary>Which body a creature shows with; several share a skeleton.</summary>
+        private static readonly Dictionary<string, int> Bodies = [];
+        public static void Wear( string code, int body ) {
+            Bodies[code] = body;
+            Known.Remove( code );
+        }
+        public static void Forget() => Known.Clear();
+
         public static Creature Load( string code ) {
+            var number = Bodies.GetValueOrDefault( code, 1 );
             if( Known.TryGetValue( code, out var known ) ) return known;
             var skeleton = LoadSkeleton( code );
             var rest = skeleton.WorldMatrices();
             var parts = new List<(CharacterModel, (Matrix4x4, int)[])>();
-            var paths = code[0] == 'd' ? new[] { "met", "top", "glv", "dwn", "sho" }.Select( s => $"{Root( code )}/obj/equipment/e0001/model/{code}e0001_{s}.mdl" ) : [$"{Root( code )}/obj/body/b0001/model/{code}b0001.mdl"];
-            foreach( var path in paths.Where( Dalamud.GameFileExists ) ) {
-                var part = MdlGeometry.FromBytes( Dalamud.DataManager.GetFile( path ).Data, path );
+            var paths = code[0] == 'd' ? new[] { "met", "top", "glv", "dwn", "sho" }.Select( s => $"{Root( code )}/obj/equipment/e{number:0000}/model/{code}e{number:0000}_{s}.mdl" ) : [$"{Root( code )}/obj/body/b{number:0000}/model/{code}b{number:0000}.mdl"];
+            foreach( var path in paths ) {
+                if( Read( path ) is not { } data ) continue;
+                var part = MdlGeometry.FromBytes( data, path );
                 parts.Add( (part, [.. part.SkinBones.DefaultIfEmpty( skeleton.Names[0] ).Select( n => skeleton.IndexOf( n ) ).Select( i => (i >= 0 && Matrix4x4.Invert( rest[i], out var inverse ) ? inverse : Matrix4x4.Identity, i) )]) );
             }
             return Known[code] = new Creature {

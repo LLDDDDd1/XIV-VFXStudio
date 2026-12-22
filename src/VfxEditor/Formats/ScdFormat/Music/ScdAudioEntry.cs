@@ -150,15 +150,15 @@ namespace VfxEditor.ScdFormat {
         }
 
         public void DrawTabs() {
-            if( ImGui.BeginTabItem( UiText.Label( "Parameters" ) ) ) {
+            if( Standalone.Editor.Pages.BeginItem( UiText.Label( "Parameters" ) ) ) {
                 using( var child = ImRaii.Child( "Child" ) ) {
                     Flags.Draw();
                 }
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
-            if( HasMarker && ImGui.BeginTabItem( UiText.Label( "Markers" ) ) ) {
+            if( HasMarker && Standalone.Editor.Pages.BeginItem( UiText.Label( "Markers" ) ) ) {
                 Marker.Draw();
-                ImGui.EndTabItem();
+                Standalone.Editor.Pages.EndItem();
             }
         }
 

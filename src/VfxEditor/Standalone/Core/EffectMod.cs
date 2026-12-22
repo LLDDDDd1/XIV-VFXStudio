@@ -24,6 +24,13 @@ namespace VfxEditor.Standalone.Core {
             Preview.MdlMaterials.Forget();
         }
 
+        /// <summary>Turns options of the mod on or off for the preview.</summary>
+        public static void Choose( string group, ulong on ) {
+            Current?.Choose( group, on );
+            ForgetTextures();
+            Preview.MdlMaterials.Forget();
+        }
+
         /// <summary>Decoded textures are cached by game path; what stands behind a path may have changed.</summary>
         public static void ForgetTextures() {
             ( typeof( Formats.TextureFormat.TextureManager ).GetField( "Previews", BindingFlags.Instance | BindingFlags.NonPublic )?.GetValue( Plugin.TextureManager ) as System.Collections.IDictionary )?.Clear();

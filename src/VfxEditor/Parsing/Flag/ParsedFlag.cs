@@ -47,9 +47,12 @@ namespace VfxEditor.Parsing {
             }
 
             var options = ( T[] )Enum.GetValues( typeof( T ) );
+            var any = false;
             foreach( var option in options ) {
                 var intOption = ( int )( object )option;
                 if( intOption == 0 ) continue;
+                if( any ) Standalone.Editor.Pages.Flow( ImGui.CalcTextSize( UiText.Text( $"{option}".Replace( "_", " " ) ) ).X + ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X ); // standalone
+                any = true;
 
                 var hasFlag = HasFlag( option );
                 if( ImGui.Checkbox( UiText.Label( $"{option}".Replace( "_", " " ) ), ref hasFlag ) ) {
@@ -64,6 +67,12 @@ namespace VfxEditor.Parsing {
 
         public void DrawWithIndent() {
             using var _ = ImRaii.PushId( Name );
+            if( Standalone.Editor.Pages.New ) { // standalone
+                using var row = Standalone.Editor.Pages.Row( Name );
+                CopyPaste();
+                DrawBody();
+                return;
+            }
             ImGui.TextDisabled( UiText.Text( Name ) );
             using var indent = ImRaii.PushIndent( 10f );
             CopyPaste();

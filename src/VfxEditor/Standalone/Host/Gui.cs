@@ -288,16 +288,29 @@ namespace VfxEditor.Standalone {
         }
 
         /// <summary>Puts a tab in front: first among the dock's windows, which is the one a hidden tab bar shows.</summary>
-        private static unsafe void ShowTab( ImGuiDockNodePtr node, string name ) {
+        private static unsafe void ShowTab( ImGuiDockNodePtr node, string name, bool focus = true ) {
             for( var i = 1; i < node.Windows.Size; i++ ) {
                 if( System.Runtime.InteropServices.Marshal.PtrToStringUTF8( ( nint )node.Windows.Data[i].Name ) != name ) continue;
                 var chosen = node.Windows.Data[i];
                 for( var j = i; j > 0; j-- ) node.Windows.Data[j] = node.Windows.Data[j - 1];
                 node.Windows.Data[0] = chosen;
                 if( node.TabBar.Handle != null ) node.TabBar.NextSelectedTabId = chosen.TabId;
-                ImGui.SetWindowFocus( name );
+                if( focus ) ImGui.SetWindowFocus( name );
                 return;
             }
+        }
+
+        /// <summary>
+        /// Shows a docked window's tab without taking the keyboard from where the user is (the outliner's or preview's keys go on
+        /// working). A window not drawn yet, or not docked, comes forward the usual way.
+        /// </summary>
+        public static unsafe void Raise( string title ) {
+            var window = ImGuiP.FindWindowByName( Window( title ) );
+            if( window.Handle == null || window.DockNode.Handle == null ) { ToFront( title ); return; }
+            var node = window.DockNode;
+            if( node.VisibleWindow.Handle == window.Handle ) return;
+            if( ( node.LocalFlags & NoTabBar ) != 0 ) ShowTab( node, Window( title ), focus: false );
+            else if( node.TabBar.Handle != null ) node.TabBar.NextSelectedTabId = window.TabId;
         }
 
         private readonly struct IdScope : IDisposable {
@@ -358,7 +371,11 @@ namespace VfxEditor.Standalone {
             using( global::Dalamud.Interface.Utility.Raii.ImRaii.PushFont( global::Dalamud.Interface.UiBuilder.DefaultFont ) ) ImGui.TextUnformatted( Message( text ) ?? "" );
             ImGui.EndTooltip();
         }
-        public static bool InputTextWithHint( string label, string hint, ref string value, int size, ImGuiInputTextFlags flags = 0 ) => ImGui.InputTextWithHint( Label( label ), T( hint ), ref value, ( nuint )size, flags );
+        /// <summary>With EnterReturnsTrue the text still follows what is typed; ImGui's own would keep it back until Enter, and lose it to a click.</summary>
+        public static bool InputTextWithHint( string label, string hint, ref string value, int size, ImGuiInputTextFlags flags = 0 ) {
+            var hit = ImGui.InputTextWithHint( Label( label ), T( hint ), ref value, ( nuint )size, flags & ~ImGuiInputTextFlags.EnterReturnsTrue );
+            return ( flags & ImGuiInputTextFlags.EnterReturnsTrue ) == 0 ? hit : ImGui.IsItemDeactivated() && ( ImGui.IsKeyPressed( ImGuiKey.Enter, false ) || ImGui.IsKeyPressed( ImGuiKey.KeypadEnter, false ) );
+        }
         public static bool SliderFloat( string label, ref float value, float min, float max, string format = "%.3f" ) => ImGui.SliderFloat( Label( label ), ref value, min, max, Format( format ) );
         public static bool DragFloat( string label, ref float value, float speed = 0.01f, float min = 0, float max = 0, string format = "%.3f" ) => ImGui.DragFloat( Label( label ), ref value, speed, min, max, Format( format ) );
         public static bool DragFloat3( string label, ref Vector3 value, float speed = 0.01f, string format = "%.3f" ) => ImGui.DragFloat3( Label( label ), ref value, speed, 0, 0, Format( format ) );

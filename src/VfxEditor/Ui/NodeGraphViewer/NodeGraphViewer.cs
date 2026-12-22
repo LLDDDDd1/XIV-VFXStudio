@@ -195,7 +195,7 @@ namespace VfxEditor.Ui.NodeGraphViewer {
             var cursor = ImGui.GetCursorScreenPos();
 
             if( pTextBoxWidth != null ) ImGui.SetNextItemWidth( pTextBoxWidth.Value );
-            ImGui.InputTextWithHint( UiText.Label( "##NodeSearch" ), "Search", ref SearchInput, 200 );
+            ImGui.InputTextWithHint( UiText.Label( "##NodeSearch" ), UiText.Text( "Search" ), ref SearchInput, 200 );
             var tIsInputActive = ImGui.IsItemActive();
             var tIsItemPUOpened = false;
 

@@ -41,6 +41,8 @@ namespace VfxEditor.AvfxFormat {
         public readonly AvfxBool GenerateDelayByOne = new( "Generate Delay By One", "bGD", value: false );
 
         private readonly List<AvfxBase> Parsed;
+        /// <summary>standalone: every setting it has in the file.</summary>
+        public IReadOnlyList<AvfxBase> Settings => Parsed;
 
         public AvfxNodeSelect<AvfxParticle> ParticleSelect;
         public AvfxNodeSelect<AvfxEmitter> EmitterSelect;

@@ -1,4 +1,5 @@
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
 using Dalamud.Interface.Utility.Raii;
 using System;
 using System.Collections.Generic;
@@ -25,6 +26,25 @@ namespace VfxEditor.Ui.Components {
             for( var idx = 0; idx < Items.Count; idx++ ) {
                 var item = Items[idx];
                 var text = GetTextAction == null ? $"{Id} {idx}" : GetTextAction.Invoke( item, idx );
+                if( Standalone.Editor.Pages.New ) { // standalone: a card that opens, with its delete button on its right
+                    using var card = ImRaii.PushId( idx );
+                    var end = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X;
+                    var open = ImGui.CollapsingHeader( UiText.Label( $"{text}###{idx}" ), Items.Count <= 3 ? ImGuiTreeNodeFlags.AllowOverlap | ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.AllowOverlap );
+                    ImGui.SameLine();
+                    ImGui.SetCursorPosX( end - ImGui.GetFrameHeight() - 4 );
+                    var gone = UiUtils.TransparentButton( FontAwesomeIcon.Trash.ToIconString(), new System.Numerics.Vector4( 0.62f, 0.63f, 0.65f, 1 ) );
+                    if( ImGui.IsItemHovered() ) Standalone.Gui.SetTooltip( "删除¦Delete" );
+                    if( gone ) {
+                        CommandManager.Add( new ListRemoveCommand<T>( Items, item ) );
+                        break;
+                    }
+                    if( open ) {
+                        using var inside = ImRaii.PushIndent( 8f );
+                        item.Draw();
+                        ImGui.Dummy( new System.Numerics.Vector2( 0, 4 ) );
+                    }
+                    continue;
+                }
                 if( ImGui.CollapsingHeader( UiText.Label( $"{text}###{idx}" ) ) ) {
                     using var _ = ImRaii.PushId( idx );
                     using var indent = ImRaii.PushIndent();

@@ -17,8 +17,17 @@ namespace VfxEditor.Ui.Components.SplitViews {
 
         protected abstract void DrawPreLeft();
 
+        /// <summary>standalone: what is shown now, before the list is drawn (it may be closed).</summary>
+        protected virtual void Settle() { }
+        private string Search = "";
+
         public virtual void Draw() {
             using var _ = ImRaii.PushId( Id );
+            if( Standalone.Editor.Pages.New ) { // standalone
+                Settle();
+                Standalone.Editor.Pages.Split( Items, Selected, GetText, item => Selected = item, ref Search, DrawPreLeft, DrawLeftColumn, DrawRightColumn );
+                return;
+            }
 
             using( var style = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, new Vector2( 0, 4 ) ) ) {
                 ImGui.Columns( 2, "Columns", true );

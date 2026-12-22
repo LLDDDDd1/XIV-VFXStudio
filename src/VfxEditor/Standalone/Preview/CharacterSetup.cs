@@ -117,8 +117,8 @@ namespace VfxEditor.Standalone.Preview {
             }
         }
 
-        private static bool Exists( string path ) => Overlay.ContainsKey( path ) || GameOverlay.Resolve( path ) != null || Dalamud.GameFileExists( path );
-        private static byte[] ReadGame( string path ) => GameOverlay.Resolve( path ) is { } local ? File.ReadAllBytes( local ) : Overlay.TryGetValue( path, out var data ) ? data : Dalamud.DataManager?.GetFile( path )?.Data;
+        private static bool Exists( string path ) => SkillReplace.Resolve( path ) != null || Overlay.ContainsKey( path ) || GameOverlay.Resolve( path ) != null || Dalamud.GameFileExists( path );
+        private static byte[] ReadGame( string path ) => SkillReplace.Resolve( path ) is { } swapped ? File.ReadAllBytes( swapped ) : GameOverlay.Resolve( path ) is { } local ? File.ReadAllBytes( local ) : Overlay.TryGetValue( path, out var data ) ? data : Dalamud.DataManager?.GetFile( path )?.Data;
 
         /// <summary>A character file as the base mods have it, else the game; null when there is none.</summary>
         public static byte[] ReadCharacterFile( string path ) => SkillReplace.Resolve( path ) is { } file ? System.IO.File.ReadAllBytes( file ) : Exists( path ) ? ReadGame( path ) : null;
@@ -291,22 +291,57 @@ namespace VfxEditor.Standalone.Preview {
             return notes;
         }
 
+        // ===== Trying a mod on =====
+
+        /// <summary>What the open mod has for this race to wear: its models by the slot they go in, the race's own first.</summary>
+        public Dictionary<EquipSlot, string> ModGear() {
+            var result = new Dictionary<EquipSlot, string>();
+            if( EffectMod.Current is not { } mod ) return result;
+            var paths = mod.Entries.Select( e => e.GamePath ).Where( p => p.EndsWith( ".mdl" ) && ( p.StartsWith( "chara/equipment/" ) || p.StartsWith( "chara/accessory/" ) || p.StartsWith( "chara/weapon/" ) ) ).ToHashSet();
+            foreach( var race in Ancestry( Race ).Append( null ) ) foreach( var path in paths ) if( SlotOf( path ) is { } slot && slot.Race == race ) result.TryAdd( slot.Slot, path );
+            return result;
+        }
+
+        private Dictionary<EquipSlot, PartSource> beforeMod;
+        [JsonIgnore] public bool WearsMod => beforeMod != null;
+
+        /// <summary>Puts the open mod's gear on the character in the preview; what it wore comes back with <see cref="TakeOffMod"/>.</summary>
+        public int WearMod() {
+            TakeOffMod( false );
+            var gear = ModGear();
+            if( gear.Count == 0 ) return 0;
+            beforeMod = new( Parts );
+            foreach( var (slot, path) in gear ) Parts[slot] = new PartSource { Kind = "mod", Mod = EffectMod.Current.Source, Path = path };
+            Apply();
+            return gear.Count;
+        }
+
+        public void TakeOffMod( bool apply = true ) {
+            if( beforeMod == null ) return;
+            Parts.Clear();
+            foreach( var (slot, part) in beforeMod ) Parts[slot] = part;
+            beforeMod = null;
+            if( apply ) Apply();
+        }
+
         // ===== Building =====
 
-        private static CharacterModel LoadPart( PartSource part ) {
+        private static CharacterModel LoadPart( PartSource part, Func<IEnumerable<string>, bool> shows ) {
             switch( part.Kind ) {
                 case "file":
                     return System.IO.Path.GetExtension( part.Path ).Equals( ".mdl", StringComparison.OrdinalIgnoreCase )
-                        ? MdlGeometry.FromBytes( File.ReadAllBytes( part.Path ), part.Path )
+                        ? MdlGeometry.FromBytes( File.ReadAllBytes( part.Path ), part.Path, shows )
                         : CharacterModel.Load( part.Path );
+                case "mod" when EffectMod.Current is { } open && open.Source == part.Mod: // the one being looked at, with the options chosen there
+                    return MdlGeometry.FromBytes( open.Read( open.Find( part.Path ) ?? throw new FileNotFoundException( "Model not in mod / 模组中没有该模型", part.Path ) ), part.Path, shows );
                 case "mod": {
                     using var mod = ModPackage.Open( part.Mod );
                     var entry = mod.Find( part.Path ) ?? throw new FileNotFoundException( "Model not in mod / 模组中没有该模型", part.Path );
-                    return MdlGeometry.FromBytes( mod.Read( entry ), part.ToString() );
+                    return MdlGeometry.FromBytes( mod.Read( entry ), part.ToString(), shows );
                 }
                 default: {
                     var data = ReadGame( part.Path ) ?? throw new FileNotFoundException( "Model not in game data / 游戏数据中没有该模型", part.Path );
-                    return MdlGeometry.FromBytes( data, part.Path );
+                    return MdlGeometry.FromBytes( data, part.Path, shows );
                 }
             }
         }
@@ -334,6 +369,9 @@ namespace VfxEditor.Standalone.Preview {
                 try { LoadedPreset = CharaDat.Read( ResolvePreset( Preset ) ); }
                 catch( Exception e ) { LastError = $"Preset: {e.Message}"; }
             }
+            CharacterLook.Current = LoadedMcdf?.ReadLook() is { } worn ? CharacterLook.Of( worn.Clan, worn.Gender, worn.HairColour, worn.Highlight, worn.Highlighted, worn.FeatureColour, worn.Features )
+                : LoadedPreset is { } chosen ? CharacterLook.Of( chosen.Tribe, chosen.Gender, chosen["hair_color"], chosen["highlight_color"], ( chosen["highlight_flags"] & 0x80 ) != 0, chosen["facial_feature_color"], chosen["facial_features"] )
+                : CharacterLook.Default with { Features = 0 };
             if( BaseBody && Dalamud.DataManager != null ) {
                 foreach( var (slot, path) in BaseBodyPaths( Race, LoadedPreset ) ) sources[slot] = new PartSource { Kind = "game", Path = path };
             }
@@ -346,9 +384,10 @@ namespace VfxEditor.Standalone.Preview {
             if( LastError != null ) errors.Add( LastError );
             foreach( var (slot, part) in sources ) {
                 try {
-                    loaded[slot] = LoadPart( part );
+                    loaded[slot] = LoadPart( part, slot == EquipSlot.Face ? CharacterLook.Current.Shows : null );
                 }
                 catch( Exception e ) {
+                    Dalamud.Error( e, $"Character part {slot}: {part}" );
                     errors.Add( $"{slot}: {e.Message}" );
                 }
             }

@@ -21,7 +21,7 @@ namespace VfxEditor.Formats.ShpkFormat {
     // Based on https://github.com/Ottermandias/Penumbra.GameData/blob/15ae65921468a2407ecdd068ca79947e596e24be/Files/ShpkFile.cs#L6
     // And other work by Ny
 
-    public class ShpkFile : FileManagerFile {
+    public partial class ShpkFile : FileManagerFile {
         public const uint MaterialParamsConstantId = 0x64D12851u;
         public const uint TableSamplerId = 0x2005679Fu;
 
@@ -169,6 +169,8 @@ namespace VfxEditor.Formats.ShpkFormat {
             Textures.ForEach( x => x.Read( reader, parameterOffset ) );
             Resources.ForEach( x => x.Read( reader, parameterOffset ) );
 
+            StringOrder.AddRange( ReadStrings( reader, parameterOffset ) );
+
             // ====== CONSTRUCT VIEWS ==========
 
             VertexView = new( "Vertex Shader", VertexShaders, null, () => new( ShaderStage.Vertex, Version, DxVersion, true, ShaderFileType.Shpk, IsLegacy ) );
@@ -280,7 +282,7 @@ namespace VfxEditor.Formats.ShpkFormat {
             Aliases.ForEach( x => x.Write( writer ) );
             NodeAliasClusters.ForEach( x => x.Write( writer ) );
 
-            WriteOffsetsSHPK( writer, placeholderPos, stringPositions, shaderPositions );
+            WriteOffsetsSHPK( writer, placeholderPos, stringPositions, shaderPositions, StringOrder );
         }
 
         public override void Draw() {

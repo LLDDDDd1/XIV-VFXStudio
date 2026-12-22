@@ -1,3 +1,4 @@
+using VfxEditor.Standalone.Editor;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Hosting;
@@ -44,6 +45,8 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
           vfx info <path>                     parse a local or game file and print a summary
           vfx roundtrip <path>...             parse + write back + byte compare
           vfx roundtrip --list <file> [--limit N]   same, for paths listed in a file
+          vfx shader-demo <out.pmp> [--files dir] [--try dir] [--check]  the sample mod with an effect made of shaders
+          vfx shpk <path>... [--against <path>]     what a shader package holds, and what differs from another
           vfx mcp                             run the MCP server on stdio (for AI clients)
 
           vfx texture [type] [--set Radius=0.8,…] [--size N --time T --out x.png]   make an effect texture, or list the generators
@@ -56,6 +59,8 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
           vfx template [id] [--main #rrggbb --accent #rrggbb --size 1 --length 1] [--replaces path] [--out x.pmp|x.avfx] [--render x.png]   start from a ready-made effect; no id lists them
           vfx project <vfxproj> [--out x.pmp]   show a project, or make a mod from it
           vfx skills <name>                   find skills by name or job
+          vfx swap [kind] [what changes] [what it becomes | model.mdl] [--from kind] [--out <pmp>]   replace the model of gear, a minion or a mount
+          vfx parts <kind> <name> [files or folder…] [--export <folder>] [--out <pmp>]   its models, materials and textures; put files of your own in their place by name
           vfx replace <skill>=<other>[:motion|:effects]... [--out <pmp> --name <name>]   make a skill look like another
           vfx check <path>...                 the checks an export runs
           vfx mod <pmp> [text] [--ext avfx]   list a mod's files by option
@@ -210,6 +215,9 @@ Plugin.Initialize( new StandaloneOptions {
 } );
 
 if( useMod != null ) EffectMod.Use( useMod );
+// --choose group=2: turns on that option (counted from 1) of the --mod; --wear puts its gear on the preview's character
+if( Option( "--choose" ) is { } choose && EffectMod.Current != null ) EffectMod.Choose( choose.Split( '=' )[0], 1ul << int.Parse( choose.Split( '=' )[1] ) - 1 );
+if( Flag( "--wear" ) && EffectMod.Current != null ) Console.WriteLine( $"wearing {VfxEditor.Standalone.Preview.CharacterSetup.Current.WearMod()} of the mod's models" );
 
 var command = argList[0];
 var rest = argList.Skip( 1 ).ToList();
@@ -334,6 +342,46 @@ switch( command ) {
             if( rest.Count > 1 && !skeleton.Names[i].Contains( rest[1] ) ) continue;
             var parent = skeleton.Parents[i] < 0 ? "-" : skeleton.Names[skeleton.Parents[i]];
             Console.WriteLine( $"{i,4} {skeleton.Names[i],-24} parent={parent,-20} pos={world[i].Translation:F3}" );
+        }
+        return 0;
+    }
+    case "shader-demo": {
+        // vfx shader-demo <out.pmp> [--files folder] [--try folder]: the sample mod whose effect is a shader of its own; --files its parts, --try draws its shaders here
+        foreach( var line in ShaderEffect.Write( rest[0] ) ) Console.WriteLine( line );
+        if( Flag( "--check" ) ) {
+            // Step 1 is one flat square, step 2 moves with the time, step 3 fills up with the clock and does not mind where the character faces
+            static long Light( byte[] rgba ) { long sum = 0; for( var i = 0; i < rgba.Length; i += 4 ) sum += rgba[i]; return sum; }
+            var steps = new[] { 0, 1, 2 }.Select( ShaderEffect.ShaderPackage ).ToArray();
+            var flat = ShaderEffect.Try( steps[0], 0, 0, 240 );
+            var solid = Enumerable.Range( 0, 240 * 240 ).Count( i => flat[i * 4 + 3] is > 150 and < 156 );
+            var moving = !ShaderEffect.Try( steps[1], 10, 0, 240 ).AsSpan().SequenceEqual( ShaderEffect.Try( steps[1], 10.5f, 0, 240 ) );
+            var filling = new[] { 0f, 0.25f, 0.5f, 0.75f, 1f }.Select( c => Light( ShaderEffect.Try( steps[2], 10, c, 240 ) ) ).ToArray();
+            var full = Light( ShaderEffect.Try( steps[1], 10, 0, 240 ) );
+            var good = solid > 10000 && moving && filling.Zip( filling.Skip( 1 ) ).All( p => p.Second > p.First * 1.1 ) && filling[^1] == full;
+            Console.WriteLine( $"shader-demo: square {solid} px, moving {moving}, filling {string.Join( " ", filling )} of {full}: {( good ? "ok" : "FAILED" )}" );
+            if( !good ) return 1;
+        }
+        if( Option( "--files" ) is { } partsTo ) {
+            Directory.CreateDirectory( partsTo );
+            foreach( var (name, data) in new[] { ("halo.mdl", ShaderEffect.Model()), ("halo.mtrl", ShaderEffect.Material()), ("halo.tex", ShaderEffect.Texture()), ("step1.shpk", ShaderEffect.ShaderPackage( 0 )), ("step2.shpk", ShaderEffect.ShaderPackage( 1 )), ("step3.shpk", ShaderEffect.ShaderPackage( 2 )) } ) File.WriteAllBytes( Path.Combine( partsTo, name ), data );
+        }
+        if( Option( "--try" ) is { } tryTo ) {
+            Directory.CreateDirectory( tryTo );
+            foreach( var (step, time, clock) in new[] { (0, 0f, 0f), (1, 10f, 0f), (1, 10.6f, 0f), (2, 10f, 0f), (2, 10f, 0.4f), (2, 10f, 1f) } ) File.WriteAllBytes( Path.Combine( tryTo, $"step{step + 1}_{time:0.0}_{clock:0.0}.rgba" ), ShaderEffect.Try( ShaderEffect.ShaderPackage( step ), time, clock, 480 ) );
+        }
+        return 0;
+    }
+    case "shpk": {
+        // vfx shpk <file or game path>... [--against shader/sm5/shpk/character.shpk]: what a shader package holds and what a mod changed in it
+        static VfxEditor.Formats.ShpkFormat.ShpkFile OpenPackage( string from ) {
+            var data = File.Exists( from ) ? File.ReadAllBytes( from ) : VfxEditor.Dalamud.GameFileExists( from ) ? VfxEditor.Dalamud.DataManager.GetFile( from ).Data : throw new FileNotFoundException( from );
+            return new( new BinaryReader( new MemoryStream( data ) ), true );
+        }
+        var against = Option( "--against" ) is { } otherPackage ? OpenPackage( otherPackage ) : null;
+        foreach( var package in rest.Where( r => !r.StartsWith( "--" ) ) ) {
+            var shpk = OpenPackage( package );
+            Console.WriteLine( $"== {Path.GetFileName( package )} ({shpk.Verified})" );
+            foreach( var line in shpk.Report( against ) ) Console.WriteLine( line );
         }
         return 0;
     }
@@ -475,9 +523,15 @@ switch( command ) {
         VfxEditor.Standalone.Preview.CharacterSetup.Set( setup );
         Console.WriteLine( $"race {setup.Race}, base body {setup.BaseBody}, attach {setup.AttachSlot?.ToString() ?? "-"}, preset {( string.IsNullOrEmpty( setup.Preset ) ? "-" : setup.Preset )}" );
         var listMaterials = Flag( "--materials" );
+        // --pictures <folder>: every texture these materials use, as PNG
+        if( Option( "--pictures" ) is { } pictures ) foreach( var texture in VfxEditor.Standalone.Preview.CharacterSetup.LoadedParts.SelectMany( p => p.Value.Parts.SelectMany( m => VfxEditor.Standalone.Preview.MdlMaterials.Describe( m.Material, p.Value.SourcePath ).Split( ' ' ).Append( VfxEditor.Standalone.Preview.PartPaint.Read( m.Texture ).Of ) ) ).Where( t => t?.EndsWith( ".tex" ) == true ).Distinct() ) {
+            var from = VfxEditor.Standalone.Core.GameOverlay.Resolve( texture ) is { } local ? File.ReadAllBytes( local ) : VfxEditor.Dalamud.GameFileExists( texture ) ? VfxEditor.Dalamud.DataManager.GetFile( texture ).Data : null;
+            Directory.CreateDirectory( pictures );
+            if( from != null ) TexImport.SavePng( texture, from, Path.Combine( pictures, Path.GetFileNameWithoutExtension( texture ) + ".png" ) );
+        }
         foreach( var (slot, model) in VfxEditor.Standalone.Preview.CharacterSetup.LoadedParts.OrderBy( x => x.Key ) ) {
             Console.WriteLine( $"  {slot,-10} {model.TriangleCount,7} tris  {model.Eids.Count} eids  {model.Parts.Count} parts {model.Uvs.Count}/{model.Triangles.Count} uv  {model.SourcePath}" );
-            if( listMaterials ) foreach( var mesh in model.Parts ) Console.WriteLine( $"      {mesh.Material} -> {mesh.Texture ?? "(none)"}" );
+            if( listMaterials ) foreach( var mesh in model.Parts ) Console.WriteLine( $"      {mesh.Material} -> {mesh.Texture ?? "(none)"}\n          {VfxEditor.Standalone.Preview.MdlMaterials.Describe( mesh.Material, model.SourcePath )}" );
         }
         var merged = VfxEditor.Standalone.Preview.PreviewScene.ActorModel;
         Console.WriteLine( merged == null ? "no character (stick figure)" : $"character: {merged.TriangleCount} triangles, height {merged.Height:F2} m, {merged.Parts.Count} materials, {merged.Uvs.Count}/{merged.Triangles.Count} uv" );
@@ -876,13 +930,17 @@ switch( command ) {
                 VfxEditor.Standalone.Preview.PoseWind.Enabled = false;
                 VfxEditor.Standalone.Preview.PoseLayer.Clear();
 
-                // BlankFiles creation checks (avfx, pap, tmb, scd, phyb, eid, sklb)
-                var blankExts = new[] { "avfx", "pap", "tmb", "scd", "phyb", "eid", "sklb" };
+                // BlankFiles creation checks, every format
+                var blankExts = new[] { "avfx", "pap", "tmb", "scd", "phyb", "eid", "sklb", "atch", "skp", "pbd", "mtrl", "mdl", "uld", "kdb", "shpk", "shcd" };
                 var blankOk = true;
                 foreach( var be in blankExts ) {
-                    var (blankBytes, blankName) = VfxEditor.Standalone.Core.BlankFiles.Create( be, "c0101" );
-                    var parsedBlank = FormatRegistry.Parse( blankBytes, blankName, verify: false );
-                    if( blankBytes.Length == 0 || parsedBlank == null ) blankOk = false;
+                    try {
+                        var (blankBytes, blankName) = VfxEditor.Standalone.Core.BlankFiles.Create( be, "c0101" );
+                        if( blankBytes.Length > 0 && FormatRegistry.Parse( blankBytes, blankName, verify: false ) != null ) continue;
+                        Console.WriteLine( $"  .{be}: empty or unreadable" );
+                    }
+                    catch( Exception blankError ) { Console.WriteLine( $"  .{be}: {blankError.Message}" ); }
+                    blankOk = false;
                 }
                 Console.WriteLine( $"{Ok( blankOk )}  BlankFiles creates valid parseable standalone files for all {blankExts.Length} core formats ({string.Join( ", ", blankExts )})" );
             }
@@ -1467,11 +1525,25 @@ switch( command ) {
         Console.WriteLine( $"{layer.Kind} on {( layer.Bone.Length > 0 ? layer.Bone : "every bone" )}: {layerFrames} frames written to {layerOut}; swing {swingBefore:F1}° -> {Swing( reread ):F1}°" + ( layerSkipped.Count > 0 ? $"; no track for {string.Join( ", ", layerSkipped )}" : "" ) );
         return 0;
     }
+    case "fields-check": {
+        // vfx fields-check <effect>… | --list <file>: the particle panel shows every setting a particle has, once, and changing them undoes to the same file
+        var effects = listFile != null ? File.ReadAllLines( listFile ).Select( x => x.Trim() ).Where( x => x.EndsWith( ".avfx" ) ).ToList() : rest;
+        var (looked, bad, settings) = (0, 0, new HashSet<string>());
+        foreach( var path in effects.Take( limit ) ) {
+            VfxEditor.AvfxFormat.AvfxFile file;
+            try { file = ( VfxEditor.AvfxFormat.AvfxFile )FormatRegistry.Parse( FormatRegistry.ReadBytes( path, out _ ), path, verify: false ); }
+            catch( FileNotFoundException ) { continue; }
+            foreach( var problem in EffectFields.Check( file, settings ) ) { bad++; if( bad <= 30 ) Console.WriteLine( $"FAIL {path}: {problem}" ); }
+            looked += file.Main.Particles.Count;
+        }
+        Console.WriteLine( $"{looked} particles, {settings.Count} different settings, {bad} problems" );
+        return bad == 0 && looked > 0 ? 0 : 1;
+    }
     case "template-check": {
         // vfx template-check: every template, as it is and at both ends of size and length, builds without warnings, shows something, and ends
         var (checker, wrong) = (new EditorSession(), 0);
         var usual = new Dictionary<string, int>(); // a longer one still has as many particles at once
-        foreach( var t in EffectTemplates.All() ) foreach( var (size, length) in new[] { (1f, 1f), (EffectTemplates.SmallestSize, EffectTemplates.ShortestLength), (EffectTemplates.LargestSize, EffectTemplates.LongestLength) } ) {
+        foreach( var t in EffectTemplates.All() ) foreach( var (size, length) in new[] { (1f, 1f), (EffectTemplates.SmallestSize, EffectTemplates.ShortestLength), (EffectTemplates.LargestSize, t.Longest) } ) {
             var made = checker.MakeTemplate( t.Id, new( new( 1, 0, 0 ), new( 0, 0, 1 ), size, length ) );
             var what = $"{t.Id} size {size} length {length}";
             if( !made["ok"]!.GetValue<bool>() ) { wrong++; Console.WriteLine( $"FAIL {what}: {made["error"]!["message"]}" ); continue; }
@@ -1619,6 +1691,343 @@ switch( command ) {
         Console.WriteLine( exported.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
         return exported["ok"]!.GetValue<bool>() ? 0 : 2;
     }
+    case "swap": {
+        // vfx swap <kind> <what changes> <what it becomes | model.mdl> [--out x.pmp]; vfx swap <kind> [text] lists
+        if( rest.Count < 3 ) {
+            var text = rest.Count > 1 ? rest[1] : "";
+            foreach( var (id, name) in ModelSwap.Kinds.Where( k => rest.Count == 0 ) ) Console.WriteLine( $"{id,-10} {name}" );
+            foreach( var t in ModelSwap.All().Where( t => rest.Count > 0 && t.Kind == rest[0] && t.Name.Contains( text ) ).Take( 40 ) ) Console.WriteLine( $"{t.Id,-8} {t.Name}  {t.Code} {t.Number} {t.About}" );
+            return 0;
+        }
+        var target = ModelSwap.Find( rest[0], rest[1] );
+        var made = File.Exists( rest[2] ) ? ModelSwap.Apply( target, rest[2] ) : ModelSwap.Apply( target, ModelSwap.Find( Option( "--from" ) ?? rest[0], rest[2] ) );
+        Console.WriteLine( $"{made.Target.Name} -> {made.SourceName}: {made.Files.Count} files, {made.Settings.Count} settings" );
+        foreach( var f in made.Files ) Console.WriteLine( $"  {f.Key}  {f.Value.Length}" );
+        foreach( var s in made.Settings ) Console.WriteLine( "  " + s.ToString( Newtonsoft.Json.Formatting.None ) );
+        foreach( var n in made.Notes ) Console.WriteLine( "  ! " + n );
+        if( Option( "--out" ) is { } file ) Console.WriteLine( ModExport.Export( file, new( $"{made.Target.Name} → {made.SourceName}" ), SkillReplace.Items( [] ), false, true ).Output );
+        return 0;
+    }
+
+    case "parts": {
+        // vfx parts <kind> <name> [files or folder…] [--export folder] [--out x.pmp]: what a thing is made of; files of one's own in place of its parts, by name
+        var thing = ModelSwap.Find( rest[0], rest[1] );
+        var given = rest.Skip( 2 ).TakeWhile( f => !f.StartsWith( "--" ) ).SelectMany( f => Directory.Exists( f ) ? Directory.GetFiles( f, "*", SearchOption.AllDirectories ) : [f] ).ToList();
+        if( Option( "--export" ) is { } folder ) { Directory.CreateDirectory( folder ); Console.WriteLine( $"{ModelSwap.Export( ModelSwap.Parts( thing ), folder )} files written to {folder}" ); }
+        // Models and materials say which textures there are, so they go first
+        foreach( var pictures in new[] { false, true } ) foreach( var place in ModelSwap.Match( ModelSwap.Parts( thing ), given.Where( f => TexImport.Is( f ) == pictures ) ) ) {
+            if( place.Part != null ) ModelSwap.Put( thing, place.Part.Path, place.File, ModelSwap.Convert( place.Part, place.File ), ModelSwap.Along( thing, place.Part, place.File ).Files );
+            else if( place.Race != null ) ModelSwap.Add( ModelSwap.Prepare( thing, place.File, place.Race ) );
+            Console.WriteLine( $"{Path.GetFileName( place.File )} -> {place.Part?.Path ?? ( place.Race != null ? $"whole model {place.Race}" : "?" )}" );
+        }
+        foreach( var part in ModelSwap.Parts( thing ) ) Console.WriteLine( $"{part.Role,-9} {part.Path}  {( part.Data == null ? "missing" : part.Picture ? TexImport.About( part.Data ) : $"{part.Data.Length}" )}" );
+        if( Option( "--out" ) is { } file ) Console.WriteLine( ModExport.Export( file, new( thing.Name ), SkillReplace.Items( [] ), false, true ).Output );
+        return 0;
+    }
+    case "local-check": {
+        // Files of one's own: names say what they are, what is taken out and put back unchanged is the same, an edited picture comes back as it was drawn
+        var failures = 0;
+        void Bad( string text ) { failures++; Console.WriteLine( "FAIL " + text ); }
+        foreach( var (name, role) in new[] { ("shirt-D.png", "base"), ("shirt-N.png", "normal"), ("Shirt_N_2k.png", "normal"), ("外套_法线.png", "normal"), ("JacketBaseColor.dds", "base"), ("a_mask_v2.tga", "mask"), ("v01_c0101e0002_top_id.tex", "id"), ("hand.png", "other"), ("x_d (1).png", "base"), ("photo.png", "other"), ("外套漫反射.png", "base") } )
+            if( NameRules.Texture( name ) != role ) Bad( $"{name} is {NameRules.Texture( name )}, not {role}" );
+        foreach( var (name, race) in new[] { ("c0201e6016_top.mdl", "c0201"), ("dress_female.mdl", "c0201"), ("dress-male.mdl", "c0101"), ("Lalafell Male top.mdl", "c1101"), ("裙子_拉拉菲尔女.mdl", "c1201"), ("dress.mdl", null), ("上衣女.mdl", "c0201") } )
+            if( NameRules.Race( name ) != race ) Bad( $"{name} is for {NameRules.Race( name )}, not {race}" );
+        var work = Path.Combine( Path.GetTempPath(), $"vfx-local-{Guid.NewGuid():N}" );
+        try {
+            foreach( var kind in rest.Count > 0 ? rest[0].Split( ',' ) : ["body", "head", "ring", "weapon", "minion", "mount", "monster"] ) foreach( var thing in ModelSwap.All().Where( t => t.Kind == kind ).DistinctBy( t => t.Key ).Where( ( _, i ) => i % 211 == 7 ).Take( rest.Count > 1 ? int.Parse( rest[1] ) : 3 ) ) {
+                var folder = Directory.CreateDirectory( Path.Combine( work, $"{kind}{thing.Id}" ) ).FullName;
+                var parts = ModelSwap.Parts( thing );
+                var label = $"{thing.Name} ({thing.Code})";
+                if( !parts.Any( p => p.Role == "model" ) || parts.Any( p => p.Data == null ) ) { Bad( $"{label}: {parts.Count} parts" ); continue; }
+                ModelSwap.Export( parts, folder );
+                var match = ModelSwap.Match( parts, Directory.GetFiles( folder ) );
+                if( match.Any( m => m.Part == null || Path.GetFileNameWithoutExtension( m.File ) != Path.GetFileNameWithoutExtension( m.Part.Path ) ) || match.Count != parts.Count ) Bad( $"{label}: names" );
+                foreach( var m in match.Where( m => m.Part != null && !ModelSwap.Same( m.Part, m.File ) ) ) Bad( $"{label}: {Path.GetFileName( m.File )} is not the same any more" );
+                var line = new List<string>();
+                foreach( var part in parts.Where( p => p.Picture ) ) {
+                    var file = Path.Combine( folder, ModelSwap.ExportName( part ) );
+                    var (w, h, was) = TexImport.Picture( part.Data );
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    var data = ModelSwap.Convert( part, file );
+                    var took = watch.ElapsedMilliseconds;
+                    var (w2, h2, now) = TexImport.Picture( data );
+                    if( w != w2 || h != h2 ) { Bad( $"{label}: {part.Name} {w}x{h} became {w2}x{h2}" ); continue; }
+                    // A normal map in two channels has no blue; what the format cannot hold is not counted
+                    var two = TexImport.About( data ).EndsWith( "BC5" );
+                    double sum = 0; for( var i = 0; i < was.Length; i++ ) if( !two || i % 4 < 2 ) sum += Math.Abs( was[i] - now[i] );
+                    var off = sum / was.Length;
+                    if( off > 3 ) Bad( $"{label}: {part.Name} is off by {off:0.0}" );
+                    if( TexImport.About( data ).Split( ' ' )[1] != TexImport.About( part.Data ).Split( ' ' )[1] ) line.Add( $"{TexImport.About( part.Data )}→{TexImport.About( data )}" );
+                    line.Add( $"{part.Role} {TexImport.About( data )} {took}ms off {off:0.00}" );
+                    ModelSwap.Put( thing, part.Path, file, data );
+                    if( SkillReplace.Resolve( part.Path ) is not { } there || !File.ReadAllBytes( there ).AsSpan().SequenceEqual( data ) ) Bad( $"{label}: {part.Name} does not stand in" );
+                }
+                var pmp = Path.Combine( folder, "out.pmp" );
+                ModExport.Export( pmp, new( "local" ), SkillReplace.Items( [] ), false, true );
+                using( var mod = ModPackage.Open( pmp ) ) if( mod.Entries.Count != ModelSwap.Swaps.Sum( s => s.Files.Count ) ) Bad( $"{label}: files missing in the mod" );
+                foreach( var part in parts ) ModelSwap.TakeBack( thing, part.Path );
+                if( ModelSwap.Swaps.Count > 0 || parts.Any( p => SkillReplace.Resolve( p.Path ) != null ) ) Bad( $"{label}: left behind" );
+                Console.WriteLine( $"{label}: {parts.Count} parts; {string.Join( ", ", line )}" );
+            }
+            // A model made from other gear, in one race's place: its materials come and go with it, and a project keeps them
+            if( rest.Count == 0 || rest[0].Split( ',' ).Contains( "body" ) ) {
+                Directory.CreateDirectory( work );
+                var thing = ModelSwap.All().First( t => t is { Kind: "body", Model: 2 } );
+                var file = Path.Combine( work, "maid_female.mdl" );
+                File.WriteAllBytes( file, global::VfxEditor.Dalamud.DataManager.GetFile( "chara/equipment/e6016/model/c0201e6016_top.mdl" ).Data );
+                var place = ModelSwap.Match( ModelSwap.Parts( thing ), [file] )[0];
+                if( place.Part?.Race != "c0201" ) Bad( "a model for women is not put in their place" );
+                else {
+                    ModelSwap.Put( thing, place.Part.Path, file, ModelSwap.Convert( place.Part, file ), ModelSwap.Along( thing, place.Part, file ).Files );
+                    var parts = ModelSwap.Parts( thing );
+                    if( parts.Any( p => p.Data == null ) || !parts.Any( p => p.Role == "material" && p.Path.Contains( "e6016" ) ) ) Bad( "a model of other gear has no materials" );
+                    var before = ModelSwap.Swaps[0];
+                    var session = new EditorSession();
+                    session.SaveProject( Path.Combine( work, "a.vfxproj" ), false );
+                    session.OpenProject( Path.Combine( work, "a.vfxproj" ) );
+                    var after = ModelSwap.Swaps.FirstOrDefault();
+                    if( after == null || ReferenceEquals( after, before ) || after.Local.Count != before.Local.Count || !after.OnlyLocal || before.Files.Any( f => !after.Files[f.Key].AsSpan().SequenceEqual( f.Value ) ) ) Bad( "a project does not keep local files" );
+                    ModelSwap.TakeBack( thing, place.Part.Path );
+                    if( ModelSwap.Swaps.Count > 0 ) Bad( "materials stay after their model has left" );
+                }
+            }
+        }
+        finally { if( Directory.Exists( work ) ) Directory.Delete( work, true ); }
+        Console.WriteLine( $"local files: {failures} problems" );
+        return failures == 0 ? 0 : 1;
+    }
+    case "swap-check": {
+        // Real things against each other: every file a swapped model asks for has to be there
+        var failures = 0;
+        void Bad( string text ) { if( failures++ < 40 ) Console.WriteLine( "FAIL " + text ); }
+        bool Exists( string p ) => VfxEditor.Dalamud.GameFileExists( p );
+        byte[] Now( string p ) => SkillReplace.Resolve( p ) is { } f ? File.ReadAllBytes( f ) : Exists( p ) ? VfxEditor.Dalamud.DataManager.GetFile( p ).Data : null;
+        var kinds = rest.Count > 0 ? rest[0].Split( ',' ) : [.. ModelSwap.Kinds.Select( k => k.Id )];
+        var pairs = rest.Count > 1 ? int.Parse( rest[1] ) : 25;
+        if( kinds.Contains( "tables" ) ) {
+            // The game's own files say which races have a model, and which extra skeletons there are
+            int right = 0, wrong = 0, bones = 0, lost = 0;
+            foreach( var set in ModelSwap.All().Where( t => t.Type is 'e' or 'a' ).Select( t => (t.Type, t.Model) ).Distinct().Where( ( _, i ) => i % 5 == 0 ) ) foreach( var (race, _, _) in GameTables.Races ) {
+                var names = set.Type == 'e' ? new[] { "met", "top", "glv", "dwn", "sho" } : ["ear", "nek", "wrs", "rir", "ril"];
+                var bits = GameTables.Models( race, set.Type == 'a', set.Model );
+                for( var i = 0; i < 5; i++ ) if( ( bits >> i * 2 & 2 ) != 0 == Exists( $"chara/{( set.Type == 'e' ? "equipment" : "accessory" )}/{set.Type}{set.Model:0000}/model/{race}{set.Type}{set.Model:0000}_{names[i]}.mdl" ) ) right++; else wrong++;
+                if( set.Type == 'e' ) foreach( var head in new[] { true, false } ) if( GameTables.Skeleton( head, race, set.Model ) is > 0 and var id ) {
+                    var (folder, letter) = head ? ("met", 'm') : ("top", 't');
+                    if( Exists( $"chara/human/{race}/skeleton/{folder}/{letter}{id:0000}/skl_{race}{letter}{id:0000}.sklb" ) ) bones++; else lost++;
+                }
+            }
+            Console.WriteLine( $"tables: models {right} right, {wrong} wrong; extra skeletons {bones} there, {lost} missing" );
+            if( wrong > right / 100 ) Bad( "model table" );
+            if( lost > bones / 20 || bones == 0 ) Bad( "skeleton table" );
+        }
+        var random = new Random( 7 );
+        foreach( var kind in kinds.Where( k => k != "tables" ) ) {
+            var all = ModelSwap.All().Where( t => t.Kind == kind ).ToList();
+            var sources = kind is "minion" or "mount" or "ornament" or "monster" ? ModelSwap.All().Where( t => t.Creature ).ToList() : all;
+            int done = 0, files = 0, settings = 0, notes = 0, refused = 0;
+            for( var i = 0; i < pairs && all.Count > 0; i++ ) {
+                var target = all[random.Next( all.Count )];
+                // Every other time one of its own kind
+                var source = i % 2 == 0 ? all[random.Next( all.Count )] : sources[random.Next( sources.Count )];
+                if( ModelSwap.Problem( target, source ).Length > 0 ) { refused++; continue; }
+                var name = $"{target.Name} ({target.Code} {target.Number}) -> {source.Name} ({source.Code} {source.Number})";
+                ModelSwap.Swap swap;
+                try { swap = ModelSwap.Apply( target, source ); }
+                catch( ArgumentException e ) { if( e.Message.Contains( "没有区别" ) || e.Message.Contains( "没有" ) ) refused++; else Bad( $"{name}: {e.Message}" ); continue; }
+                catch( Exception e ) { Bad( $"{name}: {e}" ); continue; }
+                if( swap.Settings.FirstOrDefault( s => !ModelSwap.About( swap, s ) ) is { } stray ) Bad( $"{name}: saving again would keep {stray}" );
+                done++; files += swap.Files.Count; settings += swap.Settings.Count; notes += swap.Notes.Count;
+                var known = swap.Notes.Where( n => n.StartsWith( "没有找到材质" ) ).ToList();
+                HavokSkeleton skeleton = null;
+                foreach( var (path, data) in swap.Files.OrderByDescending( f => f.Key.EndsWith( ".sklb" ) ) ) {
+                    if( path.EndsWith( ".sklb" ) ) skeleton = HavokSkeleton.FromSklb( data, path );
+                    else if( path.EndsWith( ".mdl" ) ) {
+                        var root = path[..path.IndexOf( "/model/" )];
+                        var table = VfxEditor.Dalamud.DataManager.GetFile( $"{root}/{root.Split( '/' )[^1]}.imc" ) is { } imc ? new ImcTable( imc.Data ) : null;
+                        var part = kind is "head" or "ears" ? 0 : kind is "body" or "neck" ? 1 : kind is "hands" or "wrists" ? 2 : kind == "legs" ? 3 : kind == "feet" ? 4 : kind == "ring" ? path.EndsWith( "_rir.mdl" ) ? 3 : 4 : target.Type == 'd' ? Array.IndexOf( ["met", "top", "glv", "dwn", "sho"], path[^7..^4] ) : 0;
+                        var folders = table == null ? [1] : Enumerable.Range( 0, table.Count + 1 ).Select( v => ( int )table[v, part].Material ).Where( m => m > 0 ).Distinct().ToList();
+                        if( table != null && !folders.Contains( table[target.Variant, part].Material ) && table[target.Variant, part].Material > 0 ) Bad( $"{name}: own look missing" );
+                        foreach( var material in ModelSwap.Names( data ).Where( n => n.EndsWith( ".mtrl" ) && !n.TrimStart( '/' ).Contains( '/' ) && !System.Text.RegularExpressions.Regex.IsMatch( n, @"mt_c\d{4}[bfhtz]" ) ) ) foreach( var f in folders ) {
+                            var at = $"{root}/material/v{f:0000}{material}".ToLowerInvariant();
+                            if( Now( at ) is not { } mtrl ) { if( !known.Any( k => k.Contains( material[1..] ) ) ) Bad( $"{name}: no {at}" ); continue; }
+                            foreach( var texture in VfxEditor.Standalone.Preview.MdlMaterials.Textures( mtrl ) ) if( Now( texture ) == null && !texture.Contains( "dummy" ) && !Exists( texture.Insert( texture.LastIndexOf( '/' ) + 1, "--" ) ) ) Bad( $"{name}: no texture {texture}" );
+                        }
+                        if( target.Creature ) {
+                            var bones = skeleton ??= HavokSkeleton.FromSklb( Now( $"chara/{path.Split( '/' )[1]}/{target.Code}/skeleton/base/b0001/skl_{target.Code}b0001.sklb" ), target.Code );
+                            var model = VfxEditor.Standalone.Preview.MdlGeometry.FromBytes( data, path );
+                            // Some of the game's own models name bones their skeleton lacks; only what the swap loses counts
+                            var before = HavokSkeleton.FromSklb( VfxEditor.Dalamud.DataManager.GetFile( $"chara/{path.Split( '/' )[1]}/{source.Code}/skeleton/base/b0001/skl_{source.Code}b0001.sklb" ).Data, source.Code );
+                            if( model.SkinBones.Any( b => bones.IndexOf( b ) < 0 && before.IndexOf( b ) >= 0 ) ) Bad( $"{name}: bones" );
+                        }
+                    }
+                    else if( path.EndsWith( ".pap" ) ) {
+                        PapEdit pap;
+                        try { pap = new PapEdit( data, path ); }
+                        catch( InvalidDataException ) { continue; } // a timeline without movement, as the source has it
+                        var was = new PapClips( VfxEditor.Dalamud.DataManager.GetFile( path ).Data, path ).Clips.Where( c => !c.IsFace && !c.Name.Contains( "_add_" ) && !c.Name.StartsWith( "cbfa" ) ).Select( c => c.Name );
+                        if( !path.StartsWith( "chara/human" ) && was.Except( pap.Clips.Select( c => c.Name ) ).ToList() is { Count: > 0 } lost ) Bad( $"{name}: {path} lacks {string.Join( ",", lost )}" );
+                        if( pap.Code != path.Split( '/' )[2] ) Bad( $"{name}: {path} says {pap.Code}" );
+                        if( target.Creature && skeleton != null && !path.StartsWith( "chara/human" ) ) for( var c = 0; c < pap.Clips.Count; c++ ) if( pap.Animation( c ).Bones.Any( b => b >= skeleton.Count ) ) { Bad( $"{name}: {path} {pap.Clips[c].Name} bone out of range" ); break; }
+                    }
+                }
+                foreach( var s in swap.Settings.Where( s => s["Type"]!.ToString() == "Imc" && ( int )s["Manipulation"]!["Entry"]!["VfxId"]! > 0 ).Take( 1 ) )
+                    if( !swap.Files.Keys.Any( k => k.Contains( "/vfx/eff/" ) ) && target.Code != source.Code ) Bad( $"{name}: effect without a file" );
+                if( swap.Settings.Select( s => { var x = ( Newtonsoft.Json.Linq.JObject )s.DeepClone(); ( ( Newtonsoft.Json.Linq.JObject )x["Manipulation"]! ).Remove( "Entry" ); return x.ToString(); } ).GroupBy( x => x ).Any( g => g.Count() > 1 ) ) Bad( $"{name}: a setting twice" );
+                if( i == 0 || i == 1 ) {
+                    // Into a mod and back, into a project and back, then taken away
+                    var temp = Path.Combine( Path.GetTempPath(), $"swap-{Guid.NewGuid():N}" );
+                    Directory.CreateDirectory( temp );
+                    try {
+                        var written = ModExport.Export( Path.Combine( temp, "a.pmp" ), new( "swap" ), SkillReplace.Items( [] ), false );
+                        if( !written.Ok ) throw new Exception( string.Join( "; ", written.Issues.Where( x => x.Error ).Select( x => $"{x.Path}: {x.Message}" ) ) );
+                        using( var mod = ModPackage.Open( Path.Combine( temp, "a.pmp" ) ) ) {
+                            if( mod.Manipulations.Count != swap.Settings.Count ) Bad( $"{name}: {mod.Manipulations.Count} settings in the mod, not {swap.Settings.Count}" );
+                            if( swap.Files.Any( f => mod.Find( f.Key ) is not { } entry || !mod.Read( entry ).AsSpan().SequenceEqual( f.Value ) ) ) Bad( $"{name}: files in the mod" );
+                        }
+                        var session = new EditorSession();
+                        session.SaveProject( Path.Combine( temp, "a.vfxproj" ), false );
+                        var opened = session.OpenProject( Path.Combine( temp, "a.vfxproj" ) );
+                        if( ModelSwap.Swaps is not [{ } back] || back.Settings.Count != swap.Settings.Count || back.Files.Count != swap.Files.Count || back.Target != target || !Newtonsoft.Json.Linq.JToken.DeepEquals( new Newtonsoft.Json.Linq.JArray( back.Settings ), new Newtonsoft.Json.Linq.JArray( swap.Settings ) ) ) Bad( $"{name}: project {opened}" );
+                    }
+                    catch( Exception e ) { Bad( $"{name}: {e}" ); }
+                    finally { Directory.Delete( temp, true ); }
+                }
+                ModelSwap.Remove( target );
+                if( swap.Files.Keys.Any( k => SkillReplace.Resolve( k ) != null ) ) Bad( $"{name}: left behind" );
+            }
+            Console.WriteLine( $"{kind}: {done} swaps, {files} files, {settings} settings, {notes} notes, {refused} refused" );
+        }
+        Console.WriteLine( $"model swaps: {failures} problems" );
+        return failures == 0 ? 0 : 1;
+    }
+
+    case "pack-check": {
+        // vfx pack-check [mod.pmp|folder]…: a mod with every kind of group is packed, read back and compared; mods named are read, packed and compared too (they are only read)
+        var folder = Directory.CreateTempSubdirectory( "vfx-pack-" ).FullName;
+        Environment.SetEnvironmentVariable( "VFXSTUDIO_CACHE_DIR", folder );
+        var problems = 0;
+        void Fail( string text ) { problems++; Console.WriteLine( $"FAIL {text}" ); }
+        void Same( string what, ModPack a, ModPack b ) {
+            // Ids are new each time, and a missing version becomes 1.0.0
+            static string Text( ModPack p ) {
+                var json = p.ToJson();
+                foreach( var id in json.Descendants().OfType<Newtonsoft.Json.Linq.JProperty>().Where( x => x.Name is "Id" ).ToList() ) id.Remove();
+                foreach( var from in json.Descendants().OfType<Newtonsoft.Json.Linq.JProperty>().Where( x => x.Name is "FromMod" ).ToList() ) from.Remove();
+                if( json["Version"]!.ToString().Length == 0 ) json["Version"] = "1.0.0";
+                json["Name"] = json["Name"]!.ToString().Trim();
+                return json.ToString();
+            }
+            var (x, y) = (Text( a ).Split( '\n' ), Text( b ).Split( '\n' ));
+            var at = Enumerable.Range( 0, Math.Max( x.Length, y.Length ) ).FirstOrDefault( i => x.ElementAtOrDefault( i ) != y.ElementAtOrDefault( i ), -1 );
+            if( at >= 0 ) Fail( $"{what}: line {at}: {x.ElementAtOrDefault( at )?.Trim()} | {y.ElementAtOrDefault( at )?.Trim()}" );
+        }
+        try {
+            const string effect = "vfx/common/eff/cmrz_castx1c.avfx";
+            var bytes = FormatRegistry.ReadBytes( effect, out _ );
+            var made = new ModPack { Name = "Test 测试", Author = "me", Tags = ["a"] };
+            ModPack.SetFile( made.Always, "vfx/custom/a.atex", [1, 2, 3] );
+            var colour = made.AddGroup( "颜色 / Colour", false );
+            foreach( var name in new[] { "红", "蓝", "蓝" } ) ModPack.SetFile( ModPack.AddOption( colour, name ), effect, [.. bytes, .. System.Text.Encoding.UTF8.GetBytes( colour.Options.Count.ToString() )] );
+            if( colour.Options[2].Name != "蓝 2" ) Fail( "an equal name was not changed" );
+            (colour.Options[0].On, colour.Options[2].On) = (false, true);
+            var extra = made.AddGroup( "Extras", true );
+            for( var i = 0; i < 3; i++ ) ModPack.SetFile( ModPack.AddOption( extra, $"{i}" ), $"vfx/custom/{i}.atex", [9, 9] ); // the same contents three times
+            extra.Options[1].On = false;
+            extra.Options[0].Settings.Add( Newtonsoft.Json.Linq.JObject.Parse( """{"Type":"Est","Manipulation":{"Entry":1,"Gender":"Male"}}""" ) );
+            extra.Options[0].Image = ModPack.Keep( [7], "x.png" );
+            made.Groups.Add( new() { Name = "Kept", Type = "Combining", Kept = Newtonsoft.Json.Linq.JObject.Parse( $$$"""{"Name":"Kept","Type":"Combining","Priority":0,"Page":0,"Options":[{"Name":"x"}],"Containers":[{"Files":{"vfx\\custom\\k.atex":"{{{ModPack.Keep( [5], "k.atex" )}}}"}}]}""" ) } );
+            var output = Path.Combine( folder, "made.pmp" );
+            if( made.Check().FirstOrDefault( p => p.Error ) is { } wrong ) Fail( $"a good pack is refused: {wrong.Message}" );
+            made.Write( output );
+            var notes = new List<string>();
+            var back = ModPack.Open( output, notes );
+            foreach( var g in new[] { made, back } ) if( g.Groups[2].Kept is { } kept ) { g.Groups[2].Rest = []; kept.Remove( "Description" ); kept.Remove( "Image" ); }
+            Same( "made", made, back );
+            if( notes.Count > 0 ) Fail( string.Join( "; ", notes ) );
+            Same( "draft", made, ModPack.FromJson( Newtonsoft.Json.Linq.JObject.Parse( made.ToJson().ToString() ) ) );
+            using( var mod = ModPackage.Open( output ) ) {
+                if( mod.Read( mod.Find( effect )! ).AsSpan()[^1] != ( byte )'3' ) Fail( "the option chosen first is not the one that was set" );
+                if( mod.Entries.Where( e => e.Option.StartsWith( "Extras" ) ).Select( e => e.FilePath ).Distinct().Count() != 1 ) Fail( "equal files are in the mod more than once" );
+            }
+            // As one option: what is on at first, nothing else
+            var whole = new ModPack { Name = "Whole" };
+            var one = whole.AddAsOption( ModPack.Open( output, [] ), whole.AddGroup( "Mods", false ), "one", out var left );
+            if( one.Files.Count != 4 || left.Count != 1 || whole.Name != "Whole" || one.Settings.Count != 1 ) Fail( $"as an option: {one.Files.Count} files, {left.Count} left, {one.Settings.Count} settings" );
+            if( whole.Add( ModPack.Open( output, [] ) ) != 0 || whole.Groups.Count != 4 ) Fail( "adding a mod" );
+            // Every mistake is found
+            ModPack Broken( Action<ModPack> change ) { var p = made.Clone(); change( p ); return p; }
+            foreach( var (what, bad) in new (string, ModPack)[] {
+                ("no name", Broken( p => p.Name = " " )), ("equal groups", Broken( p => p.Groups[1].Name = p.Groups[0].Name )), ("no options", Broken( p => p.Groups[0].Options.Clear() )), ("equal options", Broken( p => p.Groups[0].Options[1].Name = "红" )),
+                ("path outside", Broken( p => p.Always.Files[0].GamePath = "vfx/../../x.atex" )), ("no path", Broken( p => p.Always.Files[0].GamePath = "" )), ("path twice", Broken( p => p.Always.Files.Add( p.Always.Files[0] ) )), ("lost file", Broken( p => p.Always.Files[0].Stored = "none.atex" )),
+                ("too many", Broken( p => { while( p.Groups[1].Options.Count < 33 ) ModPack.AddOption( p.Groups[1], "x" ); } )), ("empty", new ModPack { Name = "x" }),
+            } ) if( !bad.Check().Any( p => p.Error ) ) Fail( $"not found: {what}" );
+            var overlap = Broken( p => p.Groups[1].Options[1].Files[0].GamePath = p.Groups[1].Options[0].Files[0].GamePath );
+            if( overlap.Check() is not [{ Error: false }] ) Fail( "options that replace the same file are not pointed out" );
+
+            // A SlotFX project: written, opened again, and every mistake found
+            var project = new SlotFx.Project { Id = "my.test", Name = "测试", Model = 53, Variant = 1 };
+            var one1 = project.Add( "cast.avfx", bytes, p => p == SlotFx.Look( bytes ).Textures[0] ? [1, 2] : null );
+            project.Add( "cast.avfx", bytes, _ => null );
+            project.Layers[1].Start = -28;
+            if( SlotFx.Look( project.Files[one1.File] ).Textures.Count( t => t.StartsWith( "vfx/texture/slotfx/xvs_" ) ) != 1 || project.Textures.Count != 1 || !project.Files[project.Layers[1].File].AsSpan().SequenceEqual( bytes ) ) Fail( "SlotFX textures" );
+            if( project.Check().Where( p => p.Error ).Select( p => p.Message ).FirstOrDefault() is { } refused ) Fail( $"a good SlotFX project is refused: {refused}" );
+            var ziped = Path.Combine( folder, "project.zip" );
+            project.Write( ziped );
+            var opened = SlotFx.Open( ziped );
+            if( opened.ToJson().ToString() != project.ToJson().ToString() || opened.Files.Count != 3 || opened.Files.Any( f => !project.Files[f.Key].AsSpan().SequenceEqual( f.Value ) ) ) Fail( "a SlotFX project changed on the way" );
+            using( var zip = System.IO.Compression.ZipFile.OpenRead( ziped ) ) if( zip.Entries.Any( e => !e.FullName.StartsWith( "Works/my.test/" ) ) ) Fail( "SlotFX project folders" );
+            SlotFx.Project Wrong( Action<SlotFx.Project> change ) { var p = project.Clone(); change( p ); return p; }
+            foreach( var (what, bad) in new (string, SlotFx.Project)[] {
+                ("identifier", Wrong( p => p.Id = "Bad" )), ("name", Wrong( p => p.Name = "" )), ("version", Wrong( p => p.Version = "1" )), ("gear", Wrong( p => p.Model = 0 )), ("body", Wrong( p => p.Slot = "mainHand" )), ("equal layers", Wrong( p => p.Layers[1].Name = p.Layers[0].Name )),
+                ("layers", Wrong( p => { while( p.Layers.Count < 13 ) p.Add( "x", bytes, _ => null ); } )), ("node", Wrong( p => (p.Layers[0].Target, p.Layers[0].Follow) = ("model/tail", "point") )), ("texture", Wrong( p => p.Textures.Clear() )), ("file", Wrong( p => p.Files.Clear() )), ("empty", new() { Name = "x", Model = 1 }),
+            } ) if( !bad.Check().Any( p => p.Error ) ) Fail( $"SlotFX: not found: {what}" );
+            try { project.Clone().Add( "cast.avfx", project.Files[one1.File], _ => null ); } catch( ArgumentException ) { Fail( "SlotFX: its own textures are not known" ); }
+            if( SlotFx.Trigger( "vfx/common/eff/slotfx3s08m0053.avfx" )?.EndsWith( "53" ) != true || SlotFx.Trigger( "vfx/common/eff/slotfx3s10m2211b0001.avfx" )?.EndsWith( "2211/1" ) != true || SlotFx.AllGear().Count < 1000 ) Fail( "SlotFX triggers" );
+            // A finished one keeps everything, even files no option names
+            var finished = new ModPack { Name = "S" };
+            ModPack.SetFile( finished.Always, "vfx/slotfx/slotfx3s_1.avfx", [1, 2] );
+            finished.Extras.Add( new( "other/label.bin", ModPack.Keep( [3], "label.bin" ) ) );
+            finished.Write( output );
+            if( ModPack.Open( output, [] ) is not { Extras: [{ Path: "other/label.bin" }] } slot || !SlotFx.In( slot ) ) Fail( "a SlotFX mod lost a file" );
+
+            // Installed twice: one folder, brought up to date; what someone else put in it stays
+            PenumbraLibrary.Override = Directory.CreateDirectory( Path.Combine( folder, "library" ) ).FullName;
+            made.Write( output );
+            var (place, first) = PenumbraLibrary.InstallPack( made.Id, output );
+            File.Move( Path.Combine( place, "group_002_extras.json" ) is var plain && File.Exists( plain ) ? plain : Directory.GetFiles( place, "group_002_*" )[0], Path.Combine( place, "group_002_renamed by penumbra.json" ) );
+            File.WriteAllText( Path.Combine( place, "group_009_mine.json" ), """{"Name":"Mine","Type":"Single","Options":[]}""" );
+            File.WriteAllText( Path.Combine( place, "notes.txt" ), "x" );
+            made.Groups[0].Name = "Colour";
+            made.Write( output );
+            var (again2, second) = PenumbraLibrary.InstallPack( made.Id, output );
+            var held = Directory.GetFiles( place, "group_*.json" ).Select( f => Newtonsoft.Json.Linq.JObject.Parse( File.ReadAllText( f ) )["Name"]!.ToString() ).Order( StringComparer.Ordinal ).ToList();
+            if( first || !second || again2 != place || Directory.GetDirectories( PenumbraLibrary.Root ).Length != 1 ) Fail( "installing again made another mod" );
+            if( !held.SequenceEqual( ["Colour", "Extras", "Kept", "Mine"] ) || !File.Exists( Path.Combine( place, "notes.txt" ) ) ) Fail( $"the installed mod holds {string.Join( ", ", held )}" );
+            if( Directory.GetFiles( place, "*.avfx", SearchOption.AllDirectories ).Length != 3 ) Fail( "files of the earlier install are left" );
+            if( PenumbraLibrary.InstallPack( new ModPack().Id, output ).Folder == place ) Fail( "another pack went into the same mod" );
+
+            foreach( var path in rest ) {
+                if( path.EndsWith( "effect.json" ) || path.EndsWith( ".zip" ) ) {
+                    var from = SlotFx.Open( path );
+                    from.Write( ziped );
+                    var to = SlotFx.Open( ziped );
+                    if( from.ToJson().ToString() != to.ToJson().ToString() ) Fail( $"{path}: changed on the way" );
+                    foreach( var p in from.Check() ) Console.WriteLine( $"  {( p.Error ? "error" : "note" )} {p.Where}: {p.Message}" );
+                    Console.WriteLine( $"{from.Name}: {SlotFx.SlotName( from.Slot )} {from.Model}, {from.Layers.Count} layers, {SlotFx.ReadGlb( from.Files.GetValueOrDefault( from.Glb ) )?.Nodes.Count} nodes" );
+                    continue;
+                }
+                var read = ModPack.Open( path, notes = [] );
+                read.Write( output );
+                if( read.Groups.Any( g => g.Kept != null ) ) foreach( var g in read.Groups.Where( g => g.Kept != null ) ) g.Rest = [];
+                var again = ModPack.Open( output, [] );
+                Same( Path.GetFileName( path ), read, again );
+                Console.WriteLine( $"{Path.GetFileName( path )}: {read.Groups.Count} groups, {read.Options.Sum( o => o.Option.Files.Count )} files, {read.Options.Sum( o => o.Option.Settings.Count )} settings, {read.Check().Count( p => p.Error )} errors{( notes.Count > 0 ? "; " + string.Join( "; ", notes ) : "" )}" );
+            }
+        }
+        finally { Directory.Delete( folder, true ); }
+        Console.WriteLine( $"mod packing: {problems} problems" );
+        return problems == 0 ? 0 : 2;
+    }
     case "survey": {
         // vfx survey --list <game paths> --out survey.json: what the game's own effects hold, block by block
         var survey = new AvfxSurvey();
@@ -1671,6 +2080,7 @@ switch( command ) {
             var shot = new EditorSession().RenderSkill( rest[0], range[0], range[1], range[2], new EditorSession.RenderRequest {
                 View = Option( "--view" ) ?? "side", Width = int.TryParse( Option( "--width" ), out var sw ) ? sw : 480, Height = int.TryParse( Option( "--height" ), out var sh ) ? sh : 360,
                 Distance = float.TryParse( Option( "--distance" ), out var sd ) ? sd : null, Yaw = float.TryParse( Option( "--yaw" ), out var sy ) ? sy : null,
+                LookAt = float.TryParse( Option( "--look-at" ), out var sl ) ? sl : null,
             } );
             File.WriteAllBytes( skillOut, shot.Png );
             Console.WriteLine( $"wrote {skillOut}; notes: {shot.Info["notes"]!.ToJsonString( new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } )}" );
@@ -1715,6 +2125,8 @@ switch( command ) {
         return 0;
     }
     case "roundtrip": {
+        var saveBack = Option( "--save-back" ); // a folder for what was written back, to compare
+        rest = [.. argList.Skip( 1 )];
         var paths = listFile != null
             ? File.ReadAllLines( listFile ).Select( x => x.Trim() ).Where( x => x.Length > 0 && !x.StartsWith( '#' ) )
             : rest;
@@ -1725,6 +2137,7 @@ switch( command ) {
                 var data = FormatRegistry.ReadBytes( path, out _ );
                 var file = FormatRegistry.Parse( data, path, verify: true );
                 var output = file.ToBytes();
+                if( saveBack != null ) { Directory.CreateDirectory( saveBack ); File.WriteAllBytes( Path.Combine( saveBack, Path.GetFileName( path ) ), output ); }
                 var identical = output.AsSpan().SequenceEqual( data );
                 var status = identical ? "identical" : file.Verified == VerifiedStatus.VERIFIED ? "verified" : file.Verified.ToString().ToLowerInvariant();
                 results.Add( (path, status, identical ? "" : $"in={data.Length} out={output.Length}", sw.ElapsedMilliseconds) );

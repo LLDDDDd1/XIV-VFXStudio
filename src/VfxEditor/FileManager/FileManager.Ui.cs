@@ -59,6 +59,7 @@ namespace VfxEditor.FileManager {
                 return;
             }
 
+            using var page = Standalone.Editor.Pages.Page( FormatName ); // standalone
             ActiveDocument?.Draw();
         }
 
@@ -74,6 +75,7 @@ namespace VfxEditor.FileManager {
                 DrawEditMenuItems();
                 ImGui.EndMenu();
             }
+            if( ActiveFile != null ) Standalone.Editor.Pages.Switch( FormatName ); // standalone
 
             if( !Plugin.Configuration.ShowTabBar && ImGui.MenuItem( UiText.Label( "Documents" ) ) ) DocumentWindow.Show();
 

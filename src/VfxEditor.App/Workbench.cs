@@ -27,17 +27,18 @@ internal sealed unsafe class Workbench {
         public bool LanguageChosen { get; set; }
     }
 
-    /// <summary>4 AE-style task workspaces matching the Figma redesign. Each workspace has its own layout & panels.</summary>
+    /// <summary>5 AE-style task workspaces matching the Figma redesign. Each workspace has its own layout & panels.</summary>
     public static readonly (FontAwesomeIcon Icon, string Name, string Tip, float Editors, float Left, float Bottom, string Front, bool FullBottom)[] Workspaces = [
         (FontAwesomeIcon.Magic, "特效 VFX¦VFX", "AE 全宽图层合成时间轴 + 左侧大纲 + 右侧特效/贴图编辑器¦Full-width AE layer timeline, Outliner, 3D preview and AVFX/TEX editors", 0.28f, 0.19f, 0.35f, TimelineWindow.Title, true),
         (FontAwesomeIcon.Bone, "动作与骨骼¦Pose & Rig", "左侧完整骨骼与动作属性 + 中间 3D 视口与动作时间轴 + 右侧 PAP/SKLB/PHYB¦Full-height Pose & IK/Physics studio, center 3D + Pose Timeline, PAP/SKLB/PHYB editors", 0.27f, 0.24f, 0.31f, PoseTimeline.Title, false),
         (FontAwesomeIcon.Palette, "材质与着色器¦Material & Shader", "宽屏全高 3D 装备/材质实时预览 + 右侧 MTRL/SHPK/MDL/TEX 检查器¦Widescreen full-height 3D equipment/material LookDev preview and MTRL/SHPK/MDL/TEX editors", 0.43f, 0f, 0f, "", false),
         (FontAwesomeIcon.Film, "技能与模组¦Skill & Mod", "宽屏 3D 技能预览 + 全宽多轨技能排布 + 右侧 TMB/SCD/ULD/替换/导出¦Wide 3D skill preview, full-width skill arrangement, and TMB/SCD/ULD/Mod tools", 0.35f, 0f, 0.36f, ArrangeWindow.Title, true),
+        (FontAwesomeIcon.BoxOpen, "打包与 SlotFX¦Pack & SlotFX", "做 Penumbra 模组：选项组、选项和文件，打包成 .pmp；右侧用 SlotFX 做穿上装备才出现的特效¦Make a Penumbra mod: groups, options and files, packed as a .pmp; on the right, gear effects with SlotFX", 0.36f, 0f, 0f, PackWindow.Title, false),
     ];
 
     /// <summary>Brings a window's tab forward (set by the host).</summary>
     public Action<string> Front = _ => { };
-    /// <summary>Called when the user switches one of the 4 top task modes.</summary>
+    /// <summary>Called when the user switches one of the top task modes.</summary>
     public Action<int> OnModeChanged = _ => { };
     private string? FrontNext;
 
@@ -119,13 +120,14 @@ internal sealed unsafe class Workbench {
 
     private uint DockOf( string title ) => Place( title switch {
         OutlinerWindow.Title or PoseWindow.Title => Now.Left,
-        PreviewWindow.Title or TexViewer.Title => Now.Center,
+        PreviewWindow.Title or TexViewer.Title or PackWindow.Title => Now.Center,
         NodeGraphWindow.Title or TimelineWindow.Title or ArrangeWindow.Title => Now.Bottom,
         CurvesWindow.Title or PresetsWindow.Title => Now.Bottom,
         // The pose timeline under the preview; when that panel has gone (nothing left in it), it is made again
         PoseTimeline.Title => Gui.Redock.Contains( title ) ? Below() : Now.Bottom,
+        SlotFxWindow.Title => Now.Right,
         _ when title.EndsWith( "###Lights" ) => Now.Workspace == 2 && Now.Left != 0 ? Now.Left : Now.Right,
-        _ when title.EndsWith( "###ExportMod" ) || title.EndsWith( "###EffectMod" ) || title.EndsWith( "###Motions" ) || title.EndsWith( "###ReplaceSkill" ) => Now.Right,
+        _ when title.EndsWith( "###ExportMod" ) || title.EndsWith( "###EffectMod" ) || title.EndsWith( "###Motions" ) || title.EndsWith( "###ReplaceSkill" ) || title.EndsWith( "###ModelSwap" ) => Now.Right,
         _ => 0,
     } );
 
@@ -204,11 +206,13 @@ internal sealed unsafe class Workbench {
         ImGuiP.DockBuilderDockWindow( Gui.Window( PoseWindow.Title ), leftOrRight );
         ImGuiP.DockBuilderDockWindow( Gui.Window( PreviewWindow.Title ), rest );
         ImGuiP.DockBuilderDockWindow( Gui.Window( TexViewer.Title ), rest );
+        ImGuiP.DockBuilderDockWindow( Gui.Window( PackWindow.Title ), rest );
+        ImGuiP.DockBuilderDockWindow( Gui.Window( SlotFxWindow.Title ), right );
         foreach( var title in new[] { NodeGraphWindow.Title, TimelineWindow.Title, CurvesWindow.Title, ArrangeWindow.Title, PresetsWindow.Title, PoseTimeline.Title } ) ImGuiP.DockBuilderDockWindow( Gui.Window( title ), bottomOrRest );
         foreach( var manager in HostUi.Managers() ) ImGuiP.DockBuilderDockWindow( Gui.Window( manager.WindowName ), right );
         if( Plugin.TextureManager != null ) ImGuiP.DockBuilderDockWindow( Gui.Window( Plugin.TextureManager.WindowName ), right );
         ImGuiP.DockBuilderDockWindow( "###Lights@docked", Now.Workspace == 2 && left != 0 ? left : right );
-        foreach( var id in new[] { "ExportMod", "EffectMod", "Motions", "ReplaceSkill" } ) ImGuiP.DockBuilderDockWindow( $"###{id}@docked", right );
+        foreach( var id in new[] { "ExportMod", "EffectMod", "Motions", "ReplaceSkill", "ModelSwap" } ) ImGuiP.DockBuilderDockWindow( $"###{id}@docked", right );
         ImGuiP.DockBuilderFinish( root );
         // Tabs have their own close buttons.
         foreach( var id in new[] { left, rest, right, bottom } ) if( id != 0 ) ImGuiP.DockBuilderGetNode( id ).LocalFlags |= ( ImGuiDockNodeFlags )( 1 << 14 | 1 << 15 );
@@ -225,7 +229,7 @@ internal sealed unsafe class Workbench {
         OnModeChanged( Now.Workspace );
     }
 
-    /// <summary>The 4 AE-style task mode pills in the top menu bar.</summary>
+    /// <summary>The AE-style task mode pills in the top menu bar.</summary>
     public void DrawSwitcher() {
         if( !Now.Modern ) return;
         ImGui.PushStyleVar( ImGuiStyleVar.FrameRounding, 4 * Scale );

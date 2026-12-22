@@ -6,9 +6,9 @@ obj/
 /out/
 
 __pycache__/
+/docs/
+/examples/
 /exports/
-/examples/cyrene-skill01/parts/
-/examples/cyrene-galaxy/parts/
 dist/FFXIV-VFX-Studio-*.zip
 dist/FFXIV-VFX-Studio-*.sha256
 dist/XIV-VFXStudio-*.zip

@@ -23,7 +23,7 @@ namespace VfxEditor.Standalone.Core {
         /// <summary>Whether anything is edited or replaced, and a number that changes with it.</summary>
         public bool HasWork( out int content ) {
             var hash = new HashCode();
-            var any = SkillReplace.Loose.Count + SkillReplace.Changes.Count > 0;
+            var any = SkillReplace.Loose.Count + SkillReplace.Changes.Count + ModelSwap.Swaps.Count > 0;
             foreach( var (path, data) in SkillReplace.Loose ) {
                 hash.Add( path );
                 hash.Add( data.Length );
@@ -32,6 +32,11 @@ namespace VfxEditor.Standalone.Core {
                 hash.Add( change.Target.Timeline );
                 hash.Add( change.Source.Timeline );
                 hash.Add( change.What );
+            }
+            foreach( var swap in ModelSwap.Swaps ) {
+                hash.Add( swap.Target );
+                hash.Add( swap.SourceName );
+                foreach( var (path, (file, time)) in swap.Local ) hash.Add( (path, file, time) );
             }
             lock( Lock ) {
                 Follow();
@@ -97,6 +102,12 @@ namespace VfxEditor.Standalone.Core {
                         ["target"] = Skill( c.Target ), ["source"] = Skill( c.Source ), ["part"] = c.What.ToString(), ["files"] = Files( c.Files ),
                         ["notes"] = new JsonArray( c.Notes.Select( n => ( JsonNode )n ).ToArray() ),
                     } ).ToArray() ),
+                    ["models"] = new JsonArray( ModelSwap.Swaps.Select( s => ( JsonNode )new JsonObject {
+                        // The parts with table settings are Newtonsoft's, as in a mod
+                        ["target"] = JsonNode.Parse( ModelSwap.ToJson( s.Target ).ToString() ), ["source"] = s.Source == null ? null : JsonNode.Parse( ModelSwap.ToJson( s.Source ).ToString() ), ["from"] = s.File, ["files"] = Files( s.Files ),
+                        ["local"] = new JsonObject( s.Local.Select( l => new KeyValuePair<string, JsonNode>( l.Key, l.Value.File ) ) ), ["under"] = Files( s.Under.Where( u => u.Value != null ).ToDictionary() ),
+                        ["settings"] = JsonNode.Parse( new Newtonsoft.Json.Linq.JArray( s.Settings ).ToString() ), ["notes"] = new JsonArray( s.Notes.Select( n => ( JsonNode )n ).ToArray() ),
+                    } ).ToArray() ),
                     ["files"] = Files( loose ),
                     ["modFiles"] = new JsonObject( SkillReplace.Entries.Select( e => new KeyValuePair<string, JsonNode>( e.Key, e.Value ) ) ),
                     ["view"] = Host?.View?.DeepClone(),
@@ -147,6 +158,7 @@ namespace VfxEditor.Standalone.Core {
             // Everything is read before anything open is closed.
             var loose = ( project["files"] as JsonObject ?? [] ).ToDictionary( f => f.Key, f => Read( f.Value ) );
             var skills = ( project["skills"] as JsonArray ?? [] ).Select( s => (Json: s, Files: ( s["files"] as JsonObject ?? [] ).ToDictionary( f => f.Key, f => Read( f.Value ) )) ).ToList();
+            var models = ( project["models"] as JsonArray ?? [] ).Select( s => (Json: s, Files: ( s["files"] as JsonObject ?? [] ).ToDictionary( f => f.Key, f => Read( f.Value ) ), Under: ( s["under"] as JsonObject ?? [] ).ToDictionary( f => f.Key, f => Read( f.Value ) )) ).ToList();
             var documents = ( project["documents"] as JsonArray ?? [] ).Select( d => (Json: d, Data: d["file"] == null ? null : Read( d["file"] )) ).ToList();
 
             var problems = new JsonArray();
@@ -163,6 +175,16 @@ namespace VfxEditor.Standalone.Core {
             static SkillCatalog.Skill Skill( JsonNode s ) => new( s["id"]!.GetValue<uint>(), s["name"]!.ToString(), s["job"]?.ToString() ?? "", s["pvp"]?.GetValue<bool>() == true, s["timeline"]!.ToString(), s["hit"]?.ToString() );
             foreach( var (json, files) in skills )
                 SkillReplace.Restore( Skill( json["target"] ), Skill( json["source"] ), Enum.Parse<SkillReplace.Part>( json["part"]!.ToString() ), files, ( json["notes"] as JsonArray ?? [] ).Select( n => n.ToString() ) );
+            foreach( var (json, files, under) in models ) {
+                static Newtonsoft.Json.Linq.JToken Token( JsonNode node ) => node == null ? null : Newtonsoft.Json.Linq.JToken.Parse( node.ToJsonString() );
+                var swap = new ModelSwap.Swap { Target = ModelSwap.FromJson( Token( json["target"] ) ), Source = ModelSwap.FromJson( Token( json["source"] ) ), File = json["from"]?.ToString() ?? "" };
+                foreach( var (path, data) in files ) swap.Files[path] = data;
+                swap.FileTime = ModelSwap.TimeOf( swap.File );
+                foreach( var (path, file) in json["local"] as JsonObject ?? [] ) (swap.Local[path], swap.Under[path]) = ((file.ToString(), ModelSwap.TimeOf( file.ToString() )), under.GetValueOrDefault( path ));
+                swap.Settings.AddRange( ( Token( json["settings"] ) as Newtonsoft.Json.Linq.JArray ?? [] ).OfType<Newtonsoft.Json.Linq.JObject>() );
+                swap.Notes.AddRange( ( json["notes"] as JsonArray ?? [] ).Select( n => n.ToString() ) );
+                ModelSwap.Add( swap );
+            }
             var entries = project["modFiles"] as JsonObject ?? [];
             foreach( var (target, data) in loose ) SkillReplace.Put( target, data, entries[target]?.ToString() );
             // Edited files stand in for what they replace, so previews and exports have them whether or not they stay open.

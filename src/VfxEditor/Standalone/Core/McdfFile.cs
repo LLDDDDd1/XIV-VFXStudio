@@ -48,9 +48,8 @@ namespace VfxEditor.Standalone.Core {
             Directory.CreateDirectory( folder );
             var buffer = new byte[1 << 16];
             foreach( var entry in result.Files ) {
-                var ext = entry.GamePaths.Select( Path.GetExtension ).FirstOrDefault( e => !string.IsNullOrEmpty( e ) ) ?? ".bin";
-                var name = ( entry.Hash.Length > 0 ? entry.Hash : Guid.NewGuid().ToString( "N" ) ) + ext;
-                var target = Path.Combine( folder, name );
+                if( entry.Length < 0 ) throw new InvalidDataException( "MCDF 文件损坏 / bad MCDF file" );
+                var target = Path.Combine( folder, FileName( entry ) );
                 var done = File.Exists( target ) && new FileInfo( target ).Length == entry.Length;
                 using( var output = done ? null : File.Create( target ) ) {
                     for( var left = entry.Length; left > 0; ) {
@@ -65,9 +64,24 @@ namespace VfxEditor.Standalone.Core {
             return result;
         }
 
+        /// <summary>
+        /// The name an entry is written under. Hash and extension come from the file, which strangers share: only plain letters and
+        /// digits are used as they are, so nothing in them can lead out of the folder.
+        /// </summary>
+        private static string FileName( Entry entry ) {
+            static bool Plain( string text, int most ) => text.Length > 0 && text.Length <= most && text.All( char.IsAsciiLetterOrDigit );
+            var ext = entry.GamePaths.Select( Path.GetExtension ).FirstOrDefault( e => !string.IsNullOrEmpty( e ) ) ?? "";
+            var name = entry.Hash.Length == 0 ? Guid.NewGuid().ToString( "N" )
+                : Plain( entry.Hash, 128 ) ? entry.Hash : Convert.ToHexString( System.Security.Cryptography.SHA256.HashData( Encoding.UTF8.GetBytes( entry.Hash ) ) );
+            return name + ( ext.Length > 1 && Plain( ext[1..], 8 ) ? ext : ".bin" );
+        }
+
         // ===== The look =====
 
-        public sealed record Look( int Race, int Clan, int Gender, int Face, int Hair, int Tail, Dictionary<string, (uint Item, int Set, int Variant)> Gear, uint MainHand );
+        public sealed record Look( int Race, int Clan, int Gender, int Face, int Hair, int Tail, Dictionary<string, (uint Item, int Set, int Variant)> Gear, uint MainHand ) {
+            public int HairColour, Highlight, FeatureColour, Features;
+            public bool Highlighted;
+        }
 
         /// <summary>Glamourer's design as JSON.</summary>
         public JObject Design() {
@@ -100,7 +114,10 @@ namespace VfxEditor.Standalone.Core {
                 else if( id != 0 ) gear[slot] = (( uint )id, 0, 0);
             }
             return new Look( Customize( "Race" ), Customize( "Clan" ), Customize( "Gender" ), Customize( "Face" ), Customize( "Hairstyle" ), Customize( "TailShape" ), gear,
-                design["Equipment"]?["MainHand"]?["ItemId"]?.Value<uint>() ?? 0 );
+                design["Equipment"]?["MainHand"]?["ItemId"]?.Value<uint>() ?? 0 ) {
+                HairColour = Customize( "HairColor" ), Highlight = Customize( "HighlightsColor" ), Highlighted = Customize( "Highlights" ) != 0, FeatureColour = Customize( "TattooColor" ),
+                Features = Enumerable.Range( 0, 7 ).Sum( i => Customize( $"FacialFeature{i + 1}" ) != 0 ? 1 << i : 0 ),
+            };
         }
 
         /// <summary>The model code (c0101 …) of a race, clan and gender as the game numbers them.</summary>

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using VfxEditor.Formats.ShpkFormat.Shaders;
 
 namespace VfxEditor.Utils {
@@ -30,16 +31,17 @@ namespace VfxEditor.Utils {
             _ => DX.UNKNOWN
         };
 
-        public static void WriteOffsetsSHPK( BinaryWriter writer, long placeholderPos, List<(long, string)> stringPositions, List<(long, ShpkShader)> shaderPositions ) {
+        public static void WriteOffsetsSHPK( BinaryWriter writer, long placeholderPos, List<(long, string)> stringPositions, List<(long, ShpkShader)> shaderPositions, IEnumerable<string> order ) {
             var shaderOffset = writer.BaseStream.Position;
 
             shaderPositions.ForEach( x => x.Item2.WriteByteCode( writer, shaderOffset, x.Item1 ) );
 
             var parameterOffset = writer.BaseStream.Position;
 
+            // The names in the order the file had them (other tools sort them their own way), then the new ones
             var stringOffsets = new Dictionary<string, uint>();
-            foreach( var item in stringPositions ) {
-                var value = item.Item2;
+            var used = stringPositions.Select( x => x.Item2 ).ToHashSet();
+            foreach( var value in order.Where( used.Contains ).Concat( stringPositions.Select( x => x.Item2 ) ) ) {
                 if( stringOffsets.ContainsKey( value ) ) continue;
 
                 stringOffsets[value] = ( uint )( writer.BaseStream.Position - parameterOffset );

@@ -18,6 +18,8 @@ namespace VfxEditor.Standalone.Core {
             public int Height = 480;
             public string View = "side";       // side | front | back | top | caster | target | custom
             public float? Yaw, Pitch, Distance;
+            /// <summary>The height the camera looks at, instead of the view's own.</summary>
+            public float? LookAt;
             public float TargetDistance = 6;
             public bool ShowGrid = true;
             public bool ShowActors = true;
@@ -34,7 +36,7 @@ namespace VfxEditor.Standalone.Core {
         private PreviewRenderer GetRenderer() {
             if( Renderer != null ) return Renderer;
             var device = Plugin.DirectXManager?.Device ?? throw new NotSupportedException( "No D3D11 device available for offscreen rendering / 没有可用于离屏渲染的 D3D11 设备" );
-            Renderer = new PreviewRenderer( device );
+            Renderer = new PreviewRenderer( device ) { Seconds = 0 };
             return Renderer;
         }
 
@@ -51,6 +53,7 @@ namespace VfxEditor.Standalone.Core {
                 default: camera.Yaw = 1.1f; camera.Pitch = 0.3f; camera.Distance = Math.Max( 10, r.TargetDistance + 4 ); break; // side
             }
             if( r.Yaw.HasValue ) camera.Yaw = r.Yaw.Value;
+            if( r.LookAt is { } height ) camera.Target = camera.Target with { Y = height };
             if( r.Pitch.HasValue ) camera.Pitch = Math.Clamp( r.Pitch.Value, -1.5f, 1.5f );
             if( r.Distance.HasValue ) camera.Distance = Math.Clamp( r.Distance.Value, 0.5f, 300 );
             return camera;
@@ -192,7 +195,9 @@ namespace VfxEditor.Standalone.Core {
                 for( var i = 0; i < count; i++ ) {
                     var frame = count == 1 ? start : start + ( int )MathF.Round( ( end - start ) * i / ( float )( count - 1 ) );
                     while( player.Time <= frame ) player.Step();
+                    renderer.Seconds = frame / 30f;
                     renderer.Render( player.Effects, player.Scene, camera );
+                    renderer.Seconds = 0;
                     var rgba = FrameCapture.ReadRgba( renderer.Device, renderer.OutputTexture, out var w, out var h );
                     for( var y = 0; y < h; y++ ) Buffer.BlockCopy( rgba, y * w * 4, sheet, ( ( i / columns * h + y ) * columns + i % columns ) * w * 4, w * 4 );
                     frames.Add( new JsonObject { ["frame"] = frame, ["effects"] = player.Effects.Count, ["particles"] = player.Effects.Sum( e => e.Particles.Count ) } );
@@ -200,6 +205,7 @@ namespace VfxEditor.Standalone.Core {
                 CharacterSetup.HoldWeapon( null );
                 var info = DescribeSkill( skill );
                 info["frames"] = frames;
+                foreach( var problem in renderer.ShaderProblems ) info["notes"]!.AsArray().Add( problem );
                 return new RenderResult( info, FrameCapture.EncodePng( columns * view.Width, rows * view.Height, sheet ) );
             }
         }

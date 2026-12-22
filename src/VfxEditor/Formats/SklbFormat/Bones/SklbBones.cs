@@ -244,7 +244,7 @@ namespace VfxEditor.SklbFormat.Bones {
                     DrawParentCombo( Selected );
                     Selected.DrawBody( Bones.IndexOf( Selected ) );
 
-                    using var color = ImRaii.PushColor( ImGuiCol.Button, UiUtils.RED_COLOR );
+                    using var color = ImRaii.PushColor( Standalone.Gui.Modern ? ImGuiCol.ButtonHovered : ImGuiCol.Button, UiUtils.RED_COLOR );
                     if( UiUtils.IconButton( FontAwesomeIcon.Trash, "Delete" ) ) DeleteBone( Selected );
                 }
 

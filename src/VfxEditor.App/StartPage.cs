@@ -275,6 +275,12 @@ Third-Party Attribution:
                 Dismiss();
                 ui.OpenGameDialog = true;
             }
+            ImGui.Dummy( new Vector2( 0, 3 * scale ) );
+            if( ImGui.Button( $"{FontAwesomeIcon.ExchangeAlt.ToIconString()}  {Gui.T( "替换装备、宠物、坐骑模型…¦Replace a Gear, Minion or Mount Model…" )}##StartSwap", new Vector2( innerW, btnH ) ) ) {
+                Dismiss();
+                ui.UseWorkspace( 3 );
+                ui.OpenSwap( front: true );
+            }
             ImGui.EndDisabled();
             if( !ui.HasGameInstall && ImGui.IsItemHovered( ImGuiHoveredFlags.AllowWhenDisabled ) )
                 Gui.SetTooltip( "未安装游戏或未检测到游戏目录时，仍可打开本地文件和工程；读取游戏数据需要有效的 FFXIV 安装目录。¦You can still open local files and projects without a game install. Reading game data requires a valid FFXIV install." );
@@ -392,16 +398,17 @@ Third-Party Attribution:
     }
 
     private void DrawRightColumn( float width, float height, float scale ) {
-        // ===== Top Row: 4 Workspace Mode Cards (matching Figma) =====
+        // ===== Top Row: Workspace Mode Cards (matching Figma) =====
         var cardGap = 12 * scale;
-        var cardW = ( width - cardGap * 3 ) / 4f;
         var cardH = 74 * scale;
         var cards = new (FontAwesomeIcon Icon, string Title, string Sub, uint Border, uint TintBg, int Index)[] {
-            (FontAwesomeIcon.Magic,   "特效工作区¦VFX Studio",      "AVFX / ATEX / 节点图 / 时间轴¦AVFX / ATEX / Graph / Timeline",  0xFFEB8026u, 0xFF241D18u, 0),
-            (FontAwesomeIcon.Bone,    "动作与骨骼¦Pose & Rig",      "PAP / 关节点 IK / 刚体物理 / SKLB¦PAP / IK / Physics / SKLB",  0xFFE8A040u, 0xFF231F1Au, 1),
-            (FontAwesomeIcon.Palette, "材质与着色器¦Material",      "SHPK / SHCD / MTRL 染色 / MDL¦SHPK / SHCD / MTRL / MDL",       0xFFCE6BC7u, 0xFF241B23u, 2),
-            (FontAwesomeIcon.Film,    "技能与模组¦Skill & Mod",     "TMB / SCD 波形 / ULD / Penumbra¦TMB / SCD / ULD / Penumbra",   0xFF5A9FE0u, 0xFF1D2126u, 3),
+            (FontAwesomeIcon.Magic,   "特效工作区¦VFX Studio",      "AVFX / ATEX / 时间轴¦AVFX / ATEX / Timeline",  0xFFEB8026u, 0xFF241D18u, 0),
+            (FontAwesomeIcon.Bone,    "动作与骨骼¦Pose & Rig",      "PAP / SKLB / 物理¦PAP / SKLB / Physics",  0xFFE8A040u, 0xFF231F1Au, 1),
+            (FontAwesomeIcon.Palette, "材质与着色器¦Material",      "MTRL / SHPK / MDL¦MTRL / SHPK / MDL",       0xFFCE6BC7u, 0xFF241B23u, 2),
+            (FontAwesomeIcon.Film,    "技能与模组¦Skill & Mod",     "TMB / SCD / ULD¦TMB / SCD / ULD",   0xFF5A9FE0u, 0xFF1D2126u, 3),
+            (FontAwesomeIcon.BoxOpen, "打包与 SlotFX¦Pack & SlotFX", "选项组 / PMP / 装备特效¦Options / PMP / Gear effects",          0xFF6BC78Au, 0xFF1C2420u, 4),
         };
+        var cardW = ( width - cardGap * ( cards.Length - 1 ) ) / cards.Length;
 
         var draw = ImGui.GetWindowDrawList();
         for( var i = 0; i < cards.Length; i++ ) {
@@ -895,6 +902,7 @@ Third-Party Attribution:
         if( ImGui.Button( Gui.T( "打开游戏里的特效…（Ctrl+G）¦Open a game effect… (Ctrl+G)" ), tall ) ) ui.OpenGameDialog = true;
         ImGui.SameLine();
         if( ImGui.Button( Gui.T( "从技能开始…¦Start from a skill…" ), tall ) ) ui.OpenReplace();
+        if( ImGui.Button( Gui.T( "替换装备、宠物、坐骑的模型…¦Replace the model of gear, a minion or a mount…" ), new Vector2( width, tall.Y ) ) ) { ui.UseWorkspace( 3 ); ui.OpenSwap( front: true ); }
         ImGui.Spacing();
 
         Gui.TextDisabled( "最近打开¦Opened recently" );

@@ -12,6 +12,9 @@ namespace VfxEditor.Utils.Stacks {
 
         public bool CanRedo => RedoStack.Count > 0;
 
+        /// <summary>standalone: the last thing done, or nothing when something was undone since (it can be redone).</summary>
+        public T Last => CanUndo && !CanRedo ? UndoStack.Peek() : default;
+
         public void Add( T item ) {
             UndoStack.Push( item );
             RedoStack.Clear();

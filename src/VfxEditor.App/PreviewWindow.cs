@@ -752,6 +752,8 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     private SkillPlayer Skill;
     private string SkillPath = "";
     /// <summary>The skill being played, for the arrangement window.</summary>
+    /// <summary>Why a mod's own shader is not shown, for those that are not.</summary>
+    public IEnumerable<string> ShaderProblems => Renderer.ShaderProblems;
     public SkillPlayer? PlayingSkill => Skill;
     public string PlayingSkillPath => SkillPath;
     private string SkillRace = "";
@@ -990,6 +992,62 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     /// <summary>The animation (file and name) and the skill timeline last shown by themselves, so they start once.</summary>
     private (int File, string Clip) ClipShown;
     private string TimelineShown = "";
+
+    // ===== Something being replaced =====
+
+    private CharacterSetup? Dressed; // the character shown wearing what is replaced; the user's own waits
+    private string? SwapShown;
+
+    /// <summary>Shows a piece of gear worn, or a creature in its idle, as it is now or as it was before it was replaced; null puts the character back as it was.</summary>
+    public void ShowThing( ModelSwap.Thing? thing, bool original ) {
+        SkillReplace.Paused = original;
+        try {
+            if( Dressed != null && CharacterSetup.Current == Dressed ) CharacterSetup.GiveBack();
+            Dressed = null;
+            var setup = CharacterSetup.Current;
+            if( thing == null ) {
+                if( SkillPath == SwapShown ) CloseSkill();
+                SwapShown = null;
+                return;
+            }
+            var again = SwapShown == thing.Name && SkillPath == thing.Name; // the view stays as it was turned
+            SwapShown = thing.Name;
+            Creature.Forget();
+            ModelSwap.Show( thing );
+            Renderer.ShowCharacters = IsOpen = true;
+            float middle = 1, far = 3.2f;
+            if( thing.Creature ) {
+                if( ModelSwap.IdleOf( thing ) is not { } path || CharacterSetup.ReadCharacterFile( path ) is not { } pap ) return;
+                var clips = new PapClips( pap, path ).Clips;
+                var idle = new[] { "cbnm_id0", "cbbm_id0" }.Select( n => clips.FindIndex( c => c.Name == n ) ).FirstOrDefault( i => i >= 0, Math.Max( 0, clips.FindIndex( c => !c.IsFace ) ) );
+                Play( thing.Name, () => SkillTimeline.OfClip( pap, idle, setup.Race, thing.Name ) );
+                if( Skill?.Skill.Actor?.Model is { Triangles.Count: > 0 } model ) {
+                    var tall = Math.Clamp( model.Triangles.Max( t => t.Position.Y ), 0.1f, 30 );
+                    (middle, far) = (tall / 2, tall * 2 + 0.6f);
+                }
+            }
+            else {
+                Dressed = Newtonsoft.Json.JsonConvert.DeserializeObject<CharacterSetup>( Newtonsoft.Json.JsonConvert.SerializeObject( setup ) )!;
+                Dressed.Race = ModelSwap.RaceFor( thing, setup.Race );
+                foreach( var path in ModelSwap.ModelsFor( thing, Dressed.Race ) ) {
+                    if( CharacterSetup.SlotOf( path )?.Slot is not { } slot ) continue;
+                    if( thing.Kind == "offHand" ) slot = EquipSlot.OffHand;
+                    Dressed.Parts[slot] = new() { Path = path };
+                }
+                CharacterSetup.Borrow( Dressed );
+                StandFor( thing.Name );
+                SkeletonShown = "";
+                if( thing.Kind is "head" or "ears" or "neck" ) (middle, far) = (1.55f, 1.4f);
+            }
+            if( Skill != null ) Skill.Endless = true;
+            if( !again ) Camera.GoTo( new( "", new Vector3( 0, middle, 0 ), 0.5f, 0.12f, far, false ) );
+        }
+        catch( Exception e ) { SkillError = e.Message; Dalamud.Error( e, "Model swap preview" ); }
+        finally {
+            SkillReplace.Paused = false;
+            if( original ) MdlMaterials.Forget();
+        }
+    }
 
     /// <summary>Stands the default character in idle stance when entering Pose Mode with nothing loaded yet.</summary>
     public void EnsureIdleCharacter() {

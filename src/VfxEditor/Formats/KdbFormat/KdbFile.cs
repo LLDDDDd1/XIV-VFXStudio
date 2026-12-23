@@ -376,7 +376,10 @@ namespace VfxEditor.Formats.KdbFormat {
             }
 
             using var selectedChild = ImRaii.Child( "SelectedChild" );
-            if( NodeGraph.Canvas.SelectedNodes.Count == 0 ) return;
+            if( NodeGraph.Canvas.SelectedNodes.Count == 0 ) {
+                if( Standalone.Editor.Pages.New ) Standalone.Gui.TextDisabled( "点图里节点的标题，在这里改它¦Click a node's title in the graph to edit it here" ); // standalone
+                return;
+            }
 
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 10 );
 

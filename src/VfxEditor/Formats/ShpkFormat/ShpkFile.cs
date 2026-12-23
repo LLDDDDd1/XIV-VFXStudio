@@ -33,11 +33,11 @@ namespace VfxEditor.Formats.ShpkFormat {
         public DX DxVersion => GetDxVersion( DxMagic );
         public readonly bool IsLegacy;
 
-        private readonly List<ShpkShader> VertexShaders = [];
-        private readonly List<ShpkShader> PixelShaders = [];
-        private readonly List<ShpkShader> HullShaders = [];
-        private readonly List<ShpkShader> DomainShaders = [];
-        private readonly List<ShpkShader> GeometryShaders = [];
+        public readonly List<ShpkShader> VertexShaders = [];
+        public readonly List<ShpkShader> PixelShaders = [];
+        public readonly List<ShpkShader> HullShaders = [];
+        public readonly List<ShpkShader> DomainShaders = [];
+        public readonly List<ShpkShader> GeometryShaders = [];
 
         public readonly ParsedBool HasDefaultMaterialValues = new( "Default Values" );
         public readonly List<ShpkMaterialParmeter> MaterialParameters = [];
@@ -51,9 +51,9 @@ namespace VfxEditor.Formats.ShpkFormat {
         public readonly List<ShpkKey> MaterialKeys = [];
         public readonly List<ShpkKey> SubViewKeys = [];
 
-        private readonly List<ShpkNode> Nodes = [];
-        private readonly List<ShpkAlias> Aliases = [];
-        private readonly List<ShpkNodeAliasCluster> NodeAliasClusters = [];
+        public readonly List<ShpkNode> Nodes = [];
+        public readonly List<ShpkAlias> Aliases = [];
+        public readonly List<ShpkNodeAliasCluster> NodeAliasClusters = [];
 
         private readonly CommandDropdown<ShpkShader> VertexView;
         private readonly CommandDropdown<ShpkShader> PixelView;
@@ -290,6 +290,8 @@ namespace VfxEditor.Formats.ShpkFormat {
             ImGui.TextDisabled( UiText.Text( $"Version: 0x{Version:X4} DirectX: {DxVersion}" ) );
             // The preview draws with its own shaders: what changes here only shows in the game
             ImGui.TextWrapped( Standalone.Gui.T( "着色器包的改动只在游戏里生效（通过 Penumbra），预览用的是自己的着色器，看不出变化。着色器页显示的是汇编指令，不是 HLSL 源码；替换时可以选 .hlsl（会自动编译）或编译好的文件。¦Changes to a shader package only show in the game (through Penumbra): the preview draws with its own shaders. The shader pages show assembly, not HLSL source; Replace takes a .hlsl (compiled for you) or a compiled file." ) );
+
+            if( Standalone.Editor.Pages.New ) { Standalone.Editor.ShpkPage.Draw( this ); return; } // standalone: one list with everything in it
 
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;

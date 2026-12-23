@@ -191,14 +191,6 @@ namespace VfxEditor.Standalone.Editor {
                 }
                 ImGui.PopID();
             }
-            foreach( var (name, count, draw) in lod.Others.Where( o => o.Count > 0 ) ) {
-                ImGui.PushID( name );
-                if( ImGui.CollapsingHeader( $"{UiText.Text( name )} ({count})###other" ) ) {
-                    if( ImGui.BeginChild( "in", new Vector2( 0, 260 * S ) ) ) draw();
-                    ImGui.EndChild();
-                }
-                ImGui.PopID();
-            }
             if( Gui.CollapsingHeader( "切换距离¦Distances" ) ) lod.DrawRanges();
         }
     }

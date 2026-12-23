@@ -21,6 +21,8 @@ namespace VfxEditor.PhybFormat {
 
         public virtual void Write( BinaryWriter writer ) => WriteParsed( writer );
 
+        public System.Collections.Generic.IReadOnlyList<ParsedBase> Values => Parsed; // standalone: for the page without tabs
+
         public virtual void Draw() {
             Standalone.Reveal.Look( this ); // standalone
             DrawParsed();

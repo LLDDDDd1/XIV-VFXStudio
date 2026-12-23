@@ -56,6 +56,9 @@ namespace VfxEditor.ScdFormat {
 
         public AttributeExtendData() { }
 
+        /// <summary>standalone: whether it asks for or does anything.</summary>
+        public bool Used => FirstCondition.Value != 0 || SecondCondition.Value != ConditionType2nd.None || Result.SelfCommandSelect.Value != SelfCommand.None || Result.TargetCommandSelect.Value != TargetCommand.None;
+
         public void Read( BinaryReader reader ) {
             FirstCondition.Read( reader );
             SecondCondition.Read( reader );

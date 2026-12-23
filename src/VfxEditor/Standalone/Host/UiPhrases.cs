@@ -600,6 +600,16 @@ namespace VfxEditor.Standalone {
             Bone List=骨骼列表
             Bypass PLIIz=绕过环绕声
             Atomos=人数衰减
+            Lips:=口型：
+            Extend=附加条件
+            NodeFlags.Fill=填满
+            NodeFlags.AnchorTop=固定到上边
+            NodeFlags.AnchorBottom=固定到下边
+            NodeFlags.AnchorLeft=固定到左边
+            NodeFlags.AnchorRight=固定到右边
+            SkpFlags.Feet=脚部
+            Blink:=眨眼：
+            The current value of Lua variables can be found in the "Lua Variables" tab of File > Tools=条件用到的 Lua 变量，当前值可以在“文件 > 工具”的“Lua 变量”页里查看
             """;
     }
 }

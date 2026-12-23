@@ -78,6 +78,7 @@ internal sealed class PhysicsView {
     public void Show( SkillPlayer player, PhybFile file, OrbitCamera camera, bool look ) {
         (Player, File) = (player, file);
         player.Sway?.Add( Path, file );
+        if( player.Scene.Caster.Skeleton is { } skeleton ) VfxEditor.Standalone.Editor.PhybPage.SetBones( file, skeleton.Names );
         player.Pose( 0, true );
         // Looks at what moves.
         if( !look || player.Sway?.Shapes( Path ).Strands.SelectMany( s => s.Points ).ToList() is not { Count: > 0 } points ) return;
@@ -110,6 +111,7 @@ internal sealed class PhysicsView {
     /// <summary>A chain or shape opened in the editor is the chosen one here too.</summary>
     private void Follow() {
         var click = VfxEditor.Standalone.Reveal.TakeClick();
+        if( click is PhybNode point ) click = File!.Simulation.Simulators.SelectMany( s => s.Chains ).FirstOrDefault( c => c.Nodes.Contains( point ) );
         var open = VfxEditor.Standalone.Reveal.Looked.FirstOrDefault( Has );
         var was = Beside;
         if( open != null ) Beside = open;

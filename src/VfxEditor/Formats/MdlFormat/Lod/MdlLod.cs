@@ -90,9 +90,8 @@ namespace VfxEditor.Formats.MdlFormat.Lod {
 
         // standalone: for the page that lists them all
         public IReadOnlyList<MdlMesh> AllMeshes => Meshes;
-        public (string Name, int Count, System.Action Draw)[] Others => [
-            ("Terrain Shadows", TerrainShadows.Count, TerrainShadowView.Draw), ("Water", WaterMeshes.Count, WaterMeshView.Draw),
-            ("Shadows", ShadowMeshes.Count, ShadowMeshView.Draw), ("Vertical Fog", VerticalFogMeshes.Count, VerticalFogMeshView.Draw)];
+        public (string Name, IReadOnlyList<Mesh.Base.MdlMeshData> Meshes)[] Others => [
+            ("Water", WaterMeshes), ("Shadows", ShadowMeshes), ("Terrain Shadows", TerrainShadows), ("Vertical Fog", VerticalFogMeshes)];
         public void DrawRanges() {
             ModelRange.Draw();
             TextureRange.Draw();

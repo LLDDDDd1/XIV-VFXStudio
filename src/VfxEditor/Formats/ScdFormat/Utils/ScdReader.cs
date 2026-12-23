@@ -43,7 +43,7 @@ namespace VfxEditor.Formats.ScdFormat.Utils {
 
             // ==============================
 
-            if( reader.BaseStream.Position != LayoutOffsets[0] ) {
+            if( LayoutOffsets.Count > 0 && reader.BaseStream.Position != LayoutOffsets[0] ) { // standalone: a file may have no sounds
                 Dalamud.Error( $"Actual: {reader.BaseStream.Position:X8} Expected: {LayoutOffsets[0]:X8}" );
                 Modded = true;
             }

@@ -70,7 +70,9 @@ namespace VfxEditor.Formats.TextureFormat.Textures {
             var size = new Vector2( Width, Height );
             var uv0 = new Vector2( u, v ) / size;
             var uv1 = uv0 + new Vector2( w, h ) / size;
-            ImGui.Image( Wrap.Handle, new Vector2( w, h ), uv0, uv1 );
+            var shown = new Vector2( w, h );
+            if( Standalone.Editor.Pages.New && w > ImGui.GetContentRegionAvail().X ) shown *= MathF.Max( 1, ImGui.GetContentRegionAvail().X ) / w; // standalone: not wider than the page
+            ImGui.Image( Wrap.Handle, shown, uv0, uv1 );
         }
 
         public override void DrawImage( float height ) {

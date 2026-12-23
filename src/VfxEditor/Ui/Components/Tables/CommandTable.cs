@@ -32,6 +32,9 @@ namespace VfxEditor.Ui.Components.Tables {
 
         public void Draw() => Draw( new( -1 ) );
 
+        /// <summary>standalone: as high as its rows, for a table with more settings under it.</summary>
+        public void DrawFit() => Draw( new( -1, Math.Min( 12, Items.Count + ( AllowNewDelete ? 1 : 0 ) ) * ( ImGui.GetFrameHeight() + 8 ) + ImGui.GetTextLineHeight() + 12 ) );
+
         public void Draw( Vector2 childSize ) {
             using var _ = ImRaii.PushId( Id );
             using var style = ImRaii.PushStyle( ImGuiStyleVar.CellPadding, new Vector2( 4, 4 ) );

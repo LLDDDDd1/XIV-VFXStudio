@@ -35,7 +35,9 @@ namespace VfxEditor.UldFormat {
 
         public static uint GetNextId<T>( List<T> items, uint defaultId = 1 ) where T : UldWorkspaceItem {
             if( items.Count == 0 ) return defaultId;
-            return items[^1].Id.Value + 1;
+            var next = items[^1].Id.Value + 1;
+            while( items.Exists( x => x.Id.Value == next ) ) next++; // standalone: after items were moved the last one need not have the highest number
+            return next;
         }
     }
 }

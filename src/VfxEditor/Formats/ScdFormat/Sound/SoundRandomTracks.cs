@@ -60,7 +60,8 @@ namespace VfxEditor.ScdFormat {
 
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 3 );
 
-            EntryTable.Draw();
+            if( Standalone.Editor.Pages.New ) EntryTable.DrawFit(); // standalone
+            else EntryTable.Draw();
         }
     }
 

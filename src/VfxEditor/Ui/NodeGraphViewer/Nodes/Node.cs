@@ -61,7 +61,6 @@ namespace VfxEditor.Ui.NodeGraphViewer {
             bool highlightedNegative,
             ref (Slot, Slot) slotPopup
             ) {
-            var cursor = ImGui.GetCursorScreenPos();
             var anchorPosition = sourcePos + ( targetPos - sourcePos ) * 0.5f;
             var anchorSize = new Vector2( EdgeAnchorSize, EdgeAnchorSize );
             var anchorHovered = false;
@@ -81,7 +80,6 @@ namespace VfxEditor.Ui.NodeGraphViewer {
             }
 
             var color = ( highlightedNegative && !highlighted ) ? NodeUtils.Colors.NodeEdgeHighlightNeg : NodeUtils.Colors.NodeFg;
-            ImGui.SetCursorScreenPos( cursor );
 
             drawList.AddBezierCubic(
                 sourcePos,

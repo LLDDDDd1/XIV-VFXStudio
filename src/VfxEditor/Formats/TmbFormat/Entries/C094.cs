@@ -1,4 +1,3 @@
-using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
 using System;
 using System.Collections.Generic;
@@ -25,9 +24,9 @@ namespace VfxEditor.TmbFormat.Entries {
         public override string Magic => MAGIC;
 
         public override int Size => 0x20;
-        public override int ExtraSize => ExtraData ? 0x14 : 0;
+        public override int ExtraSize => ExtraData.Value ? 0x14 : 0;
 
-        private bool ExtraData = true;
+        private readonly ParsedBool ExtraData = new( "Extra Data", true ); // standalone: a setting, so that a change can be undone
 
         private readonly ParsedInt FadeTime = new( "Fade Time" );
         private readonly ParsedInt Unk1 = new( "Unknown 1" );
@@ -46,7 +45,7 @@ namespace VfxEditor.TmbFormat.Entries {
         public C094( TmbFile file ) : base( file ) { }
 
         public C094( TmbFile file, TmbReader reader ) : base( file, reader ) {
-            ExtraData = reader.ReadAtOffset( ( binaryReader ) => {
+            ExtraData.Value = reader.ReadAtOffset( ( binaryReader ) => {
                 EnableFilter.Read( binaryReader );
                 Filter.Read( binaryReader );
                 Unk4.Read( binaryReader );
@@ -71,14 +70,18 @@ namespace VfxEditor.TmbFormat.Entries {
                 Unk4.Write( binaryWriter );
                 Unk5.Write( binaryWriter );
                 Unk6.Write( binaryWriter );
-            }, ExtraData );
+            }, ExtraData.Value );
         }
+
+        public override IEnumerable<ParsedBase> Settings => ExtraData.Value ? [.. base.Settings, ExtraData, EnableFilter, Filter, Unk4, Unk5, Unk6] : [.. base.Settings, ExtraData]; // standalone
+
+        public override bool Unused( ParsedBase setting ) => setting == Filter && !EnableFilter.Value; // standalone
 
         public override void DrawBody() {
             base.DrawBody();
 
-            ImGui.Checkbox( UiText.Label( "Extra Data" ), ref ExtraData );
-            if( ExtraData ) {
+            ExtraData.Draw();
+            if( ExtraData.Value ) {
                 EnableFilter.Draw();
 
                 using( var disabled = ImRaii.Disabled( !EnableFilter.Value ) )

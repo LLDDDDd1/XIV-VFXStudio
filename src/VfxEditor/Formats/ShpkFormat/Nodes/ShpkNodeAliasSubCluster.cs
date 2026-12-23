@@ -10,8 +10,8 @@ namespace VfxEditor.Formats.ShpkFormat.Nodes {
     public class ShpkNodeAliasSubCluster : IUiItem {
         private const int DATA_CAPACITY = 97;
 
-        private readonly ParsedShort OwnIndex = new( "Index" );
-        private readonly List<ShpkAlias> Aliases = [];
+        public readonly ParsedShort OwnIndex = new( "Index" );
+        public readonly List<ShpkAlias> Aliases = [];
         private readonly CommandSplitView<ShpkAlias> AliasView;
         private readonly List<uint> ExtraData = [];
 

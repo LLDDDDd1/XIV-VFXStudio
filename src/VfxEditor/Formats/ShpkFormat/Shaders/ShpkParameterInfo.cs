@@ -12,7 +12,7 @@ namespace VfxEditor.Formats.ShpkFormat.Shaders {
         public uint DataSize => ( uint )Size.Value;
 
         private readonly uint TempId;
-        private readonly ParsedString Value = new( "Value" );
+        public readonly ParsedString Value = new( "Value" );
         private readonly int TempStringOffset;
 
 

@@ -49,7 +49,8 @@ namespace VfxEditor.Ui.NodeGraphViewer.Nodes {
             else if( SingleConnection?.Node == node ) SingleConnection = null;
         }
 
-        public List<Slot> GetConnections() => AcceptMultiple ? MultiConnections : ( SingleConnection == null ? [] : [SingleConnection] );
+        // standalone: a copy, or what undo gives back would be emptied by SetConnections
+        public List<Slot> GetConnections() => AcceptMultiple ? [.. MultiConnections] : ( SingleConnection == null ? [] : [SingleConnection] );
 
         public void SetConnections( List<Slot> slots ) {
             if( AcceptMultiple ) {
@@ -71,7 +72,6 @@ namespace VfxEditor.Ui.NodeGraphViewer.Nodes {
 
             Vector2 size = new( SlotRadius, SlotRadius );
             var hovered = false;
-            var cursor = ImGui.GetCursorScreenPos();
             ImGui.SetCursorScreenPos( position - ( size * 3f ) / 2f );
             if( ImGui.InvisibleButton( "##Button", size * 3f ) ) {
                 if( pending == null ) _pending = this;
@@ -86,7 +86,7 @@ namespace VfxEditor.Ui.NodeGraphViewer.Nodes {
             }
             else if( ImGui.IsItemHovered() ) hovered = true;
 
-            ImGui.SetCursorScreenPos( cursor );
+            // standalone: the cursor stays; moved back with nothing drawn after it, ImGui reports an error every frame. All here is placed by position
 
             NodeUtils.PushFontScale( scaling );
             var textSize = ImGui.CalcTextSize( UiText.Text( Name ) );

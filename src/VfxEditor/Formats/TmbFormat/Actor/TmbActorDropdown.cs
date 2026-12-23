@@ -18,7 +18,7 @@ namespace VfxEditor.TmbFormat.Actor {
 
         protected override void DrawControls() => DrawNewDeleteControls( OnNew, OnDelete );
 
-        private void OnNew() {
+        public void OnNew() {
             var newActor = new Tmac( File );
             var commands = new List<ICommand> {
                 new ListAddCommand<Tmac>( Items, newActor ),
@@ -27,7 +27,7 @@ namespace VfxEditor.TmbFormat.Actor {
             CommandManager.Add( new CompoundCommand( commands, File.RefreshIds ) );
         }
 
-        private void OnDelete( Tmac item ) {
+        public void OnDelete( Tmac item ) {
             var commands = new List<ICommand> {
                 new ListRemoveCommand<Tmac>( Items, item ),
                 new ListRemoveCommand<Tmac>( File.HeaderTmal.Actors, item )

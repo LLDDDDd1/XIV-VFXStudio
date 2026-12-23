@@ -51,11 +51,13 @@ namespace VfxEditor.Parsing {
             foreach( var option in options ) {
                 var intOption = ( int )( object )option;
                 if( intOption == 0 ) continue;
-                if( any ) Standalone.Editor.Pages.Flow( ImGui.CalcTextSize( UiText.Text( $"{option}".Replace( "_", " " ) ) ).X + ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X ); // standalone
+                var english = $"{option}".Replace( "_", " " );
+                var shown = Standalone.Gui.Choice( option ); // standalone: named like the choices in a list
+                if( any ) Standalone.Editor.Pages.Flow( ImGui.CalcTextSize( shown ?? UiText.Text( english ) ).X + ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X ); // standalone
                 any = true;
 
                 var hasFlag = HasFlag( option );
-                if( ImGui.Checkbox( UiText.Label( $"{option}".Replace( "_", " " ) ), ref hasFlag ) ) {
+                if( ImGui.Checkbox( shown == null ? UiText.Label( english ) : $"{shown}###{english}", ref hasFlag ) ) {
                     var intValue = IntValue;
                     if( hasFlag ) intValue |= intOption;
                     else intValue &= ~intOption;

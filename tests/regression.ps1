@@ -1,11 +1,11 @@
 # Regression check: builds everything, round-trips the bundled game path lists through the parsers,
 # and runs the MCP end-to-end smoke test. Needs the game install (auto-detected from XIVLauncher/XIVLauncherCN).
 # Everything runs by default. -Only runs the named parts, so that they can run side by side after one build (-NoBuild):
-# common_vfx common_tmb common_shpk common_uld circle pose solo uv dye sound copy update ring template fields pack swap local shader testpack model bones mcp
+# common_vfx common_tmb common_shpk common_uld circle pose solo uv dye sound copy flat update ring template fields pack swap local shader testpack model bones mcp
 param([string[]]$Only = @(), [switch]$NoBuild)
 $ErrorActionPreference = 'Stop'
 $Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
-$parts = 'common_vfx', 'common_tmb', 'common_shpk', 'common_uld', 'circle', 'pose', 'solo', 'uv', 'dye', 'sound', 'copy', 'update', 'ring', 'template', 'fields', 'pack', 'swap', 'local', 'shader', 'testpack', 'model', 'bones', 'mcp'
+$parts = 'common_vfx', 'common_tmb', 'common_shpk', 'common_uld', 'circle', 'pose', 'solo', 'uv', 'dye', 'sound', 'copy', 'flat', 'update', 'ring', 'template', 'fields', 'pack', 'swap', 'local', 'shader', 'testpack', 'model', 'bones', 'mcp'
 foreach ($name in $Only) { if ($parts -notcontains $name) { throw "no such part: $name" } }
 function Test-Part([string]$name) { $Only.Count -eq 0 -or $Only -contains $name }
 $root = Split-Path $PSScriptRoot -Parent
@@ -106,6 +106,11 @@ if (Test-Part 'copy') {
     Write-Host '== nodes copied into another effect'
     & $vfx copy-check "$bin\Files\common_vfx" --every 9
     if ($LASTEXITCODE -ne 0) { throw 'copy-check failed' }
+}
+if (Test-Part 'flat') {
+    Write-Host '== pages without tabs'
+    & $vfx flat-check
+    if ($LASTEXITCODE -ne 0) { throw 'flat-check failed' }
 }
 if (Test-Part 'update') {
     Write-Host '== the updater'

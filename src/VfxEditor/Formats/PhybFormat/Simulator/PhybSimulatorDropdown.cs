@@ -32,30 +32,40 @@ namespace VfxEditor.Formats.PhybFormat.Simulator {
             using( var font = ImRaii.PushFont( UiBuilder.IconFont ) ) {
                 ImGui.SameLine();
                 if( ImGui.Button( UiText.Label( FontAwesomeIcon.Upload.ToIconString() ) ) ) {
-                    FileBrowserManager.OpenFileDialog( "Select a File", "PHYB simulator{.phybsim},.*", ( ok, res ) => {
-                        if( !ok ) return;
-                        try {
-                            using var ms = new MemoryStream( System.IO.File.ReadAllBytes( res ) );
-                            using var reader = new BinaryReader( ms );
-                            reader.ReadInt32(); // 1
-                            CommandManager.Add( new ListAddCommand<PhybSimulator>( Items, new PhybSimulator( File, reader, 0 ), OnChangeAction ) );
-                        }
-                        catch( Exception e ) {
-                            Dalamud.Error( e, "Could not import data" );
-                        }
-                    } );
+                    Import();
                 }
 
                 ImGui.SameLine();
                 using var disabled = ImRaii.Disabled( Selected == null );
                 if( ImGui.Button( UiText.Label( FontAwesomeIcon.Save.ToIconString() ) ) ) {
-                    FileBrowserManager.SaveFileDialog( "Select a Save Location", ".phybsim,.*", "ExportedSimulator", "phybsim", ( ok, res ) => {
-                        if( ok ) System.IO.File.WriteAllBytes( res, Selected.ToBytes() );
-                    } );
+                    Export( Selected );
                 }
             }
 
             DrawDeleteControl( OnDelete );
+        }
+
+        // standalone: apart, the page without tabs uses them too
+        public void Import() {
+            FileBrowserManager.OpenFileDialog( "Select a File", "PHYB simulator{.phybsim},.*", ( ok, res ) => {
+                if( !ok ) return;
+                try {
+                    using var ms = new MemoryStream( System.IO.File.ReadAllBytes( res ) );
+                    using var reader = new BinaryReader( ms );
+                    reader.ReadInt32(); // 1
+                    var simulator = new PhybSimulator( File, reader, 0 );
+                    Standalone.Core.PhybEdit.Edit( File, () => CommandManager.Add( new ListAddCommand<PhybSimulator>( Items, simulator, OnChangeAction ) ) );
+                }
+                catch( Exception e ) {
+                    Dalamud.Error( e, "Could not import data" );
+                }
+            } );
+        }
+
+        public static void Export( PhybSimulator simulator ) {
+            FileBrowserManager.SaveFileDialog( "Select a Save Location", ".phybsim,.*", "ExportedSimulator", "phybsim", ( ok, res ) => {
+                if( ok ) System.IO.File.WriteAllBytes( res, simulator.ToBytes() );
+            } );
         }
     }
 }

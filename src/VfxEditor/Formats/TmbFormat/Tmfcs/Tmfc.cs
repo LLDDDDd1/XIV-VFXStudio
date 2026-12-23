@@ -18,13 +18,15 @@ namespace VfxEditor.TmbFormat.Tmfcs {
         public override int Size => 0x20;
         public override int ExtraSize => Data.Count == 0 ? 0 : Data.Select( x => x.Size ).Sum();
 
-        private readonly ParsedInt Unk1 = new( "Unknown 2" );
-        private readonly ParsedInt Unk2 = new( "Unknown 3" );
+        public readonly ParsedInt Unk1 = new( "Unknown 2" );
+        public readonly ParsedInt Unk2 = new( "Unknown 3" );
 
         public readonly List<TmfcData> Data = [];
         private readonly UiSplitView<TmfcData> DataSplitView;
 
-        public Tmfc( TmbFile file ) : base( file ) { }
+        public Tmfc( TmbFile file ) : base( file ) {
+            DataSplitView = new( "Entry", Data, false ); // standalone: a new one is drawn too
+        }
 
         public Tmfc( TmbFile file, TmbReader reader ) : base( file, reader ) {
             var startOffset = reader.ReadInt32();

@@ -271,6 +271,22 @@ namespace VfxEditor.Standalone.Editor {
         /// <summary>For a control whose name is written elsewhere.</summary>
         public static MuteScope Mute( string name ) { var before = Muted; Muted = name; return new( before ); }
 
+        /// <summary>Whether a control is in a table, where it has no name, no + and - and the width of its column.</summary>
+        public static bool InCell { get; private set; }
+        public readonly struct CellScope( string before ) : IDisposable {
+            public void Dispose() {
+                (InCell, Muted) = (false, before);
+                ImGui.PopItemWidth();
+            }
+        }
+        /// <summary>For the next control, in a column with its name over it.</summary>
+        public static CellScope Cell( string name ) {
+            ImGui.PushItemWidth( -1 );
+            var before = Muted;
+            (InCell, Muted) = (true, name);
+            return new( before );
+        }
+
         /// <summary>Starts a setting's row, where there is a line of its own for it; a control placed in a table or beside another stays as it is.</summary>
         public static RowScope Row( string name, float widest = 320 ) {
             if( !New || InRow || string.IsNullOrEmpty( name ) || name.StartsWith( "##", StringComparison.Ordinal ) ) return default;

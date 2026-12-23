@@ -132,7 +132,46 @@ namespace VfxEditor.ScdFormat {
             else Tracks.Write( writer );
         }
 
+        /// <summary>standalone: the tracks and recordings its type plays.</summary>
+        public System.Collections.Generic.IEnumerable<SoundTrackInfo> Played => RandomTracksEnabled ? System.Linq.Enumerable.Select( RandomTracks.Entries, r => r.Track ) : Tracks.Entries;
+
+        /// <summary>standalone: everything one below the other, what is used most first.</summary>
+        private void DrawAll() {
+            using var _ = ImRaii.PushId( "Sound" );
+            Volume.Draw();
+
+            void Part( string name, Action draw, bool open = true ) {
+                if( !ImGui.CollapsingHeader( UiText.Label( name ), open ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None ) ) return;
+                using var part = ImRaii.PushId( name );
+                draw();
+                ImGui.Dummy( new System.Numerics.Vector2( 0, 4 ) );
+            }
+
+            Part( "Entries", () => {
+                if( RandomTracksEnabled ) RandomTracks.Draw( Type.Value );
+                else Tracks.Draw();
+            } );
+            Part( "Parameters", () => {
+                Type.Draw();
+                Attributes.Draw();
+                Priority.Draw();
+                BusNumber.Draw();
+                LocalNumber.Draw();
+                UserId.Draw();
+                PlayHistory.Draw();
+            } );
+            Part( "Layout", Layout.Draw );
+            if( RoutingEnabled ) Part( "Routing", RoutingInfo.Draw );
+            if( BusDuckingEnabled ) Part( "Bus Ducking", BusDucking.Draw );
+            if( AccelerationEnabled ) Part( "Acceleration", Acceleration.Draw );
+            if( AtomosEnabled ) Part( "Atomos", Atomos.Draw );
+            if( ExtraEnabled ) Part( "Extra", Extra.Draw );
+            if( BypassEnabled ) Part( "Bypass PLIIz", BypassPLIIz.Draw, false );
+            if( IsEmptyLoop ) Part( "Empty Loop", EmptyLoop.Draw, false );
+        }
+
         public void Draw() {
+            if( Standalone.Editor.Pages.New ) { DrawAll(); return; } // standalone
             Volume.Draw();
 
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );

@@ -1,8 +1,6 @@
 using Dalamud.Interface;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Bindings.ImGui;
-using System;
-using VfxEditor.FileBrowser;
 using VfxEditor.TmbFormat;
 using VfxEditor.TmbFormat.Actor;
 using VfxEditor.TmbFormat.Entries;
@@ -23,26 +21,12 @@ namespace VfxEditor.Formats.TmbFormat.Track {
             if( ImGui.Button( UiText.Label( FontAwesomeIcon.Plus.ToIconString() ) ) ) Actor.AddTrack();
 
             ImGui.SameLine();
-            if( ImGui.Button( UiText.Label( FontAwesomeIcon.Upload.ToIconString() ) ) ) {
-                FileBrowserManager.OpenFileDialog( "Select a File", "TMB entry{.tmbtrack},.*", ( ok, res ) => {
-                    if( !ok ) return;
-                    try {
-                        Actor.ImportTrack( System.IO.File.ReadAllBytes( res ) );
-                    }
-                    catch( Exception e ) {
-                        Dalamud.Error( e, "Could not import data" );
-                    }
-                } );
-            }
+            if( ImGui.Button( UiText.Label( FontAwesomeIcon.Upload.ToIconString() ) ) ) Actor.ImportTrackDialog(); // standalone
 
             using var disabled = ImRaii.Disabled( Selected == null );
 
             ImGui.SameLine();
-            if( ImGui.Button( UiText.Label( FontAwesomeIcon.Save.ToIconString() ) ) ) {
-                FileBrowserManager.SaveFileDialog( "Select a Save Location", ".tmbtrack,.*", "ExportedTmbTrack", "tmbtrack", ( ok, res ) => {
-                    if( ok ) System.IO.File.WriteAllBytes( res, Selected.ToBytes() );
-                } );
-            }
+            if( ImGui.Button( UiText.Label( FontAwesomeIcon.Save.ToIconString() ) ) ) Selected.SaveDialog(); // standalone
 
             ImGui.SameLine();
             if( UiUtils.RemoveButton( FontAwesomeIcon.Trash.ToIconString() ) ) {

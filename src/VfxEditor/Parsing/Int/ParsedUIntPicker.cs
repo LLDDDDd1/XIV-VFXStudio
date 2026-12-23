@@ -31,7 +31,7 @@ namespace VfxEditor.Parsing.Int {
             foreach( var (item, idx) in items.WithIndex() ) {
                 using var _ = ImRaii.PushId( idx );
                 if( ImGui.Selectable( UiText.Label( GetText( item, idx ) ), item == selected ) ) {
-                    Value = ToValue == null ? ( uint )idx : ToValue( item );
+                    Update( ToValue == null ? ( uint )idx : ToValue( item ) ); // standalone: can be undone
                 }
                 if( item == selected ) ImGui.SetItemDefaultFocus();
             }

@@ -80,6 +80,18 @@ namespace VfxEditor.SklbFormat.Mapping {
         }
 
         public void Draw( int idx ) {
+            if( Standalone.Editor.Pages.New ) { // standalone: one below the other
+                using( var parameters = ImRaii.PushId( "Parameters" ) ) {
+                    Name.Draw();
+                    Position.Draw();
+                    Rotation.Draw();
+                    Scale.Draw();
+                }
+                ImGui.SeparatorText( UiText.Label( "Simple Mappings" ) );
+                DrawSimple( idx );
+                return;
+            }
+
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
 
@@ -102,8 +114,10 @@ namespace VfxEditor.SklbFormat.Mapping {
 
         private void DrawSimpleMappings( int idx ) {
             using var tabItem = ImRaii.TabItem( UiText.Label( "Simple Mappings" ) );
-            if( !tabItem ) return;
+            if( tabItem ) DrawSimple( idx );
+        }
 
+        private void DrawSimple( int idx ) {
             using var _ = ImRaii.PushId( "SimpleMappings" );
 
             if( ImGui.Button( UiText.Label( "Replace Skeleton" ) ) ) {

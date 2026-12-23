@@ -6,7 +6,7 @@ using VfxEditor.Ui.Interfaces;
 namespace VfxEditor.Formats.SkpFormat.LookAt {
     public class SkpLookAtGroupElement : IUiItem {
         private readonly ParsedByte Priority = new( "Priority" );
-        private readonly ParsedByte ParameterIndex = new( "Setup Parameters Index" );
+        public readonly ParsedByte ParameterIndex = new( "Setup Parameters Index" );
         public readonly ParsedPaddedString BoneName = new( "Bone Name", 32, 0x00 );
         public readonly ParsedPaddedString ParentBoneName = new( "Parent Bone Name", 32, 0x00 );
 

@@ -209,7 +209,7 @@ namespace VfxEditor.UldFormat.Component {
             Nodes.ForEach( x => IWorkspaceUiItem.ReadRenamingMap( x, renameDict ) );
         }
 
-        private int NumNodesReferencing =>
+        public /* standalone */ int NumNodesReferencing =>
             File.Components.Select( c => c.Nodes.Where( x => x.IsComponentNode && x.ComponentTypeId.Value == Id.Value ).Count() ).Sum() +
             File.Widgets.Select( c => c.Nodes.Where( x => x.IsComponentNode && x.ComponentTypeId.Value == Id.Value ).Count() ).Sum();
     }

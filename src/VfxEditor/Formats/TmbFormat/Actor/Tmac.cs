@@ -1,7 +1,9 @@
 using Dalamud.Bindings.ImGui;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using VfxEditor.Data.Command.ListCommands;
+using VfxEditor.FileBrowser;
 using VfxEditor.Formats.TmbFormat.Track;
 using VfxEditor.Parsing;
 using VfxEditor.TmbFormat.Entries;
@@ -14,8 +16,8 @@ namespace VfxEditor.TmbFormat.Actor {
         public override int Size => 0x1C;
         public override int ExtraSize => 0;
 
-        private readonly ParsedInt AbilityDelay = new( "Ability Delay" );
-        private readonly ParsedInt Unk2 = new( "Unknown 2" );
+        public readonly ParsedInt AbilityDelay = new( "Ability Delay" );
+        public readonly ParsedInt Unk2 = new( "Unknown 2" );
 
         public readonly List<Tmtr> Tracks = [];
         private readonly TmbTrackSplitView TrackView;
@@ -72,6 +74,31 @@ namespace VfxEditor.TmbFormat.Actor {
             CommandManager.Add( new CompoundCommand( commands, File.RefreshIds ) );
         }
 
+        public void ImportTrackDialog() => // standalone: apart from the split view, for the page without tabs
+            FileBrowserManager.OpenFileDialog( "Select a File", "TMB entry{.tmbtrack},.*", ( ok, res ) => {
+                if( !ok ) return;
+                try {
+                    ImportTrack( System.IO.File.ReadAllBytes( res ) );
+                }
+                catch( Exception e ) {
+                    Dalamud.Error( e, "Could not import data" );
+                }
+            } );
+
+        /// <summary>standalone: to a place among this actor's tracks (once it is out of the list), from another actor perhaps; its entries come along.</summary>
+        public void MoveTrack( Tmtr track, int at ) {
+            if( File.Actors.Find( x => x.Tracks.Contains( track ) ) is not { } from ) return;
+            var commands = new List<ICommand> {
+                new ListRemoveCommand<Tmtr>( from.Tracks, track ),
+                new ListRemoveCommand<Tmtr>( File.AllTracks, track )
+            };
+            at = Math.Clamp( at, 0, Tracks.Count );
+            var all = Tracks.Count == 0 ? 0 : at == 0 ? File.AllTracks.IndexOf( Tracks[0] ) : File.AllTracks.IndexOf( Tracks[at - 1] ) + 1;
+            commands.Add( new ListAddCommand<Tmtr>( Tracks, track, at ) );
+            commands.Add( new ListAddCommand<Tmtr>( File.AllTracks, track, all ) );
+            CommandManager.Add( new CompoundCommand( commands, File.RefreshIds ) );
+        }
+
         public void AddTrack() {
             var commands = new List<ICommand>();
             AddTrack( commands, new Tmtr( File ) );
@@ -98,7 +125,7 @@ namespace VfxEditor.TmbFormat.Actor {
         }
 
         public void DeleteChildren( List<ICommand> commands, TmbFile file ) {
-            foreach( var track in Tracks ) {
+            foreach( var track in new List<Tmtr>( Tracks ) ) { // standalone: a copy, the commands take them out of the list
                 commands.Add( new ListRemoveCommand<Tmtr>( Tracks, track ) );
                 commands.Add( new ListRemoveCommand<Tmtr>( file.AllTracks, track ) );
                 track.DeleteAllEntries( commands );

@@ -16,6 +16,11 @@ namespace VfxEditor.TmbFormat.Entries {
 
         private readonly List<ParsedBase> Parsed;
 
+        // standalone: for the page without tabs
+        public virtual IEnumerable<ParsedBase> Settings => Parsed;
+        public virtual bool Unused( ParsedBase setting ) => false;
+        public ParsedInt CurveId => Parsed.Find( x => x is ParsedInt { Name: "F-Curve Id" } ) as ParsedInt;
+
         public TmbEntry( TmbFile file ) : base( file ) {
             Parsed = GetParsed();
         }
@@ -99,7 +104,7 @@ namespace VfxEditor.TmbFormat.Entries {
             return ms.ToArray();
         }
 
-        private void SaveDialog() =>
+        public void SaveDialog() =>
             FileBrowserManager.SaveFileDialog( "Select a Save Location", ".tmbentry,.*", "ExportedTmbEntry", "tmbentry", ( ok, res ) => {
                 if( ok ) System.IO.File.WriteAllBytes( res, ToBytes() );
             } );

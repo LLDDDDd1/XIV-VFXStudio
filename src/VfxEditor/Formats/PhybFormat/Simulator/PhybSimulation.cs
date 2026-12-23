@@ -27,6 +27,11 @@ namespace VfxEditor.PhybFormat.Simulator {
 
         public void Write( SimulationWriter writer ) => writer.Write( Simulators );
 
+        /// <summary>standalone: asks for a file with a simulator and adds it.</summary>
+        public void Import() => SimulatorDropdown.Import();
+        /// <summary>standalone: asks where to save a simulator.</summary>
+        public static void Export( PhybSimulator simulator ) => PhybSimulatorDropdown.Export( simulator );
+
         public void Draw() {
             SimulatorDropdown.Draw();
         }

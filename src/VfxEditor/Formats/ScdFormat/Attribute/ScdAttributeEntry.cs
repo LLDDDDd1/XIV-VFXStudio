@@ -60,6 +60,17 @@ namespace VfxEditor.ScdFormat {
         public void Draw() {
             Parsed.ForEach( x => x.Draw() );
 
+            if( Standalone.Editor.Pages.New ) { // standalone: one below the other; the conditions that do nothing start closed
+                ImGui.SeparatorText( UiText.Label( "Result" ) );
+                using( var result = ImRaii.PushId( "Result" ) ) ResultFirst.Draw();
+                foreach( var (name, extend) in new[] { ("Extend 1", Extend1), ("Extend 2", Extend2), ("Extend 3", Extend3), ("Extend 4", Extend4) } ) {
+                    if( !ImGui.CollapsingHeader( UiText.Label( name ), extend.Used ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None ) ) continue;
+                    using var part = ImRaii.PushId( name );
+                    extend.Draw();
+                }
+                return;
+            }
+
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
 
             using var tabBar = ImRaii.TabBar( "Tabs" );

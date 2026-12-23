@@ -16,6 +16,7 @@ namespace VfxEditor.UldFormat {
         }
 
         public virtual void Draw() {
+            if( Standalone.Editor.Pages.New ) { Standalone.Editor.UldPage.DrawValues( Parsed ); return; } // standalone: unknown ones last and closed
             foreach( var parsed in Parsed ) parsed.Draw();
         }
 

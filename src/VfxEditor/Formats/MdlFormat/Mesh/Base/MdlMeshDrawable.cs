@@ -1,5 +1,7 @@
 using SharpDX.Direct3D11;
 using System;
+using Dalamud.Interface.Utility.Raii;
+using Dalamud.Bindings.ImGui;
 using VfxEditor.DirectX;
 using Buffer = SharpDX.Direct3D11.Buffer;
 
@@ -36,6 +38,13 @@ namespace VfxEditor.Formats.MdlFormat.Mesh.Base {
 
         protected virtual void DrawPreview() {
             Plugin.DirectXManager.MeshRenderer.DrawTexture( RenderId, File.MeshInstance, UpdateRender, null );
+        }
+
+        /// <summary>standalone: the picture, under the settings.</summary>
+        public void DrawView() {
+            using var tight = ImRaii.PushStyle( ImGuiStyleVar.FramePadding, new System.Numerics.Vector2( 0 ) ); // the picture is as wide as the room and its padding
+            using var child = ImRaii.Child( "View", new( -1, System.Math.Max( 240, ImGui.GetContentRegionAvail().Y - 6 ) ), false, ImGuiWindowFlags.NoScrollbar );
+            DrawPreview();
         }
 
         protected void UpdateRender() {

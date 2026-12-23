@@ -13,7 +13,7 @@ using VfxEditor.Ui.Interfaces;
 using static VfxEditor.Utils.ShaderUtils;
 
 namespace VfxEditor.Formats.ShpkFormat.Shaders {
-    public class ShpkShader : IUiItem {
+    public partial class ShpkShader : IUiItem {
         public static string TempCso => Path.Combine( Plugin.Configuration.WriteLocation, "temp_cso.cso" ).Replace( '\\', '/' );
         public static string TempDxbc => Path.Combine( Plugin.Configuration.WriteLocation, "temp_dxbc.dxbc" ).Replace( '\\', '/' );
 
@@ -29,12 +29,12 @@ namespace VfxEditor.Formats.ShpkFormat.Shaders {
         private readonly int TempOffset;
         private readonly int TempSize;
 
-        private readonly List<ShpkParameterInfo> Constants = [];
-        private readonly List<ShpkParameterInfo> Samplers = [];
-        private readonly List<ShpkParameterInfo> Resources = [];
-        private readonly List<ShpkParameterInfo> Textures = [];
+        public readonly List<ShpkParameterInfo> Constants = [];
+        public readonly List<ShpkParameterInfo> Samplers = [];
+        public readonly List<ShpkParameterInfo> Resources = [];
+        public readonly List<ShpkParameterInfo> Textures = [];
 
-        private readonly ParsedUInt unknown1 = new( "Unknown1" );
+        public readonly ParsedUInt unknown1 = new( "Unknown1" );
 
         private readonly CommandSplitView<ShpkParameterInfo> ConstantView;
         private readonly CommandSplitView<ShpkParameterInfo> SamplerView;
@@ -83,6 +83,10 @@ namespace VfxEditor.Formats.ShpkFormat.Shaders {
         private string Prefix => Stage switch {
             ShaderStage.Vertex => "vs",
             ShaderStage.Pixel => "ps",
+            ShaderStage.Hull => "hs", // standalone: these could not be compiled
+            ShaderStage.Domain => "ds",
+            ShaderStage.Geometry => "gs",
+            ShaderStage.Compute => "cs",
             _ => ""
         };
 
@@ -96,6 +100,7 @@ namespace VfxEditor.Formats.ShpkFormat.Shaders {
             DxVersion = dxVersion;
             Type = type;
             IsLegacy = isLegacy;
+            ExtraData = new byte[ExtraSize]; // standalone: a package with a new vertex shader could not be read again
 
             ConstantView = new( "Constant", Constants, false, ( item, idx ) => item.GetText(), () => new( type ) );
             SamplerView = new( "Sampler", Samplers, false, ( item, idx ) => item.GetText(), () => new( type ) );
@@ -205,33 +210,7 @@ namespace VfxEditor.Formats.ShpkFormat.Shaders {
 
         private void DrawCode() {
             using var style = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, ImGui.GetStyle().ItemInnerSpacing );
-
-            if( ImGui.Button( UiText.Label( "Export" ) ) ) {
-                FileBrowserManager.SaveFileDialog( "Select a Save Location", $".{Extension}", "shader_" + Prefix, Extension, ( ok, res ) => {
-                    if( !ok ) return;
-                    File.WriteAllBytes( res, Data );
-                } );
-            }
-
-            ImGui.SameLine();
-            if( ImGui.Button( UiText.Label( "Replace" ) ) ) {
-                FileBrowserManager.OpenFileDialog( "Select a File", DxVersion == DX.DX11 ? "Shader{.hlsl,." + Extension + "},.*" : $".{Extension},.*", ( ok, res ) => {
-                    if( !ok ) return;
-
-                    if( Path.GetExtension( res ) == ".hlsl" ) {
-                        InteropUtils.Run( "d3d/fxc.exe", $"/T {Prefix}_5_0 \"{res}\" /Fo \"{TempDxbc}\" /O3", true, out var output );
-                        Dalamud.Log( output );
-                        if( !output.Contains( "compilation failed" ) ) {
-                            Data = File.ReadAllBytes( TempDxbc );
-                            BinLoaded = false;
-                        }
-                    }
-                    else {
-                        Data = File.ReadAllBytes( res );
-                        BinLoaded = false;
-                    }
-                } );
-            }
+            DrawExportReplace(); // standalone: the page without tabs has them too
 
             if( !BinLoaded ) {
                 BinLoaded = true;
@@ -246,23 +225,42 @@ namespace VfxEditor.Formats.ShpkFormat.Shaders {
             if( string.IsNullOrEmpty( BinDump ) ) return;
 
             var lines = BinDump.Split( '\n' );
-            foreach( var line in lines ) {
-                var split = line.Split( "//", 2 );
-                var preComment = split[0];
-                var code = preComment.TrimStart();
-                var whitespace = preComment.Length - code.Length;
+            foreach( var line in lines ) DrawLine( line );
+        }
 
-                ImGui.TextUnformatted( preComment[0..whitespace] );
+        public void DrawExportReplace() {
+            if( ImGui.Button( UiText.Label( "Export" ) ) ) {
+                FileBrowserManager.SaveFileDialog( "Select a Save Location", $".{Extension}", "shader_" + Prefix, Extension, ( ok, res ) => {
+                    if( !ok ) return;
+                    File.WriteAllBytes( res, Data );
+                } );
+            }
 
-                DrawCode( code );
+            ImGui.SameLine();
+            if( ImGui.Button( UiText.Label( "Replace" ) ) ) {
+                var manager = CommandManager.Current; // the answer comes outside of the page
+                FileBrowserManager.OpenFileDialog( "Select a File", DxVersion == DX.DX11 ? "Shader{.hlsl,." + Extension + "},.*" : $".{Extension},.*", ( ok, res ) => {
+                    if( ok ) ReplaceWith( res, manager ); // standalone: can be undone
+                } );
+            }
+        }
 
-                if( split.Length > 1 ) {
-                    using var commentColor = ImRaii.PushColor( ImGuiCol.Text, ImGui.GetColorU32( ImGuiCol.TextDisabled ) );
-                    ImGui.SameLine( 0, 0 );
-                    ImGui.TextUnformatted( "//" );
-                    ImGui.SameLine( 0, 0 );
-                    ImGui.TextUnformatted( split[1] );
-                }
+        private static void DrawLine( string line ) {
+            var split = line.Split( "//", 2 );
+            var preComment = split[0];
+            var code = preComment.TrimStart();
+            var whitespace = preComment.Length - code.Length;
+
+            ImGui.TextUnformatted( preComment[0..whitespace] );
+
+            DrawCode( code );
+
+            if( split.Length > 1 ) {
+                using var commentColor = ImRaii.PushColor( ImGuiCol.Text, ImGui.GetColorU32( ImGuiCol.TextDisabled ) );
+                ImGui.SameLine( 0, 0 );
+                ImGui.TextUnformatted( "//" );
+                ImGui.SameLine( 0, 0 );
+                ImGui.TextUnformatted( split[1] );
             }
         }
 

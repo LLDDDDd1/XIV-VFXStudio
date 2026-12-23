@@ -61,13 +61,16 @@ namespace VfxEditor.TmbFormat {
             }
         }
 
+        /// <summary>standalone: its Lua condition as one line, or empty.</summary>
+        public string Condition => !LuaAssigned.Value ? "" : string.Join( " ", LuaEntries.Select( x => x.Text ) );
+
         public void Draw() {
             DrawLua();
             DrawHeader();
             DrawEntries();
         }
 
-        private void DrawLua() {
+        public void DrawLua() {
             LuaAssigned.Draw();
             ImGui.SameLine();
             UiUtils.HelpMarker( "The current value of Lua variables can be found in the \"Lua Variables\" tab of File > Tools" );
@@ -131,11 +134,40 @@ namespace VfxEditor.TmbFormat {
             commands.Add( new ListAddCommand<TmbEntry>( File.AllEntries, entry, AllEntriesIdx ) );
         }
 
-        private void AddEntry( Type type ) {
+        public void AddEntry( Type type ) {
             var constructor = type.GetConstructor( [typeof( TmbFile )] );
             var commands = new List<ICommand>();
             AddEntry( commands, ( TmbEntry )constructor.Invoke( [File] ) );
             CommandManager.Add( new CompoundCommand( commands, File.RefreshIds ) );
+        }
+
+        // standalone: to a place among this track's entries, at the like place in the file's list of all
+        private void AddEntry( List<ICommand> commands, TmbEntry entry, int at ) {
+            at = Math.Clamp( at, 0, Entries.Count );
+            var all = Entries.Count == 0 || at == Entries.Count ? AllEntriesIdx : at == 0 ? File.AllEntries.IndexOf( Entries[0] ) : File.AllEntries.IndexOf( Entries[at - 1] ) + 1;
+            commands.Add( new ListAddCommand<TmbEntry>( Entries, entry, at ) );
+            commands.Add( new ListAddCommand<TmbEntry>( File.AllEntries, entry, all ) );
+        }
+
+        /// <summary>standalone: to a place among this track's entries (once it is out of the list), from another track perhaps.</summary>
+        public void MoveEntry( TmbEntry entry, int at ) {
+            var commands = new List<ICommand>();
+            foreach( var track in File.AllTracks ) track.DeleteEntry( commands, entry );
+            AddEntry( commands, entry, at );
+            CommandManager.Add( new CompoundCommand( commands, File.RefreshIds ) );
+        }
+
+        /// <summary>standalone: a new entry of another type in the place and at the time of this one.</summary>
+        public TmbEntry ChangeType( TmbEntry entry, Type type ) {
+            var at = Entries.IndexOf( entry );
+            if( at < 0 ) return null;
+            var made = ( TmbEntry )type.GetConstructor( [typeof( TmbFile )] ).Invoke( [File] );
+            made.Time.Value = entry.Time.Value;
+            var commands = new List<ICommand>();
+            DeleteEntry( commands, entry );
+            AddEntry( commands, made, at );
+            CommandManager.Add( new CompoundCommand( commands, File.RefreshIds ) );
+            return made;
         }
 
         public void DeleteEntry( TmbEntry entry ) {
@@ -179,6 +211,11 @@ namespace VfxEditor.TmbFormat {
             return ms.ToArray();
         }
 
+        public void SaveDialog() => // standalone: apart from the split view, for the page without tabs
+            FileBrowserManager.SaveFileDialog( "Select a Save Location", ".tmbtrack,.*", "ExportedTmbTrack", "tmbtrack", ( ok, res ) => {
+                if( ok ) System.IO.File.WriteAllBytes( res, ToBytes() );
+            } );
+
         private void DrawNewPopup() {
             using var _ = ImRaii.PushId( "NewEntry" );
 
@@ -215,7 +252,7 @@ namespace VfxEditor.TmbFormat {
             }
         }
 
-        private void ImportDialog() {
+        public void ImportDialog() {
             FileBrowserManager.OpenFileDialog( "Select a File", "TMB entry{.tmbentry},.*", ( ok, res ) => {
                 if( !ok ) return;
                 try {

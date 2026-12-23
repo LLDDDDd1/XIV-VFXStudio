@@ -28,9 +28,9 @@ namespace VfxEditor.Formats.SkpFormat {
         private bool NewVersion => Version > 1000;
         private readonly ParsedFlag<SkpFlags> Activated = new( "Activated" );
 
-        private readonly SklbLayers Animation = new( null );
-        private readonly SkpLookAt LookAt = new();
-        private readonly SkpSlope Slope = new();
+        public readonly SklbLayers Animation = new( null );
+        public readonly SkpLookAt LookAt = new();
+        public readonly SkpSlope Slope = new();
 
         public SkpFile( BinaryReader reader, bool verify ) : base() {
             reader.ReadInt32(); // Magic
@@ -42,12 +42,16 @@ namespace VfxEditor.Formats.SkpFormat {
             // [EOF] if [CCD] is activated, 0 otherwise
             // 0, no examples of this found yet
             // If NEW, offset of Slope if activated, 0 otherwise
-            reader.ReadBytes( NewVersion ? 20 : 16 );
+            reader.ReadBytes( 16 );
+            var slopeStart = NewVersion ? reader.ReadInt32() : 0;
 
             if( Activated.HasFlag( SkpFlags.Animation ) ) Animation.Read( reader );
             if( Activated.HasFlag( SkpFlags.Look_At ) ) LookAt.Read( reader );
             if( Activated.HasFlag( SkpFlags.Feet ) ) Dalamud.Error( "FootIK found, please report this" );
-            if( NewVersion && Activated.HasFlag( SkpFlags.Slope ) ) Slope.Read( reader );
+            if( NewVersion && Activated.HasFlag( SkpFlags.Slope ) ) {
+                if( slopeStart > 0 ) reader.BaseStream.Position = slopeStart; // standalone: it starts at a multiple of 4, not right after the rest
+                Slope.Read( reader );
+            }
 
             VerifyIgnore = [];
             var data = ToBytes(); // will populate VerifyIgnore
@@ -76,6 +80,7 @@ namespace VfxEditor.Formats.SkpFormat {
 
             var slopeOffset = 0;
             if( NewVersion && Activated.HasFlag( SkpFlags.Slope ) ) {
+                FileUtils.PadTo( writer, 4 ); // standalone
                 slopeOffset = ( int )writer.BaseStream.Position;
                 Slope.Write( writer );
             }
@@ -98,6 +103,8 @@ namespace VfxEditor.Formats.SkpFormat {
 
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
 
+            if( Standalone.Editor.Pages.New ) { Standalone.Editor.SkpPage.Draw( this ); return; } // standalone: one list with every part
+
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
 
@@ -105,6 +112,11 @@ namespace VfxEditor.Formats.SkpFormat {
             DrawLookAt();
             DrawSlope();
         }
+
+        // standalone: what is written into the file
+        public bool HasAnimation => Activated.HasFlag( SkpFlags.Animation );
+        public bool HasLookAt => Activated.HasFlag( SkpFlags.Look_At );
+        public bool HasSlope => NewVersion && Activated.HasFlag( SkpFlags.Slope );
 
         private void DrawAnimation() {
             if( !Activated.HasFlag( SkpFlags.Animation ) ) return;

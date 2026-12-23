@@ -16,13 +16,13 @@ namespace VfxEditor.Formats.ShpkFormat.Nodes {
         public readonly ParsedInt Unknown1 = new( "Unknown1" );
         public readonly ParsedInt Unknown2 = new( "Unknown2" );
 
-        private readonly List<ParsedSByte> PassIndexes = [];
+        public readonly List<ParsedSByte> PassIndexes = [];
         public readonly List<ShpkPass> Passes = [];
 
-        private readonly List<ShpkNodeKey> SystemKeys = [];
-        private readonly List<ShpkNodeKey> SceneKeys = [];
-        private readonly List<ShpkNodeKey> MaterialKeys = [];
-        private readonly List<ShpkNodeKey> SubViewKeys = [];
+        public readonly List<ShpkNodeKey> SystemKeys = [];
+        public readonly List<ShpkNodeKey> SceneKeys = [];
+        public readonly List<ShpkNodeKey> MaterialKeys = [];
+        public readonly List<ShpkNodeKey> SubViewKeys = [];
 
         private readonly CommandSplitView<ShpkPass> PassView;
 

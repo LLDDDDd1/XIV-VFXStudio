@@ -23,9 +23,9 @@ namespace VfxEditor.Parsing.Int {
         }
 
         protected override void DrawBody() {
-            var value = Value.ToArray();
+            var value = Standalone.Editor.Pages.New ? [Value.X, Value.Y, Value.Z] : Value.ToArray(); // standalone: only those that are saved
             if( ImGui.InputInt( UiText.Label( Name ), value ) ) {
-                Update( value );
+                Update( new Int4( value[0], value[1], value[2], Value.W ) );
             }
         }
     }

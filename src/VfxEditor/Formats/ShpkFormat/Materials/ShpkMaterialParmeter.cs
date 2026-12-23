@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using VfxEditor.Data.Command;
 using VfxEditor.Parsing;
 using VfxEditor.Parsing.Int;
 using VfxEditor.Ui.Interfaces;
@@ -26,6 +25,10 @@ namespace VfxEditor.Formats.ShpkFormat.Materials {
 
         public ShpkMaterialParmeter( ShpkFile file ) {
             File = file;
+            // standalone: a size keeps its default, so undoing a change of size gives the numbers back; a new one can be written
+            Size.Value = MaterialParameterSize.Float;
+            Size.OnChangeAction = UpdateDefaultValue;
+            UpdateDefaultValue();
         }
 
         public ShpkMaterialParmeter( ShpkFile file, BinaryReader reader ) : this( file ) {
@@ -44,8 +47,11 @@ namespace VfxEditor.Formats.ShpkFormat.Materials {
             _ => null
         };
 
+        private readonly System.Collections.Generic.Dictionary<MaterialParameterSize, ParsedBase> Defaults = [];
+
         private void UpdateDefaultValue() {
-            DefaultValue = Size.Value switch {
+            if( Defaults.TryGetValue( Size.Value, out var known ) ) { DefaultValue = known; return; }
+            DefaultValue = Defaults[Size.Value] = Size.Value switch {
                 MaterialParameterSize.Float => new ParsedFloat( "Default Value" ),
                 MaterialParameterSize.Vector2 => new ParsedFloat2( "Default Value" ),
                 MaterialParameterSize.Vector3 => new ParsedFloat3( "Default Value" ),
@@ -63,10 +69,7 @@ namespace VfxEditor.Formats.ShpkFormat.Materials {
         public void Draw() {
             Id.Draw();
             Offset.Draw();
-            using( var editing = new Edited() ) {
-                Size.Draw();
-                if( File.HasDefaultMaterialValues.Value && editing.IsEdited ) UpdateDefaultValue();
-            }
+            Size.Draw();
 
             if( File.HasDefaultMaterialValues.Value ) DefaultValue?.Draw();
         }

@@ -72,7 +72,7 @@ namespace VfxEditor.UldFormat.PartList {
         public string GetText( int idx ) {
             var currentTexture = CurrentTexture;
             var text = currentTexture != null ? currentTexture.GetText() : $"Texture {TextureId.Value}";
-            return $"Part {idx} ({text})";
+            return Standalone.Gui.T( $"部件 {idx}（{text}）¦Part {idx} ({text})" ); // standalone
         }
     }
 }

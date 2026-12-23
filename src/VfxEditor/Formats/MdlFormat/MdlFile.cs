@@ -315,7 +315,12 @@ namespace VfxEditor.Formats.MdlFormat {
                 if( tab ) LodView.Draw();
             }
 
-            if( ExtraLodEnabled ) {
+            if( flat && Standalone.Editor.MdlPage.HasOthers( this ) ) {
+                using var tab = ImRaii.TabItem( Standalone.Gui.T( "其他网格¦Other meshes" ) + "###OtherMeshes" );
+                if( tab ) Standalone.Editor.MdlPage.DrawOthers( this );
+            }
+
+            if( !flat && ExtraLodEnabled ) {
                 using var tab = ImRaii.TabItem( UiText.Label( "Extra LoD" ) );
                 if( tab ) ExtraLodView.Draw();
             }
@@ -325,9 +330,16 @@ namespace VfxEditor.Formats.MdlFormat {
             }
 
             using( var tab = ImRaii.TabItem( UiText.Label( "Bounding Boxes" ) ) ) {
-                if( tab ) DrawBoxes();
+                if( tab && flat ) Standalone.Editor.MdlPage.DrawBoxes( this );
+                else if( tab ) DrawBoxes();
             }
         }
+
+        // standalone: for the page that lists them all
+        public bool HasExtraLods => ExtraLodEnabled;
+        public (MdlBoundingBox Model, MdlBoundingBox Water, MdlBoundingBox Fog, MdlBoundingBox Unknown) Boxes => (ModelBoundingBox, WaterBoundingBox, VerticalFogBoundingBox, UnknownBoundingBox);
+        public List<MdlBoneBoundingBox> BoneBoxes => BoneBoundingBoxes;
+        public List<MdlBoundingBox> UnknownBoxes => UnknownBoundingBoxes;
 
         private void DrawParameters() {
             using var child = ImRaii.Child( "Child" );

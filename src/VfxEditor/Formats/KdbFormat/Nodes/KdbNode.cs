@@ -83,12 +83,23 @@ namespace VfxEditor.Formats.KdbFormat.Nodes {
 
         public void Draw( List<string> bones ) {
             NameHash.Draw();
+            if( Standalone.Editor.Pages.New ) { // standalone: one below the other, what nobody knows last
+                DrawBody( bones );
+                if( !Standalone.Gui.CollapsingHeader( "未知的值¦Unknown values" ) ) return;
+                Unknown1.Draw();
+                Unknown2.Draw();
+                DrawUnknown();
+                return;
+            }
             Unknown1.Draw();
             Unknown2.Draw();
             DrawBody( bones );
         }
 
         protected abstract void DrawBody( List<string> bones );
+
+        /// <summary>standalone: the values DrawBody left out of the Properties page.</summary>
+        protected virtual void DrawUnknown() { }
 
         private static KdbSlot FindSlot( List<KdbSlot> slots, ConnectionType type ) => slots.FirstOrDefault( x => x.Type == type, null );
 

@@ -156,7 +156,12 @@ namespace VfxEditor.UldFormat {
             writer.BaseStream.Position = finalPos;
         }
 
+        /// <summary>standalone: the headers of the lists, in the order they are written, for their unknown values.</summary>
+        public UldListHeader[] Headers => [TextureList, PartList, ComponentList, TimelineList, WidgetList];
+        public char TextureVersion => TextureList.Version[3]; // standalone
+
         public override void Draw() {
+            if( Standalone.Editor.Pages.New ) { Standalone.Editor.UldPage.Draw( this ); return; } // standalone: one list with everything in it
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
 

@@ -91,6 +91,16 @@ namespace VfxEditor.PapFormat {
         public short GetPapType() => ( short )Type.Value;
 
         public void Draw() {
+            DrawSettings();
+
+            using var tabBar = ImRaii.TabBar( "AnimationTabs" );
+            if( !tabBar ) return;
+
+            DrawMotion(); // standalone: first, with preview and skills; no DrawHavok, it edits the game runtime's objects
+            DrawTmb();
+        }
+
+        public void DrawSettings() { // standalone: apart from the tabs, for the page without them
             SheetData.InitMotionTimelines();
             if( !string.IsNullOrEmpty( Name.Value ) && SheetData.MotionTimelines.TryGetValue( Name.Value, out var motionData ) ) {
                 UiUtils.DrawIntText( "Blend Group:", motionData.Group );
@@ -118,14 +128,8 @@ namespace VfxEditor.PapFormat {
             Face.Draw();
 
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 2 );
-            ImGui.TextDisabled( UiText.Text( $"This animation has Havok index: {HavokIndex}" ) );
+            ImGui.TextDisabled( Standalone.Gui.T( $"这个动作的 Havok 序号：{HavokIndex}¦This animation has Havok index: {HavokIndex}" ) /* standalone */ );
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 2 );
-
-            using var tabBar = ImRaii.TabBar( "AnimationTabs" );
-            if( !tabBar ) return;
-
-            DrawMotion(); // standalone: first, with preview and skills; no DrawHavok, it edits the game runtime's objects
-            DrawTmb();
         }
 
         private void DrawTmb() {
@@ -133,7 +137,14 @@ namespace VfxEditor.PapFormat {
             if( !tabItem ) return;
 
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 2 );
+            DrawTmbButtons();
+            ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
 
+            using var _ = ImRaii.PushId( "Tmb" );
+            Tmb.Draw();
+        }
+
+        public void DrawTmbButtons() { // standalone: apart from the tab
             using( var style = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, new Vector2( 4, 4 ) ) ) {
                 if( ImGui.Button( UiText.Label( "Export" ) ) ) UiUtils.WriteBytesDialog( ".tmb", Tmb.ToBytes(), "tmb", "ExportedTmb" );
 
@@ -147,11 +158,6 @@ namespace VfxEditor.PapFormat {
                     } );
                 }
             }
-
-            ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
-
-            using var _ = ImRaii.PushId( "Tmb" );
-            Tmb.Draw();
         }
 
         private void DrawMotion() {

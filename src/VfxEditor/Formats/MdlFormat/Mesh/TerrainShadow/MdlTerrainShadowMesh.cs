@@ -65,6 +65,10 @@ namespace VfxEditor.Formats.MdlFormat.Mesh.TerrainShadow {
             return [.. data];
         }
 
+        // standalone: for the page that lists them all
+        public IReadOnlyList<MdlTerrainShadowSubmesh> Pieces => Submeshes;
+        public int Vertices => VertexCount;
+
         public override void Draw() {
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;

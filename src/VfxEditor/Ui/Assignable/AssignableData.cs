@@ -29,6 +29,7 @@ namespace VfxEditor.Ui.Assignable {
 
                 using var disabled = ImRaii.Disabled( !Assigned );
                 ImGui.SameLine();
+                if( Standalone.Editor.Pages.New ) ImGui.SetNextItemOpen( true, ImGuiCond.Once ); // standalone
                 open = ImGui.CollapsingHeader( UiText.Label( Name ) );
             }
 
@@ -48,6 +49,6 @@ namespace VfxEditor.Ui.Assignable {
             }
         }
 
-        public T GetValue() => Data;
+        public T GetValue() => Assigned ? Data : null; // standalone: switched off (or on and undone) it is not written
     }
 }

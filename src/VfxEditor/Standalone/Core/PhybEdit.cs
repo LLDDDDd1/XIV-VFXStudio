@@ -8,8 +8,10 @@ using VfxEditor.Parsing;
 using VfxEditor.PhybFormat;
 using VfxEditor.PhybFormat.Collision;
 using VfxEditor.PhybFormat.Collision.Capsule;
+using VfxEditor.PhybFormat.Collision.Ellipsoid;
 using VfxEditor.PhybFormat.Collision.NormalPlane;
 using VfxEditor.PhybFormat.Collision.Sphere;
+using VfxEditor.PhybFormat.Collision.ThreePointPlane;
 using VfxEditor.PhybFormat.Simulator;
 using VfxEditor.PhybFormat.Simulator.Chain;
 using VfxEditor.PhybFormat.Simulator.CollisionData;
@@ -30,9 +32,21 @@ namespace VfxEditor.Standalone.Core {
 
         public bool Run( Action edit ) {
             var before = file.Command.CanUndo;
-            file.Command.ExecuteAutomation( edit );
+            Edit( file, edit );
             return before || file.Command.CanUndo;
         }
+
+        /// <summary>
+        /// One undo step. The file's head says whether there are collision shapes (1) and simulators (2), and all of the game's empty
+        /// files say none: what is put into such a file would not be saved, or not be used, unless this is set right too.
+        /// </summary>
+        public static void Edit( PhybFile file, Action edit ) => file.Command.ExecuteAutomation( () => {
+            edit();
+            var holds = ( file.Collision.IsEmpty ? 0u : 1u ) | ( file.Simulation.Simulators.Count > 0 ? 2u : 0u );
+            if( holds == 0 && file.Extended != null ) return; // nothing after the head is written for 0
+            Set( file.DataType, holds );
+            if( holds != 0 && file.Version.Value == 0 ) Set( file.Version, 0x01000001 );
+        } );
 
         private static void Do( ICommand command ) => CommandManager.Add( command );
         public static void Set<T>( ParsedSimpleBase<T> value, T next ) { if( !Equals( value.Value, next ) ) Do( new ParsedSimpleCommand<T>( value, next ) ); }
@@ -145,9 +159,9 @@ namespace VfxEditor.Standalone.Core {
 
         // ===== Collision =====
 
-        public static string NameOf( object part ) => part switch { PhybCapsule c => c.Name.Value, PhybSphere s => s.Name.Value, PhybNormalPlane p => p.Name.Value, PhybChain c => c.Nodes.FirstOrDefault()?.BoneName.Value ?? "", _ => "" };
+        public static string NameOf( object part ) => part switch { PhybCapsule c => c.Name.Value, PhybSphere s => s.Name.Value, PhybNormalPlane p => p.Name.Value, PhybEllipsoid e => e.Name.Value, PhybThreePointPlane t => t.Name.Value, PhybChain c => c.Nodes.FirstOrDefault()?.BoneName.Value ?? "", _ => "" };
 
-        private static IEnumerable<string> Names( PhybCollision c ) => c.Capsules.Select( x => x.Name.Value ).Concat( c.Spheres.Select( x => x.Name.Value ) ).Concat( c.NormalPlanes.Select( x => x.Name.Value ) ).Concat( c.Ellipsoids.Select( x => x.Name.Value ) ).Concat( c.ThreePointPlanes.Select( x => x.Name.Value ) );
+        public static IEnumerable<string> Names( PhybCollision c ) => c.Capsules.Select( x => x.Name.Value ).Concat( c.Spheres.Select( x => x.Name.Value ) ).Concat( c.NormalPlanes.Select( x => x.Name.Value ) ).Concat( c.Ellipsoids.Select( x => x.Name.Value ) ).Concat( c.ThreePointPlanes.Select( x => x.Name.Value ) );
 
         /// <summary>Collision shapes chains can be kept off: this file's, then those of the files loaded with it.</summary>
         public IEnumerable<string> Shapes => Names( file.Collision ).Concat( others.SelectMany( f => Names( f.Collision ) ) ).Distinct();
@@ -238,7 +252,7 @@ namespace VfxEditor.Standalone.Core {
                 var entry = new PhybCollisionData( file, chain.Simulator );
                 entry.CollisionName.Value = name;
                 entry.Type.Value = CollisionType.Outside;
-                SetList( list, list.Append( entry ) );
+                Change( chain.Simulator, list, list.Append( entry ) );
                 at = list.Count - 1;
             }
             var shape = PhysicsSway.ShapeOf( skeleton, others.Prepend( file ), name, false, Rest );
@@ -257,32 +271,75 @@ namespace VfxEditor.Standalone.Core {
         public void Delete( object part ) => Run( () => {
             if( part is PhybChain chain ) {
                 var simulator = chain.Simulator;
-                var at = simulator.Chains.IndexOf( chain );
-                SetList( simulator.Chains, simulator.Chains.Where( c => c != chain ) );
-                // What joins chains counts them.
-                SetList( simulator.Connectors, simulator.Connectors.Where( c => c.ChainId1.Value != at && c.ChainId2.Value != at ) );
-                SetList( simulator.Springs, simulator.Springs.Where( c => c.ChainId1.Value != at && c.ChainId2.Value != at ) );
-                SetList( simulator.Attracts, simulator.Attracts.Where( c => c.ChainId.Value != at ) );
-                SetList( simulator.Pins, simulator.Pins.Where( c => c.ChainId.Value != at ) );
-                SetList( simulator.PostAlignments, simulator.PostAlignments.Where( c => c.ChainId.Value != at ) );
-                foreach( var id in simulator.Connectors.SelectMany( c => new[] { c.ChainId1, c.ChainId2 } ).Concat( simulator.Springs.SelectMany( c => new[] { c.ChainId1, c.ChainId2 } ) ).Concat( simulator.Attracts.Select( c => c.ChainId ) )
-                    .Concat( simulator.Pins.Select( c => c.ChainId ) ).Concat( simulator.PostAlignments.Select( c => c.ChainId ) ).Where( i => i.Value > at ) ) Set( id, id.Value - 1 );
+                Change( simulator, simulator.Chains, simulator.Chains.Where( c => c != chain ) );
                 if( simulator.Chains.Count == 0 ) SetList( file.Simulation.Simulators, file.Simulation.Simulators.Where( s => s != simulator ) );
-                return;
             }
-            var name = NameOf( part );
-            if( part is PhybCapsule capsule ) SetList( file.Collision.Capsules, file.Collision.Capsules.Where( c => c != capsule ) );
-            else if( part is PhybSphere sphere ) SetList( file.Collision.Spheres, file.Collision.Spheres.Where( c => c != sphere ) );
-            else if( part is PhybNormalPlane plane ) SetList( file.Collision.NormalPlanes, file.Collision.NormalPlanes.Where( c => c != plane ) );
+            else if( part is PhybCapsule capsule ) Remove( file, file.Collision.Capsules, capsule );
+            else if( part is PhybSphere sphere ) Remove( file, file.Collision.Spheres, sphere );
+            else if( part is PhybNormalPlane plane ) Remove( file, file.Collision.NormalPlanes, plane );
+        } );
+
+        /// <summary>Takes a collision shape away, and what names it unless another shape has the name. Inside ExecuteAutomation.</summary>
+        public static void Remove<T>( PhybFile file, List<T> shapes, T shape ) where T : class {
+            var name = NameOf( shape );
+            SetList( shapes, shapes.Where( s => s != shape ) );
+            if( Names( file.Collision ).Contains( name ) ) return;
             foreach( var simulator in file.Simulation.Simulators ) {
                 var at = simulator.CollisionObjects.FindIndex( c => c.CollisionName.Value == name );
-                if( at < 0 ) continue;
-                SetList( simulator.CollisionObjects, simulator.CollisionObjects.Where( ( _, i ) => i != at ) );
-                // The flags count in that list.
-                foreach( var flag in simulator.Chains.SelectMany( c => c.Nodes ).SelectMany( n => new[] { n.CollisionFlag, n.ContinuousCollisionFlag } ).Concat( simulator.Connectors.SelectMany( c => new[] { c.CollisionFlag, c.ContinuousCollisionFlag } ) ) )
-                    Set( flag, flag.Value & ( 1u << at ) - 1 | ( at >= 31 ? 0 : flag.Value >> at + 1 << at ) );
+                if( at >= 0 ) Change( simulator, simulator.CollisionObjects, simulator.CollisionObjects.Where( ( _, i ) => i != at ) );
             }
-        } );
+        }
+
+        /// <summary>The shapes that the bits of a node's or connector's collision flags stand for: the simulator's, then the chain's own or those for connectors.</summary>
+        public static List<PhybCollisionData> Touchable( PhybSimulator simulator, List<PhybCollisionData> own ) => [.. simulator.CollisionObjects, .. own];
+
+        /// <summary>
+        /// Puts other parts, or the same in another order, into a list of a simulator. Links and flags are numbers of places in these
+        /// lists: they go on meaning the same parts, and a link to a part that is gone goes too. Inside ExecuteAutomation.
+        /// </summary>
+        public static void Change<T>( PhybSimulator simulator, List<T> list, IEnumerable<T> next ) {
+            var links = new List<(object Link, ParsedShort Chain, ParsedShort Node, PhybChain From, PhybNode At)>();
+            void Link( object link, ParsedShort chain, ParsedShort node ) {
+                if( simulator.Chains.ElementAtOrDefault( chain.Value ) is { } from ) links.Add( (link, chain, node, from, from.Nodes.ElementAtOrDefault( node.Value )) );
+            }
+            foreach( var x in simulator.Connectors ) { Link( x, x.ChainId1, x.NodeId1 ); Link( x, x.ChainId2, x.NodeId2 ); }
+            foreach( var x in simulator.Springs ) { Link( x, x.ChainId1, x.NodeId1 ); Link( x, x.ChainId2, x.NodeId2 ); }
+            foreach( var x in simulator.Attracts ) Link( x, x.ChainId, x.NodeId );
+            foreach( var x in simulator.Pins ) Link( x, x.ChainId, x.NodeId );
+            foreach( var x in simulator.PostAlignments ) Link( x, x.ChainId, x.NodeId );
+            var flags = simulator.Chains.SelectMany( c => c.Nodes.Select( n => (n.CollisionFlag, n.ContinuousCollisionFlag, c.Collisions) ) )
+                .Concat( simulator.Connectors.Select( c => (c.CollisionFlag, c.ContinuousCollisionFlag, simulator.CollisionConnections) ) )
+                .Select( f => (Flags: new[] { f.CollisionFlag, f.ContinuousCollisionFlag }, Own: f.Item3, Before: Touchable( simulator, f.Item3 )) ).ToList();
+
+            SetList( list, next );
+
+            var gone = new HashSet<object>();
+            foreach( var (link, chain, node, from, at) in links ) {
+                var (c, n) = (simulator.Chains.IndexOf( from ), at == null ? node.Value : from.Nodes.IndexOf( at ));
+                if( c < 0 || at != null && n < 0 ) { gone.Add( link ); continue; }
+                Set( chain, c );
+                Set( node, n );
+            }
+            void Drop<L>( List<L> all ) { if( all.Exists( x => gone.Contains( x ) ) ) SetList( all, all.Where( x => !gone.Contains( x ) ) ); }
+            Drop( simulator.Connectors );
+            Drop( simulator.Springs );
+            Drop( simulator.Attracts );
+            Drop( simulator.Pins );
+            Drop( simulator.PostAlignments );
+            foreach( var (both, own, before) in flags ) {
+                var after = Touchable( simulator, own );
+                if( after.SequenceEqual( before ) ) continue;
+                foreach( var flag in both ) {
+                    var value = 0u;
+                    for( var i = 0; i < 32; i++ ) {
+                        if( ( flag.Value & 1u << i ) == 0 ) continue;
+                        var to = i < before.Count ? after.IndexOf( before[i] ) : i - before.Count + after.Count; // one that stands for nothing goes on doing so
+                        if( to is >= 0 and < 32 ) value |= 1u << to;
+                    }
+                    Set( flag, value );
+                }
+            }
+        }
 
         private static string Opposite( string name ) => Regex.Replace( name, "_([lr])(?=$|_)", m => m.Groups[1].Value == "l" ? "_r" : "_l" );
         private static readonly Vector3 Flip = new( -1, 1, 1 );

@@ -55,7 +55,27 @@ namespace VfxEditor.Formats.KdbFormat.Nodes.Types.Source {
             LinkHash.Guess( boneList );
         }
 
+        protected override void DrawUnknown() {
+            Unknown3.Draw();
+            Unknown4.Draw();
+            Unknown5.Draw();
+        }
+
         protected override void DrawBody( List<string> bones ) {
+            if( Standalone.Editor.Pages.New ) { // standalone
+                ImGui.SeparatorText( UiText.Label( "Bones" ) );
+                BoneTable.DrawFit();
+                ImGui.SeparatorText( UiText.Label( "Parameters" ) );
+                SourceQuat.Draw();
+                TargetQuat.Draw();
+                Aim.Draw();
+                Up.Draw();
+                Link.Draw();
+                using var off = ImRaii.Disabled( Link.Value == LinkType.None );
+                LinkHash.Draw();
+                return;
+            }
+
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
 

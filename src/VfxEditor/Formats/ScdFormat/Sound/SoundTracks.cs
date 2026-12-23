@@ -31,7 +31,8 @@ namespace VfxEditor.ScdFormat {
         }
 
         public void Draw() {
-            EntryTable.Draw();
+            if( Standalone.Editor.Pages.New ) EntryTable.DrawFit(); // standalone
+            else EntryTable.Draw();
         }
     }
 

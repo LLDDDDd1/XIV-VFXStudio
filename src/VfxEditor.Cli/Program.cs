@@ -392,6 +392,10 @@ switch( command ) {
         Console.WriteLine( $"update: {rising.Length * rising.Length} version pairs, 5 installs, {wrongUpdate} problems" );
         return wrongUpdate == 0 ? 0 : 1;
     }
+    case "flat-check": {
+        // vfx flat-check [phyb tmb shpk uld small]: the pages without tabs show every part of the game's files, and what is done there can be undone
+        return VfxEditor.Standalone.Checks.FlatCheck.Run( rest, Console.WriteLine ) == 0 ? 0 : 1;
+    }
     case "copy-check": {
         // vfx copy-check <list> [--every N]: nodes of the game's effects copied into the next effect of the list, as the clipboard has them. The first
         // effect stays as it was, all that was in the second stays as it was, what is pasted is what was copied (looked at all the way down, wherever

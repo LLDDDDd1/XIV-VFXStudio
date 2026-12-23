@@ -85,6 +85,11 @@ namespace VfxEditor.ScdFormat {
             if( !tabBar ) return;
 
             DrawAudio();
+            if( Standalone.Editor.Pages.New ) { // standalone: sounds, tracks and attributes in one list
+                using var tab = ImRaii.TabItem( UiText.Label( "Sounds" ), Standalone.Reveal.Tab( Standalone.Reveal.Target is ScdSoundEntry picked && Sounds.Contains( picked ) ) );
+                if( tab ) Standalone.Editor.ScdPage.Draw( this );
+                return;
+            }
             DrawSounds();
             DrawTracks();
             DrawAttributes();

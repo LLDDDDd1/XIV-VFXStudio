@@ -141,10 +141,11 @@ namespace VfxEditor.Utils {
             if( hovered || ImGui.IsItemHovered() ) {
                 ImGui.BeginTooltip();
                 // standalone: often called with the icon font still pushed, which has no Chinese (the text came out as "??")
-                using var font = ImRaii.PushFont( UiBuilder.DefaultFont );
-                ImGui.PushTextWrapPos( ImGui.GetFontSize() * 35.0f );
-                ImGui.TextUnformatted( UiText.Text( text ) );
-                ImGui.PopTextWrapPos();
+                using( var font = ImRaii.PushFont( UiBuilder.DefaultFont ) ) { // given back before the tooltip ends, or ImGui reports an error
+                    ImGui.PushTextWrapPos( ImGui.GetFontSize() * 35.0f );
+                    ImGui.TextUnformatted( UiText.Text( text ) );
+                    ImGui.PopTextWrapPos();
+                }
                 ImGui.EndTooltip();
             }
         }

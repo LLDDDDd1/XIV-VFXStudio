@@ -79,6 +79,10 @@ namespace VfxEditor.Formats.MdlFormat.Lod {
             CrestChangeMeshView = new( "Crest Change Mesh", CrestChangeMeshes );
         }
 
+        // standalone: for the page that lists them all
+        public (string Name, IReadOnlyList<Mesh.Base.MdlMeshData> Meshes)[] Others => [
+            ("Light Shafts", LightShaftMeshes), ("Glass", GlassMeshes), ("Material Change", MaterialChangeMeshes), ("Crest Change", CrestChangeMeshes)];
+
         public void Draw() {
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
@@ -140,7 +144,7 @@ namespace VfxEditor.Formats.MdlFormat.Lod {
             foreach( var mesh in GlassMeshes ) mesh.PopulateWrite( data, lod );
             foreach( var mesh in MaterialChangeMeshes ) mesh.PopulateWrite( data, lod );
             foreach( var mesh in CrestChangeMeshes ) mesh.PopulateWrite( data, lod );
-            foreach( var mesh in LightShaftMeshes ) mesh.PopulateWrite( data, lod );
+            // standalone: the light shafts were here a second time, and were written twice
         }
 
         public void Write( BinaryWriter writer, MdlWriteData data ) {

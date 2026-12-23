@@ -22,7 +22,18 @@ namespace VfxEditor.Formats.KdbFormat.Nodes.Types.TargetConstraint {
             Unknown3.Write( writer );
         }
 
+        protected override void DrawUnknown() {
+            Unknown3.Draw();
+        }
+
         protected override void DrawBody( List<string> bones ) {
+            if( Standalone.Editor.Pages.New ) { // standalone
+                Bone.Draw();
+                ImGui.SeparatorText( UiText.Label( "Bones" ) );
+                BoneTable.DrawFit();
+                return;
+            }
+
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
 

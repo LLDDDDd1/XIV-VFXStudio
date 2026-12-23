@@ -15,7 +15,7 @@ namespace VfxEditor.TmbFormat.Tmfcs {
 
         protected override void DrawControls() => DrawNewDeleteControls( OnNew, OnDelete );
 
-        private void OnNew() {
+        public void OnNew() {
             var newTmfc = new Tmfc( File );
             var commands = new List<ICommand> {
                 new ListAddCommand<Tmfc>( Items, newTmfc ),
@@ -24,18 +24,20 @@ namespace VfxEditor.TmbFormat.Tmfcs {
             CommandManager.Add( new CompoundCommand( commands, File.RefreshIds ) );
         }
 
-        private void OnDelete( Tmfc item ) {
+        public void OnDelete( Tmfc item ) {
             Plugin.AddModal( new TextModal(
                 "Delete F-Curve",
                 "Are you sure you want to delete this item? This change is potentially detectable, so make sure you know what you're doing.",
-                () => {
-                    var commands = new List<ICommand> {
-                        new ListRemoveCommand<Tmfc>( Items, item ),
-                        new ListRemoveCommand<TmbEntry>( File.AllEntries, item )
-                    };
-                    CommandManager.Add( new CompoundCommand( commands, File.RefreshIds ) );
-                }
+                () => Delete( item )
             ) );
+        }
+
+        public void Delete( Tmfc item ) { // standalone: apart from the question
+            var commands = new List<ICommand> {
+                new ListRemoveCommand<Tmfc>( Items, item ),
+                new ListRemoveCommand<TmbEntry>( File.AllEntries, item )
+            };
+            CommandManager.Add( new CompoundCommand( commands, File.RefreshIds ) );
         }
 
         protected override void DrawSelected() => Selected.DrawBody();

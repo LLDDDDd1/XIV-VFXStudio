@@ -112,6 +112,9 @@ namespace VfxEditor.Standalone.Editor {
 
         private static string Shown( uint id ) => Names.TryGetValue( id, out var c ) ? Gui.T( c.Shown ) : Gui.T( $"未知 0x{id:X8}¦Unknown 0x{id:X8}" );
 
+        /// <summary>What a constant is for and its name in the shader's source, or null.</summary>
+        public static Constant? Known( uint id ) => Names.TryGetValue( id, out var c ) ? c : null;
+
         // ===== The page =====
 
         private static string Words = "";

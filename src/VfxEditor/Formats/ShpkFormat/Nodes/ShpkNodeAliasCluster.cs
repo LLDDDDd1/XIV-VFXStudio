@@ -10,11 +10,11 @@ using VfxEditor.Ui.Interfaces;
 
 namespace VfxEditor.Formats.ShpkFormat.Nodes {
     public class ShpkNodeAliasCluster : IUiItem {
-        private readonly ParsedUIntHex SubView2 = new( "Sub View 2" );
-        private readonly ParsedUIntHex SubView1 = new( "Sub View 1" );
-        private readonly ParsedUIntHex Unk141E = new( "Unknown" );
+        public readonly ParsedUIntHex SubView2 = new( "Sub View 2" );
+        public readonly ParsedUIntHex SubView1 = new( "Sub View 1" );
+        public readonly ParsedUIntHex Unk141E = new( "Unknown" );
 
-        private readonly List<ShpkNodeAliasSubCluster> SubClusters = [];
+        public readonly List<ShpkNodeAliasSubCluster> SubClusters = [];
         private readonly CommandSplitView<ShpkNodeAliasSubCluster> ClusterView;
 
         public ShpkNodeAliasCluster() {

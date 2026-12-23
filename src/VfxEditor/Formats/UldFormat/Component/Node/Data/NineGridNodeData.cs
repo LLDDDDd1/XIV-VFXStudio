@@ -74,6 +74,7 @@ namespace VfxEditor.UldFormat.Component.Node.Data {
                 var height = size.Y;
 
                 part.DrawImage( false );
+                if( Standalone.Editor.Pages.New && width > 0 && part.GetTexture( out _ ) != null ) mult = ImGui.GetItemRectSize().X / width; // standalone: it may have been made smaller to fit
                 var drawList = ImGui.GetWindowDrawList();
                 var color = ImGui.ColorConvertFloat4ToU32( new( 1f, 0f, 0f, 1f ) );
 

@@ -141,6 +141,7 @@ namespace VfxEditor.PapFormat {
 
         public override void Draw() {
             using var _ = ImRaii.PushId( "Main" );
+            if( Standalone.Editor.Pages.New ) { Standalone.Editor.PapPage.Draw( this ); return; } // standalone: one list with everything in it
 
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
@@ -152,7 +153,10 @@ namespace VfxEditor.PapFormat {
         private void DrawParameters() {
             using var tabItem = ImRaii.TabItem( UiText.Label( "Parameters" ) );
             if( !tabItem ) return;
+            DrawSettings();
+        }
 
+        public void DrawSettings() { // standalone: apart from the tab, for the page without tabs
             ModelId.Draw();
             ModelType.Draw();
             Variant.Draw();

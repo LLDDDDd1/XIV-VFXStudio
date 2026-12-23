@@ -17,9 +17,14 @@ namespace VfxEditor.Formats.MdlFormat.Mesh.TerrainShadow {
             Unknown2.Read( reader );
         }
 
-        public override void Draw() {
+        /// <summary>standalone</summary>
+        public void DrawSettings() {
             Unknown1.Draw();
             Unknown2.Draw();
+        }
+
+        public override void Draw() {
+            DrawSettings();
             DrawPreview();
         }
 

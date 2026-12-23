@@ -15,6 +15,9 @@ namespace VfxEditor.Ui.Components.SplitViews {
             OnChangeAction = onChangeAction;
         }
 
+        /// <summary>standalone: a new item, not yet added.</summary>
+        public T Make() => NewAction.Invoke();
+
         protected virtual void OnNew() => CommandManager.Add( new ListAddCommand<T>( Items, NewAction.Invoke(), OnChangeAction ) );
 
         protected virtual void OnDelete( T item ) => CommandManager.Add( new ListRemoveCommand<T>( Items, item, OnChangeAction ) );

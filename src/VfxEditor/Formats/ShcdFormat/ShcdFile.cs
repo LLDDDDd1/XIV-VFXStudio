@@ -59,6 +59,7 @@ namespace VfxEditor.Formats.ShcdFormat {
             ImGui.TextWrapped( Standalone.Gui.T( "着色器的改动只在游戏里生效（通过 Penumbra），预览看不出变化。代码页显示的是汇编指令，不是 HLSL 源码。¦Shader changes only show in the game (through Penumbra), not in the preview. The code shows assembly, not HLSL source." ) );
 
             Stage.Draw();
+            if( Standalone.Editor.Pages.New ) { Standalone.Editor.ShpkPage.Draw( this ); return; } // standalone: no tabs
             Shader.Draw();
         }
     }

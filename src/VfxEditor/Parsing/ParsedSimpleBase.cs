@@ -6,7 +6,7 @@ namespace VfxEditor.Parsing {
     public abstract class ParsedSimpleBase<T> : ParsedBase {
         public readonly string Name;
 
-        protected bool InTable => Name.StartsWith( "##" );
+        protected bool InTable => Name.StartsWith( "##" ) || Standalone.Editor.Pages.InCell; // standalone: or in a table of the new pages
 
         public T Value = default;
         public Action OnChangeAction;

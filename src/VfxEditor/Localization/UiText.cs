@@ -11,6 +11,7 @@ namespace VfxEditor.Localization {
         private static readonly ConcurrentDictionary<string, string> Cache = new(StringComparer.Ordinal);
         private static readonly Regex Tokens = new(@"[A-Za-z]+", RegexOptions.Compiled);
         private static readonly Regex CamelWords = new(@"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", RegexOptions.Compiled);
+        private static readonly Regex Names = new(@"^\S+\.[a-z0-9]{3,4}$|^g_\w+$", RegexOptions.Compiled); // standalone: a file, or a name in a shader
         private static readonly Regex Chinese = new(@"[\u3400-\u9fff]", RegexOptions.Compiled);
 
         public static string Text(string english) {
@@ -24,7 +25,7 @@ namespace VfxEditor.Localization {
             else if(Phrases.TryGetValue(trimmed, out var phrase)) translated = phrase;
             else {
                 // Keep file paths, URIs, hexadecimal values and arbitrary asset names intact.
-                if(trimmed.Contains('/') || trimmed.Contains('\\') || trimmed.Contains("##", StringComparison.Ordinal) || trimmed.Length > 100) return english;
+                if(trimmed.Contains('/') || trimmed.Contains('\\') || trimmed.Contains("##", StringComparison.Ordinal) || trimmed.Length > 100 || Names.IsMatch(trimmed)) return english;
                 var replaced = false;
                 translated = Tokens.Replace(trimmed, match => {
                     if(Words.TryGetValue(match.Value, out var word)) { replaced = true; return word; }

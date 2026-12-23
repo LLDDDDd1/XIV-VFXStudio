@@ -14,6 +14,7 @@ using VfxEditor.Formats.MtrlFormat.Texture;
 using VfxEditor.Formats.ShpkFormat;
 using VfxEditor.Parsing;
 using VfxEditor.Parsing.Int;
+using VfxEditor.Ui.Components;
 using VfxEditor.Ui.Components.SplitViews;
 using VfxEditor.Utils;
 using VfxEditor.DirectX.Model;
@@ -76,6 +77,8 @@ namespace VfxEditor.Formats.MtrlFormat {
         private readonly CommandSplitView<MtrlKey> KeyView;
         private readonly CommandSplitView<MtrlMaterialParameter> MaterialParameterView;
         private readonly CommandSplitView<MtrlSampler> SamplerView;
+        private readonly CollapsingHeaders<MtrlKey> KeyCards; // standalone
+        private readonly CollapsingHeaders<MtrlSampler> SamplerCards;
 
         public ShpkFile ShaderFile { get; private set; }
         public ShpkFileState ShaderFileState { get; private set; } = ShpkFileState.Unloaded;
@@ -166,6 +169,8 @@ namespace VfxEditor.Formats.MtrlFormat {
             KeyView = new( "Key", Keys, false, ( item, idx ) => item.GetText( idx ), () => new() );
             MaterialParameterView = new( "Constant", MaterialParameters, false, null, () => new( this ) );
             SamplerView = new( "Sampler", Samplers, false, ( item, idx ) => item.GetText( idx ), () => new( this ) );
+            KeyCards = new( "Key", Keys, ( item, idx ) => item.GetText( idx ), () => new() );
+            SamplerCards = new( "Sampler", Samplers, ( item, idx ) => item.GetText( idx ), () => new( this ) );
 
             if( verify ) Verified = FileUtils.Verify( reader, ToBytes() );
         }
@@ -326,6 +331,14 @@ namespace VfxEditor.Formats.MtrlFormat {
 
             ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
 
+            if( Standalone.Editor.Pages.New ) { // standalone: one below the other; the constants are on the material's page
+                ImGui.SeparatorText( UiText.Label( "Shader Keys" ) );
+                using( var keys = ImRaii.PushId( "Keys" ) ) KeyCards.Draw();
+                ImGui.SeparatorText( UiText.Label( "Samplers" ) );
+                using( var samplers = ImRaii.PushId( "Samplers" ) ) SamplerCards.Draw();
+                return;
+            }
+
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
 
@@ -333,7 +346,7 @@ namespace VfxEditor.Formats.MtrlFormat {
                 if( tab ) KeyView.Draw();
             }
 
-            if( !Standalone.Editor.Pages.New ) using( var tab = ImRaii.TabItem( UiText.Label( "Material Parameters" ) ) ) {
+            using( var tab = ImRaii.TabItem( UiText.Label( "Material Parameters" ) ) ) {
                 if( tab ) MaterialParameterView.Draw();
             }
 

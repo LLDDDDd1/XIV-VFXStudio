@@ -48,6 +48,10 @@ namespace VfxEditor.TmbFormat.Entries {
             Unk2
         ];
 
+        public override IEnumerable<ParsedBase> Settings => [Path, Flags, Duration, AnimationStart, AnimationEnd, Unk1, Unk2]; // standalone
+
+        public override bool Unused( ParsedBase setting ) => ( setting == Duration || setting == AnimationStart || setting == AnimationEnd ) && !Flags.HasFlag( AnimationFlags.Time_Control_Enabled ); // standalone
+
         public override void DrawBody() {
             DrawHeader();
 

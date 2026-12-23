@@ -8,6 +8,7 @@ using Hexa.NET.ImGui;
 using VfxEditor.FileManager;
 using VfxEditor.FileManager.Interfaces;
 using VfxEditor.Select;
+using VfxEditor.Automation;
 using VfxEditor.Standalone.Core;
 
 namespace VfxEditor.App;
@@ -206,6 +207,7 @@ internal sealed unsafe class HostUi {
         foreach( var m in Managers() ) m.IsOpen = false;
         if( Plugin.TextureManager != null ) Plugin.TextureManager.IsOpen = false;
         if( Outliner != null ) Outliner.IsOpen = false;
+        if( Side != null ) Side.IsOpen = false;
         if( Pack != null ) Pack.IsOpen = false;
         if( Slot != null ) Slot.IsOpen = false;
         if( Graph != null ) Graph.IsOpen = false;
@@ -229,7 +231,7 @@ internal sealed unsafe class HostUi {
         PapInFront = mode == 1;
         switch( mode ) {
             case 0: // 特效 VFX: Left=Outliner, Center=Preview, Right=AVFX+TEX, Bottom(full)=Timeline+Presets
-                ( Outliner ??= new( Preview.Selection ) { Instead = Preview.PhysicsPanel, OpenGame = () => OpenGameDialog = true, NewEffect = NewEffect } ).IsOpen = true;
+                ( Outliner ??= new( Preview.Selection ) { Instead = Preview.PhysicsPanel, OpenGame = () => OpenGameDialog = true, NewEffect = NewEffect, Beside = OpenBeside } ).IsOpen = true;
                 ShowPresets( true );
                 ShowTimeline( true );
                 Parked = (false, true, false, true, false);
@@ -366,12 +368,13 @@ internal sealed unsafe class HostUi {
         FrameProfile.Time( "Editors (right)", Plugin.Draw );
         if( Preview != null ) {
             Safely.Draw( "Preview", () => {
+                StandIn();
                 FrameProfile.Time( "  preview: simulate", () => Preview.Update( ImGui.GetIO().DeltaTime ) );
                 FrameProfile.Time( "  preview: draw", Preview.Draw );
             } );
         }
         foreach( var (name, draw) in new (string, Action?)[] { ("Mods", Mods == null ? null : Mods.Draw), ("ModelSwap", Swapping == null ? null : Swapping.Draw), ("Export", Exports == null ? null : Exports.Draw), ("Pack", Pack == null ? null : Pack.Draw), ("SlotFx", Slot == null ? null : Slot.Draw), ("Replace", Replacing == null ? null : Replacing.Draw), ("Templates", Templates == null ? null : Templates.Draw), ("Motions", Motions == null ? null : Motions.Draw), ("Texture", Textures == null ? null : Textures.Draw),
-            ("Lights", Lights == null ? null : Lights.Draw), ("Pose", Pose == null ? null : Pose.Draw), ("Arrange", Arrange == null ? null : Arrange.Draw), ("Library", Library == null ? null : Library.Draw), ("Character", Character == null ? null : Character.Draw), ("Materials", Materials == null ? null : Materials.Draw), ("Outliner", Outliner == null ? null : Outliner.Draw), ("Graph", Graph == null ? null : Graph.Draw),
+            ("Lights", Lights == null ? null : Lights.Draw), ("Pose", Pose == null ? null : Pose.Draw), ("Arrange", Arrange == null ? null : Arrange.Draw), ("Library", Library == null ? null : Library.Draw), ("Character", Character == null ? null : Character.Draw), ("Materials", Materials == null ? null : Materials.Draw), ("Outliner", Outliner == null ? null : Outliner.Draw), ("Side", Side == null ? null : Side.Draw), ("Graph", Graph == null ? null : Graph.Draw),
             ("Timeline", Timeline == null ? null : Timeline.Draw), ("Curves", Curves == null ? null : Curves.Draw), ("Presets", Presets == null ? null : Presets.Draw) } ) if( draw != null ) Safely.Draw( name, draw );
         WatchSpec();
         Blender?.Work();
@@ -428,6 +431,14 @@ internal sealed unsafe class HostUi {
 
     private static List<(string Name, string Source, byte[] Data)> OpenEffects() => [.. ( Plugin.AvfxManager?.Managers ?? [] ).SelectMany( m => m.Documents ).Where( d => d.File != null )
         .Select( d => (Source: d.AutomationSummary()["source"]?.ToString() ?? "", d.File) ).Select( d => (d.Source.Length > 0 ? Path.GetFileName( d.Source ) : Gui.T( "新特效.avfx¦new.avfx" ), d.Source, d.File.ToBytes()) )];
+
+    /// <summary>With a file of the pack in front, the pack's other files are what the preview shows around it.</summary>
+    private void StandIn() {
+        var source = "";
+        if( Gui.ShownEditor is { } editor && ( ( dynamic )editor ).ActiveDocument is IAutomationEditableDocument document ) source = document.AutomationSummary()["source"]?.ToString() ?? "";
+        if( Pack == null && !source.Replace( '\\', '/' ).Contains( "/pack/open/" ) ) return;
+        PackParts().StandIn( source );
+    }
 
     /// <summary>A texture an effect uses that is not the game's: replaced in the editors, in the pack, or in the open mod.</summary>
     private byte[] FindForPack( string gamePath ) {
@@ -528,6 +539,17 @@ internal sealed unsafe class HostUi {
     public void OpenMaterials() => ( Materials ??= new( Hwnd, Plugin.DirectXManager.Device, Preview.Selection ) ).IsOpen = true;
 
     private OutlinerWindow Outliner;
+    private SideWindow Side;
+    private bool OpenInNewTab;
+
+    /// <summary>Two effects at once: the second beside the preview, with its own picture, outline and properties.</summary>
+    public void OpenBeside() {
+        if( Preview == null ) return;
+        if( Side?.IsOpen == true ) { Side.IsOpen = false; return; }
+        Side ??= new( Preview, () => { OpenInNewTab = true; GameExtension = "avfx"; OpenGameDialog = true; }, () => { if( NativeDialogs.OpenFile( Hwnd, "特效¦Effects", "*.avfx" ) is { } path ) { Side?.Expect(); OpenLocalFile( path, newTab: true ); } } );
+        Side.IsOpen = true;
+        if( Gui.Modern ) { Gui.Redock.Add( SideWindow.Title ); Gui.ToFront( SideWindow.Title ); }
+    }
     private NodeGraphWindow Graph;
     private TimelineWindow Timeline;
     private CurvesWindow Curves;
@@ -642,7 +664,7 @@ internal sealed unsafe class HostUi {
     }
 
     public void ToggleOutliner() {
-        Outliner ??= new( Preview.Selection ) { Instead = Preview.PhysicsPanel };
+        Outliner ??= new( Preview.Selection ) { Instead = Preview.PhysicsPanel, Beside = OpenBeside };
         Outliner.IsOpen = !Outliner.IsOpen;
     }
     public readonly SharedSession Shared;
@@ -1078,6 +1100,7 @@ internal sealed unsafe class HostUi {
             if( Preview != null && Gui.MenuItem( "曲线（时间轴的图表）¦Curves (the timeline's graph)" ) ) ShowCurves( true );
             if( Preview != null && Gui.MenuItem( "预设¦Presets", "", Presets?.IsOpen == true ) ) ShowPresets( Presets?.IsOpen != true );
             if( Preview != null && Gui.MenuItem( "节点大纲¦Outliner", "N", Outliner?.IsOpen == true ) ) ToggleOutliner();
+            if( Preview != null && Gui.MenuItem( "并排编辑两个特效¦Two effects side by side", "", Side?.IsOpen == true ) ) OpenBeside();
             if( Preview != null && Gui.MenuItem( "灯光¦Lights", "", Lights?.IsOpen == true ) ) OpenLights( toggle: true );
             if( Preview != null && Gui.MenuItem( "姿势（骨骼）¦Pose (bones)", "", Pose?.IsOpen == true ) ) OpenPose( toggle: true );
             if( Preview != null && Gui.MenuItem( "技能排布¦Skill arrangement", "", Arrange?.IsOpen == true ) ) OpenArrange( toggle: true );
@@ -1437,7 +1460,7 @@ internal sealed unsafe class HostUi {
             Start.Dismiss();
             return;
         }
-        if( EffectMod.Resolve( gamePath ) is { } modFile ) {
+        if( EffectMod.Chosen( gamePath ) is { } modFile ) {
             OpenModFile( modFile, gamePath );
             Recent.Record( gamePath, "game" );
             Start.Dismiss();
@@ -1501,7 +1524,7 @@ internal sealed unsafe class HostUi {
         ImGui.SetNextWindowSize( new Vector2( 760, 520 ) * ImGuiHelpers.GlobalScale, ImGuiCond.Appearing );
         ImGui.SetNextWindowPos( viewport.WorkPos + viewport.WorkSize * 0.5f, ImGuiCond.Appearing, new Vector2( 0.5f, 0.5f ) );
         var open = true;
-        if( !Gui.BeginPopupModal( "打开游戏文件¦Open game file", ref open ) ) return;
+        if( !Gui.BeginPopupModal( "打开游戏文件¦Open game file", ref open ) ) { OpenInNewTab = false; return; }
 
         Gui.TextDisabled( "输入完整游戏路径直接打开，或按分类/格式快速检索全部 17 种 FFXIV 游戏文件¦Type a full game path, or filter and search all 17 FFXIV file formats" );
         var sc = ImGuiHelpers.GlobalScale;
@@ -1546,7 +1569,8 @@ internal sealed unsafe class HostUi {
         if( Gui.Button( "读取打开¦Load" ) || ( exact && ImGui.IsKeyPressed( ImGuiKey.Enter ) ) ) {
             var target = exact ? GameSearch.Trim() : SelectedGamePath;
             if( !string.IsNullOrEmpty( target ) ) {
-                OpenGameFile( target );
+                if( OpenInNewTab ) Side?.Expect();
+                OpenGameFile( target, OpenInNewTab );
                 ImGui.CloseCurrentPopup();
             }
         }
@@ -1558,7 +1582,8 @@ internal sealed unsafe class HostUi {
                 if( Gui.Selectable( path, path == SelectedGamePath, ImGuiSelectableFlags.AllowDoubleClick ) ) {
                     SelectedGamePath = path;
                     if( ImGui.IsMouseDoubleClicked( ImGuiMouseButton.Left ) ) {
-                        OpenGameFile( path );
+                        if( OpenInNewTab ) Side?.Expect();
+                        OpenGameFile( path, OpenInNewTab );
                         ImGui.CloseCurrentPopup();
                     }
                 }

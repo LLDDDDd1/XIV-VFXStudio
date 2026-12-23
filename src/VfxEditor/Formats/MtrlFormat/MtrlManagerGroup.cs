@@ -53,7 +53,7 @@ namespace VfxEditor.Formats.MtrlFormat {
             try {
                 StmFileLegacy = Dalamud.DataManager.GetFile<StmFileLegacy>( "chara/base_material/stainingtemplate.stm" );
                 StmFile = Dalamud.DataManager.GetFile<StmFile>( "chara/base_material/stainingtemplate_gud.stm" );
-                foreach( var item in Dalamud.DataManager.GetExcelSheet<Stain>().Where( x => !string.IsNullOrEmpty( x.Name.ExtractText() ) ) ) {
+                foreach( var item in Dalamud.DataManager.GetExcelSheet<Stain>().Where( x => x.RowId != 0 && !string.IsNullOrEmpty( x.Name.ExtractText() ) ) ) {
                     var bytes = BitConverter.GetBytes( item.Color );
                     Stains.Add( new() {
                         Name = item.Name.ToString(),

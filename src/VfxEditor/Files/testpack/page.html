@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>实测清单</title>
+<style>
+:root{color-scheme:dark;--bg:#16181d;--card:#1f2229;--line:#333842;--text:#e6e8ec;--soft:#a3a9b5;--accent:#6aa5ff;--ok:#4fc38a;--bad:#ff8272;--skip:#9aa1ad}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#f3f4f6;--card:#fff;--line:#d9dce2;--text:#1c1f26;--soft:#5b6270;--accent:#1f63d0;--ok:#14794a;--bad:#c03a28;--skip:#5b6270}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 "Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif}
+main,.bar>div{max-width:1040px;margin:auto;padding:0 24px}
+.bar{position:sticky;top:0;z-index:1;background:var(--bg);border-bottom:1px solid var(--line)}
+.bar>div{display:flex;align-items:center;gap:16px;min-height:60px;flex-wrap:wrap}.bar b{font-size:18px}.bar #count{color:var(--soft);flex:1;font-variant-numeric:tabular-nums}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:6px;padding:4px 14px;cursor:pointer}button:hover{border-color:var(--accent)}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#copy{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:24px 0 0}label{display:block;color:var(--soft);font-size:14px}
+input,textarea{width:100%;font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 10px;margin-top:2px}textarea{resize:vertical;min-height:40px;display:block}
+h2{font-size:24px;margin:44px 0 0}.about{color:var(--soft);margin:2px 0 14px}
+.prepare{border:1px solid var(--line);border-radius:10px;padding:14px 20px;margin-bottom:18px}.prepare label{display:flex;gap:10px;align-items:baseline;color:var(--text);font-size:16px;padding:3px 0}.prepare input{width:auto;margin:0;flex:none}
+article{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin-bottom:14px;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:4px 24px}
+article.nopic{grid-template-columns:1fr}h3{font-size:18px;margin:0 0 6px}h3 span{color:var(--soft);font-weight:400;margin-right:8px;font-variant-numeric:tabular-nums}
+ol{margin:0 0 10px;padding-left:22px}.see{margin:0 0 10px}.see b,.shot b{color:var(--ok);display:block;font-size:14px}.shot b{color:var(--accent)}.shot{margin:0 0 10px}
+figure{margin:0}figure img{width:100%;border-radius:6px;display:block}figcaption{color:var(--soft);font-size:13px;margin-top:4px}
+details{margin-bottom:10px}summary{cursor:pointer;color:var(--soft)}dl{margin:6px 0 0;display:grid;grid-template-columns:minmax(120px,auto) 1fr;gap:4px 16px}dt{color:var(--bad)}dd{margin:0}
+.answer{grid-column:1/-1;display:flex;gap:8px;align-items:flex-start;border-top:1px solid var(--line);padding-top:12px;flex-wrap:wrap}.answer textarea{flex:1;min-width:220px;margin:0;min-height:38px;height:38px;padding-top:5px;scrollbar-width:none}
+.answer button[aria-pressed=true]{color:var(--bg);font-weight:600}.ok[aria-pressed=true]{background:var(--ok);border-color:var(--ok)}.bad[aria-pressed=true]{background:var(--bad);border-color:var(--bad)}.skip[aria-pressed=true]{background:var(--skip);border-color:var(--skip)}
+article[data-is=bad]{border-color:var(--bad)}article[data-is=ok]{border-color:var(--ok)}
+footer{color:var(--soft);margin:32px 0 60px}
+@media(max-width:760px){article{grid-template-columns:1fr}main,.bar>div{padding:0 14px}}
+</style></head><body>
+<div class="bar"><div><b>实测清单</b><span id="count"></span><button id="copy">复制结果</button></div></div>
+<main><div class="meta" id="meta"></div><div id="rounds"></div><footer>勾选和备注存在这台电脑的浏览器里，关掉页面不会丢。测完点右上角“复制结果”，和截图一起发回来。两个 mod 看完就可以在 Penumbra 里删掉。</footer></main>
+<script>
+const tests=/*TESTS*/null, key='vfx-test-0.4';
+let kept={};try{kept=JSON.parse(localStorage.getItem(key))||{}}catch{}
+const save=()=>{try{localStorage.setItem(key,JSON.stringify(kept))}catch{};count()};
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+const all=tests.rounds.flatMap(r=>r.tests), names={ok:'通过',bad:'有问题',skip:'跳过'};
+function count(){const n=k=>all.filter(t=>kept[t.id]===k).length;document.getElementById('count').textContent=`已测 ${all.filter(t=>kept[t.id]).length} / ${all.length}`+(n('bad')?`，${n('bad')} 项有问题`:'')}
+for(const [id,label,hint] of [['who','角色种族和性别','例如 猫魅族 女'],['game','游戏版本','启动器或标题画面上的版本号'],['card','显卡和画质','例如 RTX 4070，最高画质']]){const l=el('label',label),i=el('input');i.placeholder=hint;i.value=kept[id]||'';i.oninput=()=>{kept[id]=i.value;save()};l.append(i);document.getElementById('meta').append(l)}
+let number=0;
+for(const [r,round] of tests.rounds.entries()){
+  const box=document.getElementById('rounds');box.append(el('h2',round.name),el('p',round.about,'about'));
+  const pre=el('div',null,'prepare');pre.append(el('b','准备'));
+  round.prepare.forEach((p,i)=>{const l=el('label'),c=el('input'),id=`pre${r}-${i}`;c.type='checkbox';c.checked=!!kept[id];c.onchange=()=>{kept[id]=c.checked;save()};l.append(c,el('span',p));pre.append(l)});box.append(pre);
+  for(const t of round.tests){
+    const a=el('article',null,t.picture?'':'nopic'),left=el('div'),h=el('h3');h.append(el('span',++number),t.title);t.number=number;
+    const ol=el('ol');t.do.forEach(d=>ol.append(el('li',d)));const see=el('p',null,'see');see.append(el('b','应该看到'),t.see);left.append(h,ol,see);
+    if(t.shot){const s=el('p',null,'shot');s.append(el('b','截图'),t.shot);left.append(s)}
+    const d=el('details'),dl=el('dl');d.append(el('summary','不对的话说明什么'));t.fail.forEach(([w,m])=>dl.append(el('dt',w),el('dd',m)));d.append(dl);left.append(d);a.append(left);
+    if(t.picture){const f=el('figure'),i=el('img');i.src=t.picture;i.alt=t.title+'在工具预览里的样子';f.append(i,el('figcaption','工具预览里的样子'));a.append(f)}
+    const ans=el('div',null,'answer'),buttons=Object.entries(names).map(([k,n])=>{const b=el('button',n,k);b.onclick=()=>{kept[t.id]=kept[t.id]===k?'':k;show();save()};ans.append(b);return [k,b]});
+    const note=el('textarea');note.placeholder='备注：看到了什么、截图文件名';note.setAttribute('aria-label',t.title+'的备注');note.value=kept[t.id+'-note']||'';note.oninput=()=>{kept[t.id+'-note']=note.value;save()};ans.append(note);
+    const show=()=>{a.dataset.is=kept[t.id]||'';buttons.forEach(([k,b])=>b.setAttribute('aria-pressed',kept[t.id]===k));d.open=kept[t.id]==='bad'};show();a.append(ans);box.append(a);
+  }
+}
+document.getElementById('copy').onclick=async e=>{
+  const text=[`实测结果 ${new Date().toLocaleString('zh-CN')}`,`种族：${kept.who||'未填'}　版本：${kept.game||'未填'}　显卡：${kept.card||'未填'}`,...tests.rounds.flatMap(r=>['',r.name,...r.tests.map(t=>`${t.number}. ${t.title}：${names[kept[t.id]]||'没测'}${kept[t.id+'-note']?'。'+kept[t.id+'-note']:''}`)])].join('\n');
+  let done=false;try{await navigator.clipboard.writeText(text);done=true}catch{const x=el('textarea',text);document.body.append(x);x.select();done=document.execCommand('copy');x.remove()}
+  e.target.textContent=done?'已复制':'没能复制';setTimeout(()=>e.target.textContent='复制结果',1800)};
+count();
+</script></body></html>

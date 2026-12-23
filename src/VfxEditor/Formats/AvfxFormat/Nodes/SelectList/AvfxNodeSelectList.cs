@@ -34,7 +34,10 @@ namespace VfxEditor.AvfxFormat {
 
         // an item was removed from the group, for example
         // 255 = -1 = nothing selected
-        public override void UpdateLiteral() => Literal.SetItems( [.. Selected.Select( x => x == null ? 255 : x.GetIdx() )] );
+        public override void UpdateLiteral() {
+            if( !Literal.IsAssigned() && Selected.All( x => x == null ) ) return; // standalone: another node added or removed must not write a list that is not in the file
+            Literal.SetItems( [.. Selected.Select( x => x == null ? 255 : x.GetIdx() )] );
+        }
 
         public override void Initialize() {
             for( var idx = 0; idx < Literal.GetItems().Count; idx++ ) {

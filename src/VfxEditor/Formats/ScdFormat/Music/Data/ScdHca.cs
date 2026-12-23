@@ -40,7 +40,8 @@ namespace VfxEditor.ScdFormat.Music.Data {
             RawData = data;
             HcaInfo = info;
             BlockSize = ( int )info.BlockSize;
-            Entry.DataLength = data.Length;
+            HeaderSize = ( short )( data[6] << 8 | data[7] ); // standalone: the file's own header
+            Entry.DataLength = data.Length - HeaderSize; // standalone: the header is not counted, as when reading
         }
 
         public ScdHca( BinaryReader reader, ScdAudioEntry entry ) : base( entry ) {
@@ -126,7 +127,7 @@ namespace VfxEditor.ScdFormat.Music.Data {
                 WaveFileWriter.CreateWaveFile( ScdManagerGroup.ConvertWav, reader ); // converted to pcm
             }
             else {
-                File.Copy( path, ScdManagerGroup.ConvertWav ); // already good
+                File.Copy( path, ScdManagerGroup.ConvertWav, true ); // standalone: over the last one; already good
             }
 
             ScdUtils.ConvertToHca( ScdManagerGroup.ConvertWav );

@@ -121,6 +121,7 @@ internal sealed unsafe class Workbench {
     private uint DockOf( string title ) => Place( title switch {
         OutlinerWindow.Title or PoseWindow.Title => Now.Left,
         PreviewWindow.Title or TexViewer.Title or PackWindow.Title => Now.Center,
+        SideWindow.Title => Gui.Redock.Contains( title ) ? Beside() : 0,
         NodeGraphWindow.Title or TimelineWindow.Title or ArrangeWindow.Title => Now.Bottom,
         CurvesWindow.Title or PresetsWindow.Title => Now.Bottom,
         // The pose timeline under the preview; when that panel has gone (nothing left in it), it is made again
@@ -130,6 +131,18 @@ internal sealed unsafe class Workbench {
         _ when title.EndsWith( "###ExportMod" ) || title.EndsWith( "###EffectMod" ) || title.EndsWith( "###Motions" ) || title.EndsWith( "###ReplaceSkill" ) || title.EndsWith( "###ModelSwap" ) => Now.Right,
         _ => 0,
     } );
+
+    /// <summary>The right half of the preview, split off for the second effect. When that closes, the preview has it all again.</summary>
+    private uint Beside() {
+        if( Place( Now.Center ) == 0 ) return 0;
+        uint right, left;
+        ImGuiP.DockBuilderSplitNode( Now.Center, ImGuiDir.Right, 0.5f, &right, &left );
+        ImGuiP.DockBuilderGetNode( right ).LocalFlags |= ( ImGuiDockNodeFlags )( 1 << 14 | 1 << 15 );
+        Now.Center = left;
+        ImGuiP.DockBuilderFinish( right );
+        Save();
+        return right;
+    }
 
     /// <summary>The panel under the preview, split off the preview again if it closed.</summary>
     private uint Below() {

@@ -34,6 +34,9 @@ namespace VfxEditor.Standalone.Core {
             /// <summary>Local files standing in for single parts, with the time each had when it was read; what was there before them is in <see cref="Under"/>.</summary>
             public readonly Dictionary<string, (string File, DateTime Time)> Local = [];
             public readonly Dictionary<string, byte[]> Under = [];
+            /// <summary>Its extra skeletons before a local model asked for others.</summary>
+            public List<JObject> OldBones;
+            public List<string> BoneNotes = [];
             public DateTime FileTime;
             /// <summary>Whose model the file is, when it was said rather than read off its name.</summary>
             public string FileRace;
@@ -226,7 +229,7 @@ namespace VfxEditor.Standalone.Core {
             var size = Math.Min( BitConverter.ToInt32( mdl, at + 4 ), mdl.Length - at - 8 );
             return [.. Encoding.UTF8.GetString( mdl, at + 8, Math.Max( 0, size ) ).Split( '\0' ).Where( n => n.Length > 0 )];
         }
-        private static IEnumerable<string> Materials( byte[] mdl ) => Names( mdl ).Where( n => n.EndsWith( ".mtrl", StringComparison.OrdinalIgnoreCase ) );
+        internal static IEnumerable<string> Materials( byte[] mdl ) => Names( mdl ).Where( n => n.EndsWith( ".mtrl", StringComparison.OrdinalIgnoreCase ) );
         private static IEnumerable<string> Bones( byte[] mdl ) => Names( mdl ).Where( n => !n.Contains( '/' ) && !n.StartsWith( "atr" ) && !n.StartsWith( "shp" ) && ( n.StartsWith( "n_" ) || n.StartsWith( "j_" ) || n.StartsWith( "iv_" ) ) );
 
         private static JObject Setting( string type, JObject what ) => new() { ["Type"] = type, ["Manipulation"] = what };
@@ -544,6 +547,7 @@ namespace VfxEditor.Standalone.Core {
                 OwnMaterials( swap, target, model, mdl, folders );
             }
             if( target.Creature || target.Type == 'w' ) CheckBones( swap, target, [mdl] );
+            if( Extra( swap, swap.Files.Where( f => f.Key.EndsWith( ".mdl" ) ).Select( f => (f.Key, f.Value, model) ) ) is { Count: > 0 } about ) swap.Notes.AddRange( swap.BoneNotes = about );
             Sharing( swap );
             return swap;
         }

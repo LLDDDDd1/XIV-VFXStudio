@@ -1,11 +1,11 @@
 # Regression check: builds everything, round-trips the bundled game path lists through the parsers,
 # and runs the MCP end-to-end smoke test. Needs the game install (auto-detected from XIVLauncher/XIVLauncherCN).
 # Everything runs by default. -Only runs the named parts, so that they can run side by side after one build (-NoBuild):
-# common_vfx common_tmb common_shpk common_uld circle pose solo ring template fields pack swap local shader mcp
+# common_vfx common_tmb common_shpk common_uld circle pose solo uv dye sound copy update ring template fields pack swap local shader testpack model bones mcp
 param([string[]]$Only = @(), [switch]$NoBuild)
 $ErrorActionPreference = 'Stop'
 $Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
-$parts = 'common_vfx', 'common_tmb', 'common_shpk', 'common_uld', 'circle', 'pose', 'solo', 'ring', 'template', 'fields', 'pack', 'swap', 'local', 'shader', 'mcp'
+$parts = 'common_vfx', 'common_tmb', 'common_shpk', 'common_uld', 'circle', 'pose', 'solo', 'uv', 'dye', 'sound', 'copy', 'update', 'ring', 'template', 'fields', 'pack', 'swap', 'local', 'shader', 'testpack', 'model', 'bones', 'mcp'
 foreach ($name in $Only) { if ($parts -notcontains $name) { throw "no such part: $name" } }
 function Test-Part([string]$name) { $Only.Count -eq 0 -or $Only -contains $name }
 $root = Split-Path $PSScriptRoot -Parent
@@ -45,6 +45,31 @@ if (Test-Part 'shader') {
     }
     finally { if (Test-Path $made) { Remove-Item $made } }
 }
+if (Test-Part 'testpack') {
+    Write-Host '== the mods for testing a release in the game'
+    $made = Join-Path ([IO.Path]::GetTempPath()) "vfx-testpack-$([Guid]::NewGuid().ToString('N'))"
+    try {
+        $out = & $vfx test-pack $made --no-pictures
+        $code = $LASTEXITCODE
+        $out | Select-String '^ERROR| options, '
+        if ($code -ne 0 -or @($out | Select-String ' options, ').Count -ne 2) { throw 'test-pack failed' }
+    }
+    finally { Remove-Item $made -Recurse -Force -ErrorAction SilentlyContinue }
+}
+if (Test-Part 'model') {
+    Write-Host '== new models from glTF'
+    & $vfx model build-check
+    if ($LASTEXITCODE -ne 0) { throw 'model build-check failed' }
+    # Faces have two tables other models do not (neck, vertices)
+    $faces = foreach ($race in '0101', '0201', '0701', '0801', '1301', '1401', '1501', '1801') { foreach ($n in 1..4) { "chara/human/c$race/obj/face/f000$n/model/c${race}f000${n}_fac.mdl" } }
+    & $vfx roundtrip $faces | Select-Object -Last 3
+    if ($LASTEXITCODE -ne 0) { throw 'faces are not written back the same' }
+}
+if (Test-Part 'bones') {
+    Write-Host '== extra skeletons (.est)'
+    & $vfx extra-bones --check --every 4
+    if ($LASTEXITCODE -ne 0) { throw 'extra-bones check failed' }
+}
 if (Test-Part 'pose') {
     Write-Host '== pose tools and blank files'
     $out = & $vfx pose 'chara/human/c0101/animation/a0001/bt_common/emote/joy.pap' --check
@@ -61,6 +86,31 @@ if (Test-Part 'solo') {
     Write-Host '== solo in the preview'
     & $vfx solo-check vfx/action/mgc_stone1/eff/mgc_ston1t0h.avfx | Select-Object -Last 1
     if ($LASTEXITCODE -ne 0) { throw 'solo-check failed' }
+}
+if (Test-Part 'uv') {
+    Write-Host '== random UV scroll in the preview'
+    & $vfx uv-check vfx/monster/c0101/eff/c0101_sp220_t0g.avfx vfx/channeling/eff/chn_m0372_supply_r1.avfx vfx/monster/c0901/eff/c0901sp_11c1c.avfx vfx/channeling/eff/chn_miruna1v.avfx vfx/monster/c0801/eff/c0801sp005c0d1.avfx vfx/monster/c0101/eff/c0101sp20t0t.avfx bgcommon/world/common/vfx_for_bg/eff/b1853bal01_o.avfx
+    if ($LASTEXITCODE -ne 0) { throw 'uv-check failed' }
+}
+if (Test-Part 'dye') {
+    Write-Host '== dyes in the preview'
+    & $vfx dye-check --every 3
+    if ($LASTEXITCODE -ne 0) { throw 'dye-check failed' }
+}
+if (Test-Part 'sound') {
+    Write-Host '== replacing and looping recordings'
+    & $vfx sound-check
+    if ($LASTEXITCODE -ne 0) { throw 'sound-check failed' }
+}
+if (Test-Part 'copy') {
+    Write-Host '== nodes copied into another effect'
+    & $vfx copy-check "$bin\Files\common_vfx" --every 9
+    if ($LASTEXITCODE -ne 0) { throw 'copy-check failed' }
+}
+if (Test-Part 'update') {
+    Write-Host '== the updater'
+    & $vfx update-check
+    if ($LASTEXITCODE -ne 0) { throw 'update-check failed' }
 }
 if (Test-Part 'ring') {
     Write-Host '== rings and fans'

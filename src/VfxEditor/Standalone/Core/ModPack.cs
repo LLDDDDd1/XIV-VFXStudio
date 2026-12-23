@@ -59,6 +59,9 @@ namespace VfxEditor.Standalone.Core {
         public Option Always = new() { Id = "always", On = true };
         public List<Group> Groups = [];
         public List<Extra> Extras = [];
+        /// <summary>Stored file → where it was in the mod it came with: "name.pmp › its/path".</summary>
+        public JObject Origins = [];
+        public string OriginOf( string stored ) => Origins[stored]?.ToString() ?? "";
 
         public const int MostOptions = 32;
         private static string NewId() => Guid.NewGuid().ToString( "N" )[..12];
@@ -114,8 +117,10 @@ namespace VfxEditor.Standalone.Core {
                 ["Id"] = o.Id, ["Name"] = o.Name, ["Description"] = o.Description, ["Image"] = o.Image, ["Priority"] = o.Priority, ["On"] = o.On, ["Swaps"] = o.Swaps.DeepClone(), ["Settings"] = o.Settings.DeepClone(), ["Rest"] = o.Rest.DeepClone(),
                 ["Files"] = new JArray( o.Files.Select( f => new JObject { ["GamePath"] = f.GamePath, ["Stored"] = f.Stored, ["FromMod"] = f.FromMod, ["From"] = f.From } ) ),
             };
+            var used = AllStored().ToHashSet();
             return new JObject {
                 ["Id"] = Id, ["Name"] = Name, ["Author"] = Author, ["Version"] = Version, ["Website"] = Website, ["Description"] = Description, ["Image"] = Image, ["Tags"] = new JArray( Tags ), ["Rest"] = Rest.DeepClone(), ["Always"] = Of( Always ),
+                ["Origins"] = new JObject( Origins.Properties().Where( p => used.Contains( p.Name ) ).Select( p => new JProperty( p.Name, p.Value ) ) ),
                 ["Extras"] = new JArray( Extras.Select( e => new JObject { ["Path"] = e.Path, ["Stored"] = e.Stored } ) ),
                 ["Groups"] = new JArray( Groups.Select( g => new JObject {
                     ["Id"] = g.Id, ["Name"] = g.Name, ["Description"] = g.Description, ["Image"] = g.Image, ["Type"] = g.Type, ["Priority"] = g.Priority, ["Page"] = g.Page, ["Rest"] = g.Rest.DeepClone(), ["Kept"] = g.Kept?.DeepClone(),
@@ -133,7 +138,7 @@ namespace VfxEditor.Standalone.Core {
             };
             return new() {
                 Id = Text( json, "Id" ) is { Length: > 0 } id ? id : NewId(), Name = Text( json, "Name" ), Author = Text( json, "Author" ), Version = Text( json, "Version" ), Website = Text( json, "Website" ), Description = Text( json, "Description" ), Image = Text( json, "Image" ),
-                Tags = [.. ( json["Tags"] as JArray ?? [] ).Select( t => t.ToString() )], Rest = Object( json, "Rest" ), Always = json["Always"] is JObject always ? Of( always ) : new() { Id = "always", On = true },
+                Tags = [.. ( json["Tags"] as JArray ?? [] ).Select( t => t.ToString() )], Rest = Object( json, "Rest" ), Origins = Object( json, "Origins" ), Always = json["Always"] is JObject always ? Of( always ) : new() { Id = "always", On = true },
                 Extras = [.. ( json["Extras"] as JArray ?? [] ).Select( e => new Extra( Text( e, "Path" ), Text( e, "Stored" ) ) )],
                 Groups = [.. ( json["Groups"] as JArray ?? [] ).Select( g => new Group {
                     Id = Text( g, "Id" ), Name = Text( g, "Name" ), Description = Text( g, "Description" ), Image = Text( g, "Image" ), Type = Text( g, "Type" ), Priority = ( int? )g["Priority"] ?? 0, Page = ( int? )g["Page"] ?? 0, Rest = Object( g, "Rest" ), Kept = g["Kept"] as JObject,
@@ -182,6 +187,30 @@ namespace VfxEditor.Standalone.Core {
         /// <summary>The game paths a kept group replaces.</summary>
         public static IEnumerable<string> PathsOf( Group group ) => group.Kept == null ? group.Options.SelectMany( o => o.Files.Select( f => f.GamePath ) ) : KeptFiles( group.Kept ).Select( p => Game( p.Name ) ).Distinct();
 
+        /// <summary>The files of a kept group, with what has to be chosen for each to count.</summary>
+        public static IEnumerable<(string When, string Path, string Stored)> FilesOf( Group group ) {
+            var options = ( group.Kept?["Options"] as JArray ?? [] ).Select( o => o["Name"]?.ToString() ?? "" ).ToList();
+            foreach( var file in group.Kept == null ? [] : KeptFiles( group.Kept ) ) {
+                var holder = ( JObject )file.Parent.Parent.Parent;
+                var when = holder["Name"]?.ToString() ?? "";
+                // A combination's place in the list says which options are on: one bit for each
+                if( when.Length == 0 && holder.Parent?.Parent is JProperty { Name: "Containers" } ) {
+                    var bits = holder.Parent.IndexOf( holder );
+                    when = string.Join( " + ", options.Where( ( _, i ) => ( bits >> i & 1 ) != 0 ) );
+                    if( when.Length == 0 ) when = Gui.T( "都不选¦None chosen" );
+                }
+                yield return (when, Game( file.Name ), file.Value.ToString());
+            }
+        }
+
+        /// <summary>Puts another file in the place of one in a kept group; the rest of the group stays as it came.</summary>
+        /// <param name="only">Its place in FilesOf, when the same file is there more than once and only one is meant.</param>
+        public static int Replace( Group group, string path, string stored, string other, int only = -1 ) {
+            var hits = KeptFiles( group.Kept ).Where( ( f, i ) => ( only < 0 || i == only ) && Game( f.Name ) == path && f.Value.ToString() == stored ).ToList();
+            foreach( var file in hits ) file.Value = other;
+            return hits.Count;
+        }
+
         /// <summary>Reads a .pmp or a mod folder with all its options. Notes say what was left behind.</summary>
         public static ModPack Open( string path, List<string> notes ) {
             ZipArchive zip = null;
@@ -212,7 +241,9 @@ namespace VfxEditor.Standalone.Core {
                 relative = Clean( relative );
                 if( known.TryGetValue( relative, out var stored ) ) return stored;
                 if( !files.TryGetValue( relative, out var read ) ) return null;
-                return known[relative] = Keep( read(), relative );
+                known[relative] = stored = Keep( read(), relative );
+                pack.Origins[stored] ??= $"{Path.GetFileName( path.TrimEnd( '/', '\\' ) )} › {relative}";
+                return stored;
             }
             string Picture( JToken owner ) => owner["Image"]?.ToString() is { Length: > 0 } image && !image.Contains( "://" ) ? Take( image ) ?? "" : "";
             static JObject Without( JObject json, params string[] keys ) {
@@ -324,6 +355,7 @@ namespace VfxEditor.Standalone.Core {
         }
 
         private void Join( ModPack other ) {
+            foreach( var from in other.Origins.Properties() ) Origins[from.Name] = from.Value.ToString();
             foreach( var extra in other.Extras ) if( Extras.All( e => !e.Path.Equals( extra.Path, StringComparison.OrdinalIgnoreCase ) ) ) Extras.Add( extra );
             Tags = [.. Tags.Concat( other.Tags ).Distinct( StringComparer.OrdinalIgnoreCase )];
             foreach( var rest in other.Rest.Properties() ) if( Rest[rest.Name] == null ) Rest[rest.Name] = rest.Value.DeepClone();
@@ -395,12 +427,15 @@ namespace VfxEditor.Standalone.Core {
                 if( group != null && string.IsNullOrWhiteSpace( option.Name ) ) Bad( option.Id, $"“{group.Name}”里有选项没有名称¦An option of \"{group.Name}\" has no name" );
                 foreach( var twice in option.Files.GroupBy( f => f.GamePath ).Where( g => g.Count() > 1 && g.Key.Length > 0 ) ) Bad( option.Id, "这个游戏路径在同一个选项里出现了两次¦This game path is in the option twice", twice.Key );
                 var blank = false;
-                foreach( var file in option.Files ) {
-                    if( file.GamePath.Length == 0 ) { if( !blank ) Bad( option.Id, $"有 {option.Files.Count( f => f.GamePath.Length == 0 )} 个文件还没填要替换的游戏路径¦{option.Files.Count( f => f.GamePath.Length == 0 )} files have no game path to replace yet" ); blank = true; }
+                static bool Untouched( PackFile f ) => f.GamePath.Length == 0 && f.Stored.Length == 0;
+                if( option.Files.Count( Untouched ) is > 0 and var empty ) Bad( option.Id, $"新加的 {empty} 行替换还没填。填好，或者删掉¦{empty} new lines are still empty. Fill them in or take them out" );
+                foreach( var file in option.Files.Where( f => !Untouched( f ) ) ) {
+                    if( file.GamePath.Length == 0 ) { if( !blank ) Bad( option.Id, $"有 {option.Files.Count( f => f.GamePath.Length == 0 && !Untouched( f ) )} 个文件还没填要替换的游戏路径¦{option.Files.Count( f => f.GamePath.Length == 0 && !Untouched( f ) )} files have no game path to replace yet" ); blank = true; }
                     else if( !file.GamePath.Contains( '/' ) || file.GamePath.Split( '/' ).Any( p => p.Length == 0 || p is "." or ".." || p.IndexOfAny( Path.GetInvalidFileNameChars() ) >= 0 ) ) Bad( option.Id, "这不是有效的游戏路径，应类似 vfx/common/eff/xxx.avfx¦Not a game path; it looks like vfx/common/eff/xxx.avfx", file.GamePath );
                     else if( !Roots.Contains( file.GamePath.Split( '/' )[0] ) ) Note( option.Id, "游戏里没有这个顶层文件夹，路径可能写错了¦The game has no such top folder; the path may be wrong", file.GamePath );
                     if( TexImport.IsGame( file.GamePath ) && TexImport.Is( file.Stored ) && !TexImport.IsGame( file.Stored ) ) Bad( option.Id, "这还是普通图片，没有转成 .tex，请重新选一次文件¦Still a plain picture, not made a .tex; choose the file again", file.GamePath );
-                    if( Size( file.Stored ) < 0 ) Bad( option.Id, "文件的内容找不到了，请重新加入¦The file's contents are gone; add it again", file.GamePath );
+                    if( file.Stored.Length == 0 ) Bad( option.Id, "还没选用哪个本地文件来替换¦No file of yours is chosen for it yet", file.GamePath );
+                    else if( Size( file.Stored ) < 0 ) Bad( option.Id, "文件的内容找不到了，请重新加入¦The file's contents are gone; add it again", file.GamePath );
                 }
             }
             if( Empty ) Bad( "", "还没有加入任何文件¦Nothing has been added yet" );
@@ -414,7 +449,7 @@ namespace VfxEditor.Standalone.Core {
             for( var i = 0; i < files.Count; i++ ) {
                 var (option, file) = files[i];
                 List<Problem> found = [];
-                if( !SlotFx.Is( file.GamePath ) && FormatRegistry.Get( file.GamePath ) != null ) {
+                if( file.Stored.Length > 0 && !SlotFx.Is( file.GamePath ) && FormatRegistry.Get( file.GamePath ) != null ) {
                     try { found = [.. ModChecks.Check( file.GamePath, Read( file.Stored ), p => known.Contains( p ) || Dalamud.GameFileExists( p ) )
                         // Packed byte for byte: one that another tool wrote and this one would write otherwise is only worth a word, if it was added by hand
                         .Where( p => !file.FromMod || !p.Message.Contains( "read-back" ) ).Select( p => p.Message.Contains( "read-back" )
@@ -471,7 +506,7 @@ namespace VfxEditor.Standalone.Core {
             string Picture( string stored ) => stored.Length == 0 ? "" : Place( stored, $"images/{stored}" ).Replace( '/', '\\' );
             JObject Of( Option option, string folder ) {
                 var json = ( JObject )option.Rest.DeepClone();
-                if( option != Always ) (json["Name"], json["Description"], json["Priority"], json["Image"]) = (option.Name.Trim(), option.Description, option.Priority, Picture( option.Image ));
+                if( option != Always ) (json["Name"], json["Description"], json["Priority"], json["Image"]) = (option.Name, option.Description, option.Priority, Picture( option.Image ));
                 json["Files"] = new JObject( option.Files.Select( f => new JProperty( f.GamePath, Place( f.Stored, $"{folder}/{f.GamePath}" ).Replace( '/', '\\' ) ) ) );
                 json["FileSwaps"] = option.Swaps.DeepClone();
                 json["Manipulations"] = option.Settings.DeepClone();
@@ -492,14 +527,14 @@ namespace VfxEditor.Standalone.Core {
                 if( group.Kept != null ) {
                     json = ( JObject )group.Kept.DeepClone();
                     foreach( var file in KeptFiles( json ).ToList() ) file.Value = Place( file.Value.ToString(), $"options/{i + 1}_{Slug( group.Name )}/{Game( file.Name )}" ).Replace( '/', '\\' );
-                    json["Name"] = group.Name.Trim();
+                    json["Name"] = group.Name;
                     if( group.Priority != ( ( int? )json["Priority"] ?? 0 ) ) json["Priority"] = group.Priority;
                     if( group.Page != ( ( int? )json["Page"] ?? 0 ) ) json["Page"] = group.Page;
                 }
                 else {
                     json = ( JObject )group.Rest.DeepClone();
                     json["Version"] ??= 0;
-                    (json["Name"], json["Description"], json["Image"], json["Page"], json["Priority"], json["Type"]) = (group.Name.Trim(), group.Description, Picture( group.Image ), group.Page, group.Priority, group.Type);
+                    (json["Name"], json["Description"], json["Image"], json["Page"], json["Priority"], json["Type"]) = (group.Name, group.Description, Picture( group.Image ), group.Page, group.Priority, group.Type);
                     json["DefaultSettings"] = group.Multi ? group.Options.Select( ( o, n ) => o.On && n < 64 ? 1ul << n : 0 ).Aggregate( 0ul, ( a, b ) => a | b ) : ( ulong )Math.Max( 0, group.Options.IndexOf( Chosen( group ) ) );
                     json["Options"] = new JArray( group.Options.Select( ( o, n ) => Of( o, $"options/{i + 1}_{Slug( group.Name )}/{n + 1}_{Slug( o.Name )}" ) ) );
                 }
@@ -512,7 +547,7 @@ namespace VfxEditor.Standalone.Core {
             var known = mod.Entries.ToLookup( e => (e.Option, e.GamePath) );
             var read = new Dictionary<string, string>();
             foreach( var (group, option) in Options ) foreach( var file in option.Files ) {
-                var where = group == null ? "default" : $"{group.Name.Trim()} / {option.Name.Trim()}";
+                var where = group == null ? "default" : $"{group.Name} / {option.Name}";
                 var entry = known[(where, file.GamePath)].FirstOrDefault();
                 if( entry == null || ( read.TryGetValue( entry.FilePath, out var hash ) ? hash : read[entry.FilePath] = Hash( mod.Read( entry ) ) ) != Path.GetFileNameWithoutExtension( file.Stored ) )
                     throw new InvalidDataException( Gui.T( $"写出的模组里 {where} 的 {file.GamePath} 读回来不一致¦{file.GamePath} of {where} does not read back from the written mod" ) );

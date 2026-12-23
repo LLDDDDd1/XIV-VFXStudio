@@ -17,6 +17,11 @@ namespace VfxEditor.Formats.MdlFormat.Mesh {
         public readonly List<ParsedString> Bones = [];
         public readonly CommandListView<ParsedString> BoneView;
 
+        private List<string> OldBones = []; // standalone
+        /// <summary>standalone: the bones are those the file came with.</summary>
+        public bool BonesAsRead => Bones.Select( b => b.Value ).SequenceEqual( OldBones );
+        public (int Start, int Count) BoneRange => (_BoneStartIndex, _BoneCount);
+
         public readonly List<ParsedString> Attributes = [];
         public readonly CommandListView<ParsedString> AttributeView;
 
@@ -34,14 +39,13 @@ namespace VfxEditor.Formats.MdlFormat.Mesh {
         public void Populate( MdlMesh parent, MdlFileData data, BinaryReader reader, uint indexBufferPos ) {
             Populate( parent, reader, indexBufferPos );
 
-            for( var i = 0; i < _BoneCount; i++ ) {
-                var bone = new ParsedString( "##Bone" ) {
-                    Value = ( ( _BoneStartIndex + i ) < data.SubmeshBoneMap.Count ) ?
-                        ( data.SubmeshBoneMap[_BoneStartIndex + i] < data.StringTable.BoneStrings.Count ?
-                            data.StringTable.BoneStrings[data.SubmeshBoneMap[_BoneStartIndex + i]] : "[ERROR]" ) : "[ERROR]"
-                };
-                Bones.Add( bone );
+            // standalone: places outside the list are left out; a made-up name would be written into the model as a bone
+            var start = _BoneStartIndex - ( data.BoneStartsAreEnds ? _BoneCount : 0 );
+            for( var i = start; i < start + _BoneCount; i++ ) {
+                if( i < 0 || i >= data.SubmeshBoneMap.Count || data.SubmeshBoneMap[i] >= data.StringTable.BoneStrings.Count ) continue;
+                Bones.Add( new ParsedString( "##Bone" ) { Value = data.StringTable.BoneStrings[data.SubmeshBoneMap[i]] } );
             }
+            OldBones = [.. Bones.Select( b => b.Value )];
 
             for( var i = 0; i < data.StringTable.AttributeStrings.Count; i++ ) {
                 if( ( _AttributeIndexMask & ( 1u << i ) ) != 0 ) {
@@ -92,6 +96,12 @@ namespace VfxEditor.Formats.MdlFormat.Mesh {
                 }
             }
             writer.Write( attributeMask );
+
+            if( data.KeepBoneMap ) { // standalone
+                writer.Write( _BoneStartIndex );
+                writer.Write( _BoneCount );
+                return;
+            }
 
             writer.Write( ( ushort )( Bones.Count == 0 ? 0xFFFF : data.SubmeshBoneMap.Count ) );
             writer.Write( ( ushort )Bones.Count );

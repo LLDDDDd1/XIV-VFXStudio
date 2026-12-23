@@ -7,6 +7,7 @@ using VfxEditor.PhybFormat.Collision.Capsule;
 using VfxEditor.PhybFormat.Collision.NormalPlane;
 using VfxEditor.PhybFormat.Collision.Sphere;
 using VfxEditor.PhybFormat.Simulator.Chain;
+using VfxEditor.PhybFormat.Simulator.CollisionData;
 using VfxEditor.Standalone.Core;
 using VfxEditor.Standalone.Preview;
 using ImGuiHelpers = global::Dalamud.Interface.Utility.ImGuiHelpers;
@@ -16,7 +17,7 @@ namespace VfxEditor.App;
 /// <summary>A physics file (.phyb) at work on a character, where its chains and collision shapes are also made and changed.</summary>
 internal sealed class PhysicsView {
     private static readonly uint[] Colors = [0xFF60D0FF, 0xFF70E070, 0xFFFFB060, 0xFFE080FF, 0xFFFFE070, 0xFF8080FF];
-    private const uint White = 0xFFFFFFFF;
+    private const uint White = 0xFFFFFFFF, Mentioned = 0xFF40F0FF;
 
     public string Path { get; private set; } = "";
     private PhybFile? File;
@@ -99,6 +100,26 @@ internal sealed class PhysicsView {
     private string Note = "";
     private double NoteUntil;
 
+    // What the editor on the right had open last, and since when its file is followed: a file that has just been opened marks nothing
+    private object? Beside;
+    private PhybFile? Followed;
+    private int FollowedFrom;
+
+    private bool Has( object? part ) => part != null && ( File!.Collision.Holds( part ) || File.Simulation.Simulators.Any( s => s.Holds( part ) ) );
+
+    /// <summary>A chain or shape opened in the editor is the chosen one here too.</summary>
+    private void Follow() {
+        var click = VfxEditor.Standalone.Reveal.TakeClick();
+        var open = VfxEditor.Standalone.Reveal.Looked.FirstOrDefault( Has );
+        var was = Beside;
+        if( open != null ) Beside = open;
+        if( File != Followed ) (Followed, FollowedFrom) = (File, ImGui.GetFrameCount());
+        if( Drag != null || ImGui.GetFrameCount() - FollowedFrom < 10 ) return;
+        if( Has( click ) ) Chosen = click;
+        // Not on the way to what was picked here, and not when the open one was deleted and the editor went on to another
+        else if( open != null && open != was && !VfxEditor.Standalone.Reveal.Active && ( was == null || Has( was ) ) ) Chosen = open;
+    }
+
     private void Say( string text ) => (Note, NoteUntil) = (text, ImGui.GetTime() + 5);
 
     private void Try( Action<PhybEdit> action ) {
@@ -170,7 +191,12 @@ internal sealed class PhysicsView {
         Vector3 right = new( camera.View.M11, camera.View.M21, camera.View.M31 ), up = new( camera.View.M12, camera.View.M22, camera.View.M32 );
         float Pixels( Vector3 at, float radius ) => At( at ) is { } a && At( at + right * radius ) is { } b ? Vector2.Distance( a, b ) : 0;
 
+        Follow();
         var (strands, solids) = sway.Shapes( Path );
+        // Smaller parts open in the editor: a point of the chosen chain, a shape a chain keeps off
+        var looked = VfxEditor.Standalone.Reveal.Looked;
+        var node = Chosen is PhybChain && looked.Contains( Chosen ) ? looked.OfType<PhybNode>().LastOrDefault() : null;
+        var named = looked.FirstOrDefault( Has ) is { } holder && holder != Chosen ? null : looked.OfType<PhybCollisionData>().LastOrDefault()?.CollisionName.Value;
         if( Chosen is PhybChain gone && !strands.Any( s => s.Chain == gone ) && !File.Simulation.Simulators.Any( s => s.Chains.Contains( gone ) ) || Chosen is not (null or PhybChain) && !solids.Any( s => s.Part == Chosen ) ) Chosen = null;
         var draw = ImGui.GetWindowDrawList();
         var mouse = ImGui.GetMousePos();
@@ -190,11 +216,13 @@ internal sealed class PhysicsView {
                 if( Vector2.Distance( at, mouse ) is var away && away < nearest ) (nearest, bone) = (away, i);
             }
         }
-        if( Solids ) foreach( var (name, part, shape, own) in solids ) {
+        foreach( var (name, part, shape, own) in solids ) {
+            var mentioned = name == named;
+            if( !Solids && !mentioned && ( part == null || part != Chosen ) ) continue; // the one open in the editor shows all the same
             if( At( shape.A ) is not { } a || At( shape.B ) is not { } b ) continue;
             var on = part != null && ( part == Chosen || part == lit );
-            var color = on ? White : !own ? 0x50A0A0A0 : shape.Inside ? 0xB0FFC060 : 0xB06060FF;
-            var width = on ? 2.5f : 1.5f;
+            var color = on ? White : mentioned ? Mentioned : !own ? 0x50A0A0A0 : shape.Inside ? 0xB0FFC060 : 0xB06060FF;
+            var width = on || mentioned ? 2.5f : 1.5f;
             float one = Pixels( shape.A, shape.Radius ), two = Pixels( shape.B, shape.Radius );
             if( shape.Normal is { } normal ) {
                 // A plane: a square and which way it pushes.
@@ -224,8 +252,9 @@ internal sealed class PhysicsView {
             if( shape.Normal == null ) grips.Add( new( part, 3, a + new Vector2( 0, -one ), shape.A + up * shape.Radius ) );
             foreach( var grip in grips.Where( g => g.Part == part ) ) draw.AddCircleFilled( grip.Screen, 5, grip.Where == 3 ? 0xFF50E0FF : White );
         }
-        if( Strands ) for( var s = 0; s < strands.Count; s++ ) {
+        for( var s = 0; s < strands.Count; s++ ) {
             var (_, chain, points) = strands[s];
+            if( !Strands && chain != Chosen ) continue;
             var on = chain == Chosen || chain == lit;
             var color = on ? White : Colors[s % Colors.Length];
             for( var i = 0; i < points.Length; i++ ) {
@@ -234,6 +263,7 @@ internal sealed class PhysicsView {
                 draw.AddCircleFilled( at, i == 0 ? 4 : 3, color );
                 if( i < chain.Nodes.Count && chain.Nodes[i].Radius.Value > 0 ) draw.AddCircle( at, Pixels( points[i], chain.Nodes[i].Radius.Value ), color & 0x50FFFFFF, 16 );
                 grips.Add( new( chain, i, at, points[i] ) );
+                if( node != null && i < chain.Nodes.Count && chain.Nodes[i] == node ) draw.AddCircle( at, 8, Mentioned, 0, 2.5f );
             }
         }
 
@@ -383,6 +413,9 @@ internal sealed class PhysicsView {
 
     private List<(ParsedBase Value, object Before)>? Sliding;
 
+    private object? Listed;
+    private int ToChosen;
+
     /// <summary>Takes the outliner's place. False when no physics file is shown.</summary>
     public bool Panel() {
         if( File == null || Player?.Sway is not { } sway ) return false;
@@ -390,6 +423,9 @@ internal sealed class PhysicsView {
         ImGui.Separator();
         var (strands, solids) = sway.Shapes( Path );
         var chosen = Chosen;
+        // Its row comes into sight, also after the list got shorter for the values below it
+        if( chosen != Listed ) (Listed, ToChosen) = (chosen, 4);
+        else if( ToChosen > 0 ) ToChosen--;
         ImGui.BeginChild( "##parts", new Vector2( 0, chosen == null ? -ImGui.GetTextLineHeightWithSpacing() * 3 : ImGui.GetContentRegionAvail().Y * 0.42f ), ImGuiChildFlags.Borders );
         void List( string title, IEnumerable<(object Part, string Detail)> parts ) {
             var all = parts.ToList();
@@ -400,6 +436,7 @@ internal sealed class PhysicsView {
                 ImGui.PushID( i );
                 if( ImGui.Selectable( $"{PhybEdit.NameOf( part )}###part", part == Chosen ) ) { Chosen = part; VfxEditor.Standalone.Reveal.Show( part ); }
                 if( ImGui.IsItemHovered() ) Under = part;
+                if( part == Chosen && ToChosen > 0 && !ImGui.IsRectVisible( ImGui.GetItemRectMin() - new Vector2( 0, 4 ), ImGui.GetItemRectMax() + new Vector2( 0, 4 ) ) ) ImGui.SetScrollHereY( 0.5f );
                 if( ImGui.BeginPopupContextItem() ) { PartMenu( part ); ImGui.EndPopup(); }
                 ImGui.SameLine();
                 Gui.TextDisabled( all[i].Detail );

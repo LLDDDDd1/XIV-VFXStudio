@@ -38,6 +38,38 @@ namespace VfxEditor.ScdFormat {
             Entry = entry;
         }
 
+        // ===== standalone: what the one-page list works it with =====
+
+        public bool Playing => State == PlaybackState.Playing;
+        public bool Stopped => State == PlaybackState.Stopped;
+        public double Time => CurrentTime;
+        /// <summary>How loud the sound number it is heard through plays it.</summary>
+        public float Gain { get; set; } = 1;
+
+        public void Toggle() {
+            if( State == PlaybackState.Playing ) CurrentOutput.Pause();
+            else if( State == PlaybackState.Paused ) CurrentOutput.Play();
+            else Play();
+        }
+
+        /// <summary>Goes to a time, starting it when it is not playing.</summary>
+        public void Seek( double seconds ) {
+            if( State == PlaybackState.Stopped ) Play();
+            if( LeftStream == null ) return;
+            LeftStream.CurrentTime = RightStream.CurrentTime = TimeSpan.FromSeconds( Math.Clamp( seconds, 0, Math.Max( 0, TotalTime ) ) );
+            if( State == PlaybackState.Paused ) CurrentOutput.Play();
+        }
+
+        /// <summary>Loops; once a frame.</summary>
+        public void Tick() => ProcessQueue();
+
+        /// <summary>Which channels are heard, for recordings with more than two.</summary>
+        public void DrawChannelChoice() { if( ShowChannelSelect ) DrawChannelCombos(); }
+
+        public void SaveDialog( bool native ) { if( native ) SaveAsDefaultFormatDialog(); else SaveWaveDialog(); }
+        /// <summary>What it can be saved as besides .wav; empty when that is all.</summary>
+        public string NativeExtension => IsWav ? "" : Entry.Data.GetDefaultExtension();
+
         public void Draw() {
             using var tabBar = ImRaii.TabBar( "Tabs" );
             if( !tabBar ) return;
@@ -140,7 +172,10 @@ namespace VfxEditor.ScdFormat {
             if( !tabItem ) return;
 
             using var _ = ImRaii.PushId( "Channels" );
+            DrawChannelCombos();
+        }
 
+        private void DrawChannelCombos() {
             ImGui.TextDisabled( UiText.Text( "Which channels to play when previewing the audio file. Does not affect the .scd file" ) );
 
             if( ImGui.BeginCombo( UiText.Label( "Preview Channel 1" ), UiText.Text( $"Channel #{Channel1}" ) ) ) {
@@ -212,13 +247,13 @@ namespace VfxEditor.ScdFormat {
 
                 if( format.Encoding == WaveFormatEncoding.IeeeFloat ) {
                     var floatVolume = new WaveFloatTo16Provider( LeftRightCombined ) {
-                        Volume = Plugin.Configuration.ScdVolume
+                        Volume = Plugin.Configuration.ScdVolume * Gain
                     };
                     Volume = floatVolume;
                 }
                 else {
                     var pcmVolume = new VolumeWaveProvider16( LeftRightCombined ) {
-                        Volume = Plugin.Configuration.ScdVolume
+                        Volume = Plugin.Configuration.ScdVolume * Gain
                     };
                     Volume = pcmVolume;
                 }
@@ -239,11 +274,12 @@ namespace VfxEditor.ScdFormat {
 
         public void UpdateVolume() {
             if( Volume == null ) return;
+            var loudness = Plugin.Configuration.ScdVolume * Gain;
             if( Volume is WaveFloatTo16Provider floatVolume ) {
-                floatVolume.Volume = Plugin.Configuration.ScdVolume;
+                floatVolume.Volume = loudness;
             }
             else if( Volume is VolumeWaveProvider16 pcmVolume ) {
-                pcmVolume.Volume = Plugin.Configuration.ScdVolume;
+                pcmVolume.Volume = loudness;
             }
         }
 
@@ -255,6 +291,7 @@ namespace VfxEditor.ScdFormat {
             LeftStream = null;
             RightStream = null;
             CurrentOutput = null;
+            PrevState = PlaybackState.Stopped; // standalone: stopped by hand, it does not loop
         }
 
         public void Dispose() {
@@ -293,7 +330,7 @@ namespace VfxEditor.ScdFormat {
             } );
         }
 
-        private static WaveStream ConvertStream( WaveStream stream ) => stream.WaveFormat.Encoding switch {
+        internal static WaveStream ConvertStream( WaveStream stream ) => stream.WaveFormat.Encoding switch {
             WaveFormatEncoding.Pcm => WaveFormatConversionStream.CreatePcmStream( stream ),
             WaveFormatEncoding.Adpcm => WaveFormatConversionStream.CreatePcmStream( stream ),
             _ => stream

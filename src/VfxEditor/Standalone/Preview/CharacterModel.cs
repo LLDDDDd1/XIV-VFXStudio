@@ -23,6 +23,8 @@ namespace VfxEditor.Standalone.Preview {
         public readonly List<System.Numerics.Vector2> Uvs = [];
         /// <summary>Runs of triangle corners drawn with one material: its colour texture (a game path), or none.</summary>
         public readonly List<(int Start, int Count, string Texture, string Material)> Parts = [];
+        /// <summary>For a model on its own: which piece of it each part (by its start) is.</summary>
+        public readonly Dictionary<int, MeshView.Id> Pieces = [];
         /// <summary>The parts (by their start) that are drawn by a shader of their own.</summary>
         public readonly Dictionary<int, ShaderPart> ShaderParts = [];
         /// <summary>Bone weights per triangle corner (indices into SkinBones); empty for unrigged models.</summary>

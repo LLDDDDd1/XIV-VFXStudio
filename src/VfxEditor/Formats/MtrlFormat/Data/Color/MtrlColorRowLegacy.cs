@@ -63,33 +63,29 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
             ImGui.SameLine();
         }
 
-        protected override void DrawTabs() {
-            using( var tab = ImRaii.TabItem( UiText.Label( "Color" ) ) ) {
-                if( tab ) {
-                    Diffuse.Draw();
-                    SpecularStrength.Draw();
-                    Specular.Draw();
-                    GlossStrength.Draw();
-                    Emissive.Draw();
-                }
-            }
-
-            using( var tab = ImRaii.TabItem( UiText.Label( "Tiling" ) ) ) {
-                if( tab ) {
-                    TileMaterial.Draw();
-                    TileRepeatX.Draw();
-                    TileRepeatY.Draw();
-                    TileSkew.Draw();
-                }
-            }
-        }
+        protected override (string Name, bool Open, System.Action Draw)[] Parts => [
+            ("Color", true, () => {
+                Diffuse.Draw();
+                SpecularStrength.Draw();
+                Specular.Draw();
+                GlossStrength.Draw();
+                Emissive.Draw();
+            }),
+            ("Tiling", false, () => {
+                TileMaterial.Draw();
+                TileRepeatX.Draw();
+                TileRepeatY.Draw();
+                TileSkew.Draw();
+            }),
+        ];
 
         // ===== PREVIEW =========
 
-        public override StmDyeData GetStainTemplate() => Stain == null ? null : Plugin.MtrlManager.StmFileLegacy?.GetDye( DyeRow.Template.Value, ( int )Stain.Id );
+        public override int DyeChannel => Table.File.DyeTableEnabled && DyeRow.Template.Value > 0 ? 0 : -1;
+
+        public override StmDyeData GetStainTemplate() => Standalone.Preview.DyePreview.Colours( true, DyeRow.Template.Value, Stain );
 
         public override void UpdateRender() {
-            StainTemplate = GetStainTemplate();
             Plugin.DirectXManager.MaterialRenderer.SetColorRow( RenderId, File.Instance, this );
         }
     }

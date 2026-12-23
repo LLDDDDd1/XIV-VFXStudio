@@ -3,6 +3,7 @@ using Dalamud.Bindings.ImGui;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using VfxEditor.FileManager;
 using VfxEditor.Formats.MdlFormat.Bone;
 using VfxEditor.Formats.MdlFormat.Bone.V6;
@@ -54,6 +55,10 @@ namespace VfxEditor.Formats.MdlFormat {
         private readonly uint Version;
 
         private readonly MdlStringTable OldStringTable = new();
+        /// <summary>standalone: the submeshes' bones as they were read.</summary>
+        public readonly List<ushort> OldBoneMap = [];
+        // standalone: tools give levels of detail that hold nothing the end of the file as their place, the game 0
+        private readonly bool[] EmptyAtEnd = new bool[6];
 
         private readonly ParsedByteBool IndexBufferStreaming = new( "Index Buffer Streaming" );
         private readonly ParsedByteBool EdgeGeometry = new( "Edge Geometry" );
@@ -85,6 +90,11 @@ namespace VfxEditor.Formats.MdlFormat {
 
         public readonly List<MdlShape> Shapes = []; // TODO
 
+        // standalone: faces have two more tables: 32 bytes for each point where the neck is joined to the body, and since 7.2
+        // 16 bytes (a place and a number) for each vertex. Kept as read; their counts are Unknown 6 and Unknown 9
+        private readonly byte[] NeckTable = [];
+        private readonly byte[] FaceTable = [];
+
         private readonly byte[] Padding;
         private readonly uint StringTablePadding; // Can be weird for when exported from penumbra and other stuff
 
@@ -115,6 +125,11 @@ namespace VfxEditor.Formats.MdlFormat {
             for( var i = 0; i < 3; i++ ) data.IndexBufferOffsets.Add( reader.ReadUInt32() );
             for( var i = 0; i < 3; i++ ) data.VertexBufferSizes.Add( reader.ReadUInt32() );
             for( var i = 0; i < 3; i++ ) data.IndexBufferSizes.Add( reader.ReadUInt32() );
+
+            for( var i = 0; i < 3; i++ ) {
+                EmptyAtEnd[i] = data.VertexBufferSizes[i] == 0 && data.VertexBufferOffsets[i] == reader.BaseStream.Length;
+                EmptyAtEnd[i + 3] = data.IndexBufferSizes[i] == 0 && data.IndexBufferOffsets[i] == reader.BaseStream.Length;
+            }
 
             var _lodCount = reader.ReadByte(); // sometimes != 3, such as with bg/ffxiv/zon_z1/chr/z1c4/bgplate/0001.mdl
             IndexBufferStreaming.Read( reader );
@@ -223,7 +238,26 @@ namespace VfxEditor.Formats.MdlFormat {
             var submeshBoneMapSize = reader.ReadUInt32();
             for( var i = 0; i < submeshBoneMapSize / 2; i++ ) data.SubmeshBoneMap.Add( reader.ReadUInt16() );
 
+            OldBoneMap = data.SubmeshBoneMap;
+            var ends = 0;
+            var withBones = data.SubMeshes.Where( s => s.BoneRange.Count > 0 ).ToList();
+            data.BoneStartsAreEnds = withBones.Count > 0 && withBones.TrueForAll( s => ( ends += s.BoneRange.Count ) == s.BoneRange.Start );
+
             Shapes = data.Shapes; // TODO: ????
+
+            var (neckSize, faceSize) = (Unknown6.Value * 32, ( ushort )Unknown9.Value * 16);
+            if( neckSize + faceSize > 0 ) {
+                // Only when the file has room for them: what comes after ends where the vertices begin
+                var here = reader.BaseStream.Position;
+                bool Ends( long at ) {
+                    if( at >= reader.BaseStream.Length ) return false;
+                    reader.BaseStream.Position = at;
+                    return at + 1 + reader.ReadByte() + 32 * ( 4 + data.StringTable.BoneStrings.Count + unknownCount ) == data.VertexBufferOffsets[0];
+                }
+                var there = Ends( here + neckSize + faceSize ) || !Ends( here ) && here + neckSize + faceSize < data.VertexBufferOffsets[0];
+                reader.BaseStream.Position = here;
+                if( there ) (NeckTable, FaceTable) = (reader.ReadBytes( neckSize ), reader.ReadBytes( faceSize ));
+            }
 
             Padding = reader.ReadBytes( reader.ReadByte() );
 
@@ -262,6 +296,12 @@ namespace VfxEditor.Formats.MdlFormat {
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
 
+            var flat = Standalone.Editor.Pages.New; // standalone: all meshes in one list
+            if( flat ) {
+                using var tab = ImRaii.TabItem( UiText.Label( "Meshes" ) );
+                if( tab ) Standalone.Editor.MeshPage.Draw( this );
+            }
+
             using( var tab = ImRaii.TabItem( UiText.Label( "Parameters" ) ) ) {
                 if( tab ) DrawParameters();
             }
@@ -270,7 +310,8 @@ namespace VfxEditor.Formats.MdlFormat {
                 if( tab ) EidView.Draw();
             }
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Levels of Detail" ) ) ) {
+            if( !flat ) {
+                using var tab = ImRaii.TabItem( UiText.Label( "Levels of Detail" ) );
                 if( tab ) LodView.Draw();
             }
 
@@ -301,10 +342,8 @@ namespace VfxEditor.Formats.MdlFormat {
             Unknown5.Draw();
             BgChangeMaterialIndex.Draw();
             BgCrestChangeMaterialIndex.Draw();
-            Unknown6.Draw();
             Unknown7.Draw();
             Unknown8.Draw();
-            Unknown9.Draw();
         }
 
         private void DrawBoxes() {
@@ -408,10 +447,13 @@ namespace VfxEditor.Formats.MdlFormat {
             foreach( var item in data.ShapesMeshes ) item.Write( writer, data );
             foreach( var item in data.ShapeValues ) item.Write( writer );
 
-            var boneMapPadding = ( uint )FileUtils.NumberToPad( writer.BaseStream.Position + ( data.SubmeshBoneMap.Count * 2 ), 4 );
+            var boneMapPadding = data.KeepBoneMap ? 0 : ( uint )FileUtils.NumberToPad( writer.BaseStream.Position + ( data.SubmeshBoneMap.Count * 2 ), 4 );
             writer.Write( ( uint )data.SubmeshBoneMap.Count * 2 + boneMapPadding );
             foreach( var item in data.SubmeshBoneMap ) writer.Write( item );
             FileUtils.Pad( writer, boneMapPadding );
+
+            writer.Write( NeckTable );
+            writer.Write( FaceTable );
 
             writer.Write( ( byte )Padding.Length );
             writer.Write( Padding );
@@ -455,8 +497,9 @@ namespace VfxEditor.Formats.MdlFormat {
             writer.Write( runtimeSize );
 
             writer.BaseStream.Position = placeholders;
-            foreach( var item in vertexOffsets ) writer.Write( item );
-            foreach( var item in indexOffsets ) writer.Write( item );
+            var end = ( uint )writer.BaseStream.Length;
+            foreach( var (item, i) in vertexOffsets.WithIndex() ) writer.Write( EmptyAtEnd[i] ? end : item );
+            foreach( var (item, i) in indexOffsets.WithIndex() ) writer.Write( EmptyAtEnd[i + 3] ? end : item );
             foreach( var item in vertexSizes ) writer.Write( item );
             foreach( var item in indexSizes ) writer.Write( item );
 
@@ -465,7 +508,7 @@ namespace VfxEditor.Formats.MdlFormat {
                 writer.Write( 0 );
                 writer.Write( vertexOffsets[idx] + vertexSizes[idx] );
                 writer.Write( 0 );
-                writer.Write( 0 );
+                writer.Write( NeckTable.Length > 0 ? item.NeckPoints : 0 );
 
                 writer.Write( vertexSizes[idx] );
                 writer.Write( indexSizes[idx] );

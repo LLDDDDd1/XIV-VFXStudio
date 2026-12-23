@@ -19,7 +19,7 @@ namespace VfxEditor.Ui.Components {
             using var color = ImRaii.PushColor( ImGuiCol.Text, col, isColored );
             using var _ = ImRaii.PushId( idx );
 
-            if( ImGui.Selectable( UiText.Label( GetText( item, idx ) ), item == Selected ) ) Selected = item;
+            if( ImGui.Selectable( UiText.Label( GetText( item, idx ) ), item == Selected ) ) { Selected = item; Standalone.Reveal.Clicked( item ); } // standalone
         }
 
         protected virtual bool DoColor( T item, out Vector4 color ) {

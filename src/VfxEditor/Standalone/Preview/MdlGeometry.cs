@@ -23,12 +23,12 @@ namespace VfxEditor.Standalone.Preview {
         private static readonly FieldInfo EidTranslation = typeof( MdlEid ).GetField( "Translation", BindingFlags.Instance | BindingFlags.NonPublic );
         private static readonly FieldInfo EidRotation = typeof( MdlEid ).GetField( "Rotation", BindingFlags.Instance | BindingFlags.NonPublic );
 
-        public static CharacterModel FromBytes( byte[] data, string source, Func<IEnumerable<string>, bool> shows = null ) {
+        public static CharacterModel FromBytes( byte[] data, string source, Func<IEnumerable<string>, bool> shows = null, MeshView view = null ) {
             using var ms = new MemoryStream( data );
             using var reader = new BinaryReader( ms );
             var file = new MdlFile( reader, false );
             try {
-                return FromFile( file, source, shows );
+                return FromFile( file, source, shows, view );
             }
             finally {
                 file.Dispose();
@@ -36,22 +36,39 @@ namespace VfxEditor.Standalone.Preview {
         }
 
         /// <param name="shows">Whether a submesh with these attributes is drawn; all are without it.</param>
-        public static CharacterModel FromFile( MdlFile file, string source, Func<IEnumerable<string>, bool> shows = null ) {
+        /// <param name="view">For a model on its own: which level of detail, and takes the pieces it has; each becomes a part of its own.</param>
+        public static CharacterModel FromFile( MdlFile file, string source, Func<IEnumerable<string>, bool> shows = null, MeshView view = null ) {
+            var pieces = new List<MeshView.Piece>();
+            var pieceOf = new Dictionary<int, MeshView.Id>();
             var triangles = new List<(Vector3, Vector3)>();
             var uvs = new List<Vector2>();
             var parts = new List<(int, int, string, string)>();
             var skin = new List<(int Bone, float Weight)[]>();
             var skinBones = new List<string>();
             var shaderParts = new Dictionary<int, ShaderPart>();
-            var lod = file.UsedLods.FirstOrDefault() ?? file.AllLods.FirstOrDefault();
+            var lod = ( view == null ? null : file.UsedLods.ElementAtOrDefault( view.Lod ) ) ?? file.UsedLods.FirstOrDefault() ?? file.AllLods.FirstOrDefault();
+            if( view != null ) view.Dyes = 0;
             if( lod != null && MeshesField?.GetValue( lod ) is List<MdlMesh> meshes ) {
-                foreach( var mesh in meshes ) {
+                foreach( var (mesh, number) in meshes.Select( ( m, i ) => (m, i) ) ) {
                     if( mesh.GetIndexCount() < 3 || IndexDataField?.GetValue( mesh ) is not byte[] rawIndex ) continue;
                     try {
                         var start = triangles.Count;
                         var material = typeof( MdlMesh ).GetField( "Material", BindingFlags.Instance | BindingFlags.NonPublic )?.GetValue( mesh ) is Parsing.ParsedString name ? name.Value : null;
-                        var texture = MdlMaterials.Texture( material, source );
+                        var texture = MdlMaterials.Texture( material, source, view );
                         var own = PartPaint.Read( texture ).Kind == "shader" ? new ShaderPart() : null;
+                        if( view != null ) {
+                            foreach( var (id, attributes, indices) in PiecesOf( mesh, number, rawIndex ) ) {
+                                start = triangles.Count;
+                                var painted = own == null ? null : new ShaderPart();
+                                AddMesh( file, mesh, indices, triangles, skin, skinBones, uvs, painted );
+                                pieces.Add( new( id, material, attributes, ( triangles.Count - start ) / 3 ) );
+                                if( triangles.Count == start ) continue;
+                                pieceOf[start] = id;
+                                parts.Add( (start, triangles.Count - start, texture, material) );
+                                if( painted?.Vertices.Count > 0 ) shaderParts[start] = painted;
+                            }
+                            continue;
+                        }
                         AddMesh( file, mesh, shows == null ? rawIndex : Shown( mesh, rawIndex, shows ), triangles, skin, skinBones, uvs, own );
                         if( triangles.Count > start ) parts.Add( (start, triangles.Count - start, texture, material) );
                         if( own?.Vertices.Count > 0 ) shaderParts[start] = own;
@@ -68,12 +85,32 @@ namespace VfxEditor.Standalone.Preview {
             if( uvs.Count == triangles.Count ) model.Uvs.AddRange( uvs );
             model.Parts.AddRange( parts );
             foreach( var (start, own) in shaderParts ) model.ShaderParts[start] = own;
+            foreach( var (start, id) in pieceOf ) model.Pieces[start] = id;
+            if( view != null ) view.Pieces = pieces;
             foreach( var eid in file.Eids ) {
                 var t = ( EidTranslation?.GetValue( eid ) as Parsing.ParsedFloat3 )?.Value ?? Vector3.Zero;
                 var r = ( EidRotation?.GetValue( eid ) as Parsing.ParsedFloat3 )?.Value ?? Vector3.Zero;
                 model.Eids[eid.ElementId.Value] = (eid.ParentBone.Value, t, r);
             }
             return model;
+        }
+
+        /// <summary>What a level of detail can show and hide, without its triangles.</summary>
+        public static List<MeshView.Piece> Pieces( MdlFile file, int level ) => file.UsedLods.ElementAtOrDefault( level ) is not { } lod || MeshesField?.GetValue( lod ) is not List<MdlMesh> meshes ? []
+            : [.. meshes.SelectMany( ( mesh, i ) => Cuts( mesh, i, ( int )mesh.GetIndexCount() * 2 ).Select( c => new MeshView.Piece( c.Id, Field<Parsing.ParsedString>( mesh, "Material" ).Value, c.Attributes, c.Size / 6 ) ) )];
+
+        private static IEnumerable<(MeshView.Id Id, List<string> Attributes, byte[] Indices)> PiecesOf( MdlMesh mesh, int number, byte[] rawIndex ) =>
+            Cuts( mesh, number, Math.Min( ( int )mesh.GetIndexCount() * 2, rawIndex.Length ) ).Select( c => (c.Id, c.Attributes, rawIndex[c.From..( c.From + c.Size )]) );
+
+        /// <summary>Where a mesh's submeshes are in its indices; the whole mesh when it has none, or when they leave some of it out.</summary>
+        private static IEnumerable<(MeshView.Id Id, List<string> Attributes, int From, int Size)> Cuts( MdlMesh mesh, int number, int whole ) {
+            var subs = Field<List<MdlSubMesh>>( mesh, "Submeshes" );
+            var cuts = subs.Select( s => (From: ( int )s.IndexBufferOffset - ( int )mesh.IndexBufferOffset, Size: ( int )s.GetIndexCount() * 2) ).ToList();
+            if( cuts.Count == 0 || cuts.Any( c => c.From < 0 || c.From + c.Size > whole ) || cuts.Sum( c => c.Size ) != whole ) {
+                yield return (new( number, 0 ), [.. subs.SelectMany( s => s.Attributes.Select( a => a.Value ) ).Distinct()], 0, whole);
+                yield break;
+            }
+            for( var i = 0; i < subs.Count; i++ ) yield return (new( number, i ), [.. subs[i].Attributes.Select( a => a.Value )], cuts[i].From, cuts[i].Size);
         }
 
         // The indices without those of the submeshes that are not shown

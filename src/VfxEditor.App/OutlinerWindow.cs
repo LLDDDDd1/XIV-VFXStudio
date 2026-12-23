@@ -14,6 +14,11 @@ namespace VfxEditor.App;
 internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
     private readonly VfxEditor.Standalone.Core.Orbit Circle = new();
     private bool Spread = true;
+    private bool OnName, OverName;
+    /// <summary>Part of another window: only the tree and its buttons.</summary>
+    public bool Embedded;
+    /// <summary>Whose nodes are being dragged: dropped in the other effect's tree they are copied there.</summary>
+    private static EffectSelection? DragFrom;
     public const string Title = "大纲¦Outliner###Outliner";
     public bool IsOpen;
     /// <summary>Something else to list, when that is what the preview shows.</summary>
@@ -165,8 +170,6 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
 
     // ===== Making and moving nodes =====
 
-    private static readonly List<byte[]> Copied = [];
-
     /// <summary>A node of each kind made from the editor's default, the same as its "+" in the editor.</summary>
     private static void New( AvfxFile file, string kind ) {
         file.Import( kind switch {
@@ -179,24 +182,6 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         } );
     }
 
-    private void CopyNodes() {
-        Copied.Clear();
-        foreach( var node in selection.Nodes ) {
-            using var stream = new System.IO.MemoryStream();
-            node.Write( new System.IO.BinaryWriter( stream ) );
-            Copied.Add( stream.ToArray() );
-        }
-        selection.Say( $"已复制 {Copied.Count} 个，可粘贴到这个或别的特效¦Copied {Copied.Count}; paste here or into another effect" );
-    }
-
-    private void PasteNodes( AvfxFile file ) {
-        foreach( var data in Copied ) {
-            using var reader = new System.IO.BinaryReader( new System.IO.MemoryStream( data ) );
-            file.Import( reader, data.Length, false, null );
-        }
-        selection.Touch();
-    }
-
     private static readonly (string Kind, FontAwesomeIcon Icon, string Label)[] Kinds = [
         ("timeline", FontAwesomeIcon.Clock, "新建时间轴¦New timeline"),
         ("binder", FontAwesomeIcon.Link, "新建绑定点¦New binder"),
@@ -207,12 +192,14 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
 
     /// <summary>The row of buttons over the tree.</summary>
     private void Toolbar( AvfxFile file ) {
-        foreach( var (kind, icon, label) in Kinds ) {
-            if( Gui.Tool( icon, label ) ) New( file, kind );
+        if( !Embedded ) {
+            foreach( var (kind, icon, label) in Kinds ) {
+                if( Gui.Tool( icon, label ) ) New( file, kind );
+                ImGui.SameLine();
+            }
+            ImGui.TextDisabled( "|" );
             ImGui.SameLine();
         }
-        ImGui.TextDisabled( "|" );
-        ImGui.SameLine();
         void Do( FontAwesomeIcon icon, string label, bool can, Action action ) {
             ImGui.BeginDisabled( !can );
             if( Gui.Tool( icon, label ) ) action();
@@ -220,22 +207,31 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
             ImGui.SameLine();
         }
         var any = selection.Nodes.Count > 0;
-        Do( FontAwesomeIcon.Copy, "复制（Ctrl+C）¦Copy (Ctrl+C)", any, CopyNodes );
-        Do( FontAwesomeIcon.Paste, "粘贴（Ctrl+V）¦Paste (Ctrl+V)", Copied.Count > 0, () => PasteNodes( file ) );
+        Do( FontAwesomeIcon.Copy, "复制，连同用到的贴图和模型；可粘贴到别的特效、别的窗口（Ctrl+C）¦Copy with the textures and models it uses; pastes into other effects and other windows (Ctrl+C)", any, () => NodeClipboard.Copy( selection ) );
+        Do( FontAwesomeIcon.Paste, NodeClipboard.Current is { } clip ? $"粘贴 {clip.Summary().Split( '¦' )[0]}，来自 {clip.From}（Ctrl+V）¦Paste {clip.Summary().Split( '¦' )[1]} from {clip.From} (Ctrl+V)" : "粘贴（Ctrl+V）¦Paste (Ctrl+V)", NodeClipboard.Current != null, () => NodeClipboard.Paste( selection ) );
         Do( FontAwesomeIcon.Clone, "复制一份（Shift+D）¦Duplicate (Shift+D)", any, () => selection.Duplicate() );
         Do( FontAwesomeIcon.Trash, "删除（X）¦Delete (X)", any, selection.Delete );
+        if( selection.Other?.Invoke() is { File: { } beside } other ) Do( Embedded ? FontAwesomeIcon.ArrowLeft : FontAwesomeIcon.ArrowRight, $"复制到旁边的 {NodeClipboard.NameOf( beside )}（也可以直接拖过去）¦Copy into {NodeClipboard.NameOf( beside )} beside it (or drag it there)", any, () => NodeClipboard.Send( selection, other ) );
+        else if( Beside != null ) Do( FontAwesomeIcon.Columns, "并排打开另一个特效，互相拖动复制¦Another effect beside this one, to drag nodes between them", true, Beside );
         ImGui.NewLine();
     }
 
-    /// <summary>The menu's own part here: making nodes, copying and pasting.</summary>
+    /// <summary>Opens the second effect beside this one.</summary>
+    public Action? Beside;
+
+    /// <summary>The menu's own part here: making nodes.</summary>
     private void MenuItems( AvfxFile file ) {
         ImGui.Separator();
         if( Gui.BeginMenu( "新建¦New" ) ) {
             foreach( var (kind, _, label) in Kinds ) if( Gui.MenuItem( label ) ) New( file, kind );
             ImGui.EndMenu();
         }
-        if( Gui.MenuItem( "复制到剪贴板¦Copy", "Ctrl+C", false, selection.Nodes.Count > 0 ) ) CopyNodes();
-        if( Gui.MenuItem( "粘贴¦Paste", "Ctrl+V", false, Copied.Count > 0 ) ) PasteNodes( file );
+    }
+
+    /// <summary>The whole panel, in a child of its own: the keys are for the one that was clicked in.</summary>
+    public void DrawIn( AvfxFile file, Vector2 size ) {
+        if( ImGui.BeginChild( "##outline", size ) ) DrawBody( file );
+        ImGui.EndChild();
     }
 
     private void DrawBody( AvfxFile file ) {
@@ -255,10 +251,13 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         }
         Clicked = false;
 
-        var panel = selection.Nodes.Count > 0 ? ImGui.GetFrameHeightWithSpacing() * 8.15f + ( selection.Note.Length > 0 ? ImGui.GetTextLineHeightWithSpacing() * 2 : 0 ) : ImGui.GetTextLineHeightWithSpacing() * 3;
+        var panel = Embedded ? 0 : selection.Nodes.Count > 0 ? ImGui.GetFrameHeightWithSpacing() * 8.15f + ( selection.Note.Length > 0 ? ImGui.GetTextLineHeightWithSpacing() * 2 : 0 ) : ImGui.GetTextLineHeightWithSpacing() * 3;
         ImGui.BeginChild( "##nodes", new Vector2( 0, -panel ), ImGuiChildFlags.Borders, ImGuiWindowFlags.HorizontalScrollbar );
         var nodes = CachedRowNodes;
-        var flags = ImGuiMultiSelectFlags.ClearOnEscape | ImGuiMultiSelectFlags.BoxSelect1D | ImGuiMultiSelectFlags.ClearOnClickVoid;
+        // Pressed on a name, selected or not, the node is dragged; pressed beside the names, a box selects
+        if( !ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) OnName = OverName;
+        OverName = false;
+        var flags = ImGuiMultiSelectFlags.ClearOnEscape | ImGuiMultiSelectFlags.ClearOnClickVoid | ( OnName ? 0 : ImGuiMultiSelectFlags.BoxSelect1D );
         var multi = ImGui.BeginMultiSelect( flags, selection.Nodes.Count, rows.Count );
         Apply( multi, nodes );
         var keep = multi.RangeSrcItem; // where a Shift click's range starts from has to be drawn
@@ -276,17 +275,21 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         // A right click on the empty part: the same menu, to make something new
         if( ImGui.IsWindowHovered() && !ImGui.IsAnyItemHovered() && ImGui.IsMouseReleased( ImGuiMouseButton.Right ) ) Menu.Open( [] );
         ImGui.EndChild();
+        // Dropped beside the rows: it plays there as it did where it came from
+        if( DragFrom != null && DragFrom != selection && ImGui.BeginDragDropTarget() ) {
+            if( ImGui.AcceptDragDropPayload( "EffectNodes" ).Handle != null ) { NodeClipboard.Send( DragFrom, selection ); ImGui.SetWindowFocus(); } // Ctrl+Z now takes it back here
+            ImGui.EndDragDropTarget();
+        }
         Menu.Draw( () => nodes.Distinct(), () => MenuItems( file ) );
         if( Dropped is { } drop ) {
             Dropped = null;
-            Move( file, rows, drop.To, drop.Share );
+            if( DragFrom is { } from && from != selection ) { NodeClipboard.Send( from, selection, drop.To ); ImGui.SetWindowFocus(); }
+            else Move( file, rows, drop.To, drop.Share );
         }
 
-        if( ImGui.IsWindowFocused( ImGuiFocusedFlags.RootAndChildWindows ) && Renaming == null ) {
+        if( ImGui.IsWindowFocused( Embedded ? ImGuiFocusedFlags.ChildWindows : ImGuiFocusedFlags.RootAndChildWindows ) && Renaming == null ) {
             if( !ImGui.GetIO().WantTextInput && EffectSelection.Key( ImGuiKey.A, shift: true ) ) ImGui.OpenPopup( "##ShiftANew" );
             selection.HandleKeys( () => nodes.Distinct(), out _ );
-            if( !ImGui.GetIO().WantTextInput && EffectSelection.Key( ImGuiKey.C, ctrl: true ) && selection.Nodes.Count > 0 ) CopyNodes();
-            if( !ImGui.GetIO().WantTextInput && EffectSelection.Key( ImGuiKey.V, ctrl: true ) && Copied.Count > 0 ) PasteNodes( file );
             if( EffectSelection.Key( ImGuiKey.F2 ) && selection.Active is { } active && !ImGui.GetIO().WantTextInput ) {
                 (Renaming, NewName, FocusRename) = (active, active.GetRenamed() ?? "", true);
             }
@@ -295,7 +298,7 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
             foreach( var (kind, _, label) in Kinds ) if( Gui.MenuItem( label ) ) New( file, kind );
             ImGui.EndPopup();
         }
-        FrameProfile.Time( "  outliner: panel", () => DrawPanel( file ) );
+        if( !Embedded ) FrameProfile.Time( "  outliner: panel", () => DrawPanel( file ) );
     }
 
     private void Apply( ImGuiMultiSelectIOPtr io, List<AvfxNode> rows ) {
@@ -374,11 +377,14 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         else {
             ImGui.SetNextItemSelectionUserData( index );
             ImGui.Selectable( $"{EffectSelection.NameOf( node )}###node", selection.Has( node ), ImGuiSelectableFlags.AllowDoubleClick );
+            if( ImGui.IsItemHovered() && ImGui.GetIO().MousePos.X <= ImGui.GetItemRectMin().X + ImGui.CalcTextSize( EffectSelection.NameOf( node ) ).X + ImGui.GetStyle().ItemSpacing.X ) OverName = true;
             if( Reveal && node == selection.Active ) { ImGui.SetScrollHereY( 0.5f ); Reveal = false; }
             if( selection.Has( node ) && ImGui.BeginDragDropSource() ) {
+                DragFrom = selection;
                 ImGui.SetDragDropPayload( "EffectNodes", null, 0 );
                 Gui.TextUnformatted( selection.Nodes.Count > 1 ? $"{selection.Nodes.Count} 个节点¦{selection.Nodes.Count} nodes" : EffectSelection.NameOf( node ) );
                 Gui.TextDisabled( "放到新的上级；按住 Ctrl 两边都保留¦Drop on its new parent; Ctrl keeps the old one too" );
+                if( selection.Other?.Invoke() is { File: not null } ) Gui.TextDisabled( "拖到旁边的特效里：连同贴图一起复制过去¦Into the effect beside it: copied there with its textures" );
                 ImGui.EndDragDropSource();
             }
             if( ImGui.BeginDragDropTarget() ) {
@@ -402,7 +408,7 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
     private void Switches( AvfxNode node ) {
         var side = ImGui.GetFrameHeight();
         var draw = ImGui.GetWindowDrawList();
-        var soloable = node is AvfxTimeline or AvfxEmitter or AvfxParticle;
+        var soloable = !selection.Side && ( node is AvfxTimeline or AvfxEmitter or AvfxParticle );
         var at = ImGui.GetCursorScreenPos();
         if( ImGui.InvisibleButton( "##solo", new Vector2( side * 0.8f, side ) ) && soloable ) {
             foreach( var n in selection.Has( node ) ? selection.Nodes.ToList() : [node] ) selection.ToggleSolo( n );

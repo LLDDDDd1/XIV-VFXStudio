@@ -36,7 +36,7 @@ namespace VfxEditor.Standalone.Editor {
             return changed;
         }
 
-        private static bool Fields( string label, Span<float> values, string format ) {
+        public static bool Fields( string label, Span<float> values, string format = "%.3f" ) {
             var hash = label.IndexOf( "##", StringComparison.Ordinal );
             var shown = hash < 0 ? label : label[..hash];
             ImGui.PushID( label );

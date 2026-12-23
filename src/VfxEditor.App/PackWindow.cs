@@ -147,9 +147,15 @@ internal sealed partial class PackWindow( nint owner, Func<List<(string Place, s
         Working = Task.Run( work );
     }
 
-    /// <summary>Self-test: mods brought in one after another ("=x.pmp" as an option), then written.</summary>
+    /// <summary>Self-test: mods brought in one after another ("=x.pmp" as an option), then written. "page:tbse" shows an option, "open:tbse:name" opens a file of it.</summary>
     public void Test( IEnumerable<string> mods, string? output ) {
-        foreach( var mod in mods ) Waiting.Enqueue( () => { if( mod.EndsWith( ".pmp" ) ) Import( mod.TrimStart( '=' ), mod.StartsWith( '=' ) ? How.Option : How.Whole ); else AddFiles( Pack.Always, [mod] ); } );
+        foreach( var mod in mods ) if( mod.Split( ':' ) is ["page" or "open" or "find", ..] act ) Waiting.Enqueue( () => {
+            if( Pack.FindGroup( act[1] ) is null && Pack.Groups.Find( g => g.Name == act[1] ) is { } group ) { Chosen = group.Id; return; }
+            var option = Pack.Options.Select( o => o.Option ).First( o => o.Id == act[1] || o.Name == act[1] );
+            Chosen = option.Id;
+            if( act.Length > 2 ) Open( option, option.Files.First( f => f.GamePath.EndsWith( act[2] ) ) );
+        } );
+        else Waiting.Enqueue( () => { if( mod.EndsWith( ".pmp" ) ) Import( mod.TrimStart( '=' ), mod.StartsWith( '=' ) ? How.Option : How.Whole ); else AddFiles( Pack.Always, [mod] ); } );
         if( output != null ) Waiting.Enqueue( () => Check( output ) );
     }
     private readonly Queue<Action> Waiting = new();
@@ -235,13 +241,7 @@ internal sealed partial class PackWindow( nint owner, Func<List<(string Place, s
 
     /// <summary>The mod as it looks with this option chosen, in the running game until it is taken back.</summary>
     private void TryInGame( ModPack.Option option ) {
-        var mine = Pack.GroupOf( option );
-        Dictionary<string, string> files = [];
-        void Put( ModPack.Option from ) { foreach( var f in from.Files.Where( f => f.GamePath.Length > 0 ) ) files[f.GamePath] = f.Stored; }
-        Put( Pack.Always );
-        foreach( var group in Pack.Groups.Where( g => g.Kept == null && g != mine ).OrderBy( g => g.Priority ) )
-            foreach( var on in group.Multi ? group.Options.Where( o => o.On ).OrderBy( o => o.Priority ) : group.Options.Where( o => o == ModPack.Chosen( group ) ) ) Put( on );
-        Put( option );
+        var files = Look( option );
         var label = Pack.Label( option );
         Run( "正在送进游戏…¦Sending it to the game…", () => {
             if( files.Count > 0 ) GameBridge.Push( files.Select( f => new ModExport.Item( f.Key, ModPack.Read( f.Value ) ) ) );
@@ -314,12 +314,15 @@ internal sealed partial class PackWindow( nint owner, Func<List<(string Place, s
         var list = files.Select( f => (File: f, Path: known[f].FirstOrDefault() ?? SkillReplace.GamePathOf( f ) ?? Named( f, root )) ).ToList();
         List<(string Path, string Stored, string File)> read = [];
         List<string> failed = [];
+        var (kept, tables) = (BoneFiles( Pack, option ), ( JArray )option.Settings.DeepClone());
+        ExtraBones.Answer bones = new( [], [], [] );
         Run( "正在加入文件…¦Adding files…", () => {
             foreach( var (file, path) in list ) {
                 try { read.Add( (path, Stored( file, path ), file) ); }
                 catch( Exception e ) { failed.Add( e is ArgumentException ? Plain( e.Message ) : $"{Path.GetFileName( file )}: {e.Message}" ); }
                 Progress = ( read.Count + failed.Count ) / ( float )list.Count;
             }
+            bones = NewBones( kept, tables, read.Select( r => (r.Path, r.Stored, r.File) ).ToList() );
         }, () => Change( () => {
             if( Pack.Find( id ) is not { } to ) return;
             foreach( var (path, stored, file) in read ) {
@@ -327,18 +330,11 @@ internal sealed partial class PackWindow( nint owner, Func<List<(string Place, s
                 else to.Files.Add( new() { GamePath = path, Stored = stored, From = file } );
             }
             var blank = read.Count( r => r.Path.Length == 0 );
-            Say( $"已加入 {read.Count} 个文件{( blank > 0 ? $"，其中 {blank} 个要填游戏路径" : "" )}¦Added {read.Count} files{( blank > 0 ? $"; {blank} still need a game path" : "" )}", false );
+            var also = PutBones( to, bones ).Split( '¦' );
+            Say( $"已加入 {read.Count} 个文件{( blank > 0 ? $"，其中 {blank} 个要填游戏路径" : "" )}{also[0]}¦Added {read.Count} files{( blank > 0 ? $"; {blank} still need a game path" : "" )}{also[^1]}", false );
+            if( bones.Notes.Count > 0 ) Say( string.Join( "\n", bones.Notes.Select( Plain ) ), true );
             if( failed.Count > 0 ) Say( string.Join( "\n", failed ), true );
         } ) );
-    }
-
-    private void Swap( ModPack.PackFile row, string file ) {
-        try {
-            var stored = Stored( file, row.GamePath );
-            Change( () => (row.Stored, row.FromMod, row.From) = (stored, false, file) );
-            Say( $"已换成 {Path.GetFileName( file )}¦Now {Path.GetFileName( file )}" );
-        }
-        catch( Exception e ) { Say( e.Message, true ); }
     }
 
     /// <summary>A file dropped on the window: a mod is brought in, any other goes into the option that is shown.</summary>
@@ -377,19 +373,28 @@ internal sealed partial class PackWindow( nint owner, Func<List<(string Place, s
     }
 
     /// <summary>The file in the pack an editor's file came from or went into; its path may have been changed since.</summary>
-    private ModPack.PackFile? Home( (string Option, string GamePath, string Stored) from ) => Pack.Find( from.Option ) is { } option ? option.Files.Find( f => f.Stored == from.Stored ) ?? option.Files.Find( f => f.GamePath == from.GamePath && f.GamePath.Length > 0 ) : null;
+    private ModPack.PackFile? Home( (string Option, string GamePath, string Stored) from ) => Pack.Find( from.Option ) is { } option ? option.Files.Find( f => f.Stored == from.Stored ) ?? option.Files.Find( f => f.GamePath == from.GamePath && f.GamePath.Length > 0 )
+        : Pack.FindGroup( from.Option ) is { Kept: not null } group && ModPack.FilesOf( group ).Any( f => f.Path == from.GamePath && f.Stored == from.Stored ) ? new() { GamePath = from.GamePath, Stored = from.Stored, FromMod = true } : null;
 
-    private static bool Has( ModPack.Option option, Edit edit ) => option.Files.Any( f => ( f.GamePath == edit.Target || edit.Target.Length == 0 ) && ModPack.Holds( f.Stored, edit.Hash ) );
+    private static bool Has( ModPack.Option? option, Edit edit ) => option != null && option.Files.Any( f => ( f.GamePath == edit.Target || edit.Target.Length == 0 ) && ModPack.Holds( f.Stored, edit.Hash ) );
 
     /// <summary>The changes no option has yet.</summary>
-    private List<Edit> Waits() => [.. Edits.Where( e => !Pack.Options.Any( o => Has( o.Option, e ) ) )];
+    private List<Edit> Waits() => [.. Edits.Where( e => !Pack.Options.Any( o => Has( o.Option, e ) ) && !Pack.Groups.Any( g => g.Kept != null && ModPack.FilesOf( g ).Any( f => f.Path == e.Target && ModPack.Holds( f.Stored, e.Hash ) ) ) )];
 
     /// <summary>The model swap a changed file is part of: its dozens of files count as one thing.</summary>
     private static ModelSwap.Swap? SwapOf( Edit edit ) => edit.Place.Length == 0 && ModelSwap.Of( edit.Target ) is { } swap && ReferenceEquals( swap.Files[edit.Target], edit.Data ) ? swap : null;
 
     private static string NameOf( Edit edit ) => SwapOf( edit ) is { } swap ? $"{swap.Target.Name} → {swap.SourceName}" : Path.GetFileName( edit.Target.Length > 0 ? edit.Target : edit.Key );
 
-    private void Put( ModPack.Option option, Edit edit ) {
+    /// <param name="option">Null for a kept group: back into the place the file was opened from.</param>
+    private void Put( ModPack.Option? option, Edit edit ) {
+        if( option == null ) {
+            if( !Opened.TryGetValue( edit.Key, out var place ) || Pack.FindGroup( place.Option ) is not { Kept: not null } group ) return;
+            var changed = ModPack.Keep( edit.Data, place.GamePath );
+            ModPack.Replace( group, place.GamePath, place.Stored, changed );
+            Opened[edit.Key] = place with { Stored = changed };
+            return;
+        }
         var old = Opened.TryGetValue( edit.Key, out var from ) && from.Option == option.Id ? Home( from ) : null;
         old ??= edit.Target.Length > 0 ? option.Files.Find( f => f.GamePath == edit.Target ) : null;
         var stored = ModPack.Keep( edit.Data, edit.Target.Length > 0 ? edit.Target : edit.Key );
@@ -558,11 +563,12 @@ internal sealed partial class PackWindow( nint owner, Func<List<(string Place, s
         Toasts.Show( Gui.T( $"已存进 {Pack.Label( option )}¦Saved into {Pack.Label( option )}" ) );
     }
 
-    private void Open( ModPack.Option option, ModPack.PackFile file ) {
+    private void Open( ModPack.Option option, ModPack.PackFile file ) => Open( option.Id, file );
+
+    /// <param name="holder">The option it is in, or the kept group.</param>
+    private void Open( string holder, ModPack.PackFile file ) {
         var path = ModPack.Copy( file );
-        Opened[path] = (option.Id, file.GamePath, file.Stored);
-        // Textures only this mod has, for the preview
-        foreach( var other in Pack.Options.SelectMany( o => o.Option.Files ).Concat( option.Files ).Where( f => HostUi.IsTexture( f.GamePath ) && ModPack.Size( f.Stored ) > 0 && !Dalamud.GameFileExists( f.GamePath ) ) ) GameOverlay.AddMade( other.GamePath, ModPack.PathOf( other.Stored ) );
+        Opened[path] = (holder, file.GamePath, file.Stored);
         openFile( path, file.GamePath );
     }
 
@@ -990,9 +996,9 @@ internal sealed partial class PackWindow( nint owner, Func<List<(string Place, s
         ShowProblems( All.Where( p => p.Where == group.Id || group.Options.Any( o => o.Id == p.Where ) ), true );
         if( group.Kept != null ) {
             Modern.Title( group.Name );
-            Modern.Hint( FontAwesomeIcon.InfoCircle, $"这是 Penumbra 的特殊分组（{group.Type}），会原样保留，这里只能看和删除。要改它请用 Penumbra。¦This is a special Penumbra group ({group.Type}). It is kept as it is; change it in Penumbra." );
+            Modern.Hint( FontAwesomeIcon.InfoCircle, $"这是 Penumbra 的特殊分组（{group.Type}），会原样保留，里面的文件可以打开、更换；选项怎么分要在 Penumbra 里改。¦This is a special Penumbra group ({group.Type}). Its files can be opened and replaced; how its options work is changed in Penumbra." );
             ImGui.Spacing();
-            foreach( var path in ModPack.PathsOf( group ).Take( 200 ) ) Gui.TextDisabled( path );
+            KeptPage( group );
             return;
         }
         Text( "组名¦Group", "group", "例如 颜色¦e.g. Colour", ref group.Name );
@@ -1076,8 +1082,14 @@ internal sealed partial class PackWindow( nint owner, Func<List<(string Place, s
 
         if( Modern.Primary( FontAwesomeIcon.Play, "在游戏里试¦Try it in the game", Modern.Green, Working == null && Checking == null ) ) TryInGame( option );
         if( ImGui.IsItemHovered() ) Gui.SetTooltip( "临时换上这个选项看效果，不用安装。需要游戏开着并装好 VFX Studio 插件¦Shows this option in the game for now, without installing. Needs the game with the VFX Studio plugin" );
+        Modern.Flow( "添加替换¦Add a replacement", true );
+        if( Modern.Secondary( FontAwesomeIcon.Plus, "添加替换¦Add a replacement", Working == null ) ) {
+            Change( () => option.Files.Insert( 0, new() ) );
+            (FileKind, FileWords) = ("", "");
+        }
+        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "加一行：先选要替换游戏里的哪个文件，再选用你的哪个文件¦Adds a line: which of the game's files to replace, and which of yours to use" );
         Modern.Flow( "添加文件…¦Add files…", true );
-        if( Modern.Secondary( FontAwesomeIcon.Plus, "添加文件…¦Add files…", Working == null ) && NativeDialogs.OpenFiles( owner, "游戏文件¦Game files", "*.*" ) is { Count: > 0 } picked ) AddFiles( option, picked );
+        if( Modern.Secondary( FontAwesomeIcon.File, "添加文件…¦Add files…", Working == null ) && NativeDialogs.OpenFiles( owner, "游戏文件¦Game files", "*.*" ) is { Count: > 0 } picked ) AddFiles( option, picked );
         Modern.Flow( "添加文件夹…¦Add a folder…", true );
         if( Modern.Secondary( FontAwesomeIcon.FolderOpen, "添加文件夹…¦Add a folder…", Working == null ) && NativeDialogs.OpenFolder( owner, "选择按游戏路径摆放的文件夹¦A folder laid out like the game's paths" ) is { } folder ) {
             var found = Directory.EnumerateFiles( folder, "*", SearchOption.AllDirectories ).Where( f => GuessPath( f, folder ).Length > 0 || Useful( f ) ).ToList();
@@ -1088,13 +1100,16 @@ internal sealed partial class PackWindow( nint owner, Func<List<(string Place, s
         ImGui.Spacing();
 
         Fill( option );
+        LackingBones( option );
         Files( option );
-        if( option.Settings.Count > 0 || option.Swaps.Count > 0 ) {
+        ExtraBoneSection( option );
+        var rest = option.Settings.OfType<JObject>().Where( s => ExtraBones.From( s ) == null ).ToList(); // the others have their own place above
+        if( rest.Count > 0 || option.Swaps.Count > 0 ) {
             ImGui.Spacing();
-            if( Gui.CollapsingHeader( $"另外带着 {option.Settings.Count} 条游戏表设置、{option.Swaps.Count} 个路径转接¦Also {option.Settings.Count} table settings and {option.Swaps.Count} file swaps###rest" ) ) {
+            if( Gui.CollapsingHeader( $"另外带着 {rest.Count} 条游戏表设置、{option.Swaps.Count} 个路径转接¦Also {rest.Count} table settings and {option.Swaps.Count} file swaps###rest" ) ) {
                 Modern.Hint( "来自原模组，或装备特效显示所需。会原样写进模组。¦From the mod it came from, or needed for gear effects to show. Written as they are." );
-                foreach( var (setting, i) in option.Settings.OfType<JObject>().Select( ( s, i ) => (s, i) ).ToList().Take( 100 ) ) {
-                    if( Modern.Icon( FontAwesomeIcon.Times, "去掉¦Remove", $"set{i}" ) ) { Change( () => option.Settings.RemoveAt( i ) ); break; }
+                foreach( var (setting, i) in rest.Select( ( s, i ) => (s, i) ).Take( 100 ) ) {
+                    if( Modern.Icon( FontAwesomeIcon.Times, "去掉¦Remove", $"set{i}" ) ) { Change( () => setting.Remove() ); break; }
                     ImGui.SameLine();
                     var about = GearSettings.Describe( setting );
                     ImGui.AlignTextToFramePadding();
@@ -1115,66 +1130,4 @@ internal sealed partial class PackWindow( nint owner, Func<List<(string Place, s
     }
 
     private static string Bytes( long size ) => size < 0 ? "?" : size < 1024 ? $"{size} B" : size < 1 << 20 ? $"{size / 1024.0:0.#} KB" : $"{size / 1048576.0:0.#} MB";
-
-    private void Files( ModPack.Option option ) {
-        if( option.Files.Count == 0 ) {
-            Modern.Card( "##none", () => Modern.Hint( FontAwesomeIcon.Download, Pack.GroupOf( option ) == null ? "还没有文件。用上面的按钮加入，或把文件、文件夹直接拖进来。¦No files yet. Use the buttons above, or drop files and folders here." : "还没有文件。改好特效后这里会出现“放进”按钮，也可以把文件、文件夹直接拖进来；留空就是“原版”。¦No files yet. Use the buttons above, or drop files and folders here; empty means the original." ) );
-            return;
-        }
-        if( !ImGui.BeginTable( "##files", 3, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY, new Vector2( 0, MathF.Min( ( ImGui.GetFrameHeight() + ImGui.GetStyle().CellPadding.Y * 2 ) * ( option.Files.Count + 1 ) + 8 * S, MathF.Max( 160 * S, ImGui.GetContentRegionAvail().Y - 70 * S ) ) ) ) ) return;
-        ImGui.TableSetupScrollFreeze( 0, 1 );
-        Gui.TableSetupColumn( $"替换的游戏路径（{option.Files.Count}）¦Replaces ({option.Files.Count})", ImGuiTableColumnFlags.WidthStretch, 1 );
-        Gui.TableSetupColumn( "大小¦Size", ImGuiTableColumnFlags.WidthFixed, 74 * S );
-        ImGui.TableSetupColumn( "##do", ImGuiTableColumnFlags.WidthFixed, IconWidth * 2 + EditWidth + ImGui.GetStyle().ItemSpacing.X * 2 );
-        ImGui.TableHeadersRow();
-        var bad = All.Where( p => p.Where == option.Id && p.Path.Length > 0 ).GroupBy( p => p.Path ).ToDictionary( g => g.Key, g => g.Any( p => p.Error ) );
-        ModPack.PackFile? gone = null;
-        foreach( var file in option.Files ) {
-            ImGui.PushID( file.GetHashCode() );
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            var top = ImGui.GetCursorScreenPos();
-            var (icon, colour) = Modern.Kind( file.GamePath.Length > 0 ? file.GamePath : file.Stored );
-            var slot = SlotFx.Is( file.GamePath );
-            if( slot ) (icon, colour) = (FontAwesomeIcon.Star, Modern.Orchid);
-            var failed = file.GamePath.Length == 0 || bad.GetValueOrDefault( file.GamePath );
-            if( failed ) (icon, colour) = (FontAwesomeIcon.ExclamationTriangle, Modern.Red);
-            ImGui.PushStyleColor( ImGuiCol.Text, colour );
-            ImGui.PushStyleColor( ImGuiCol.Button, Vector4.Zero );
-            ImGui.Button( $"{icon.ToIconString()}##drag", new Vector2( 28 * S, 0 ) );
-            ImGui.PopStyleColor( 2 );
-            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "拖到左边别的选项上，就移过去¦Drag it onto another option on the left to move it there" );
-            if( ImGui.BeginDragDropSource() ) { Drag( file ); ImGui.TextUnformatted( Path.GetFileName( file.GamePath ) ); ImGui.EndDragDropSource(); }
-            ImGui.SameLine( 0, 2 * S );
-            ImGui.SetNextItemWidth( -1 );
-            ImGui.PushStyleColor( ImGuiCol.FrameBg, file.GamePath.Length == 0 ? new Vector4( 0.5f, 0.15f, 0.15f, 0.5f ) : Vector4.Zero );
-            if( Gui.InputTextWithHint( "##path", file.From.Length > 0 ? $"{Path.GetFileName( file.From )}：填要替换的游戏路径¦{Path.GetFileName( file.From )}: the game path to replace" : "填要替换的游戏路径，例如 vfx/common/eff/xxx.avfx¦The game path to replace", ref file.GamePath, 256, slot ? ImGuiInputTextFlags.ReadOnly : 0 ) ) Dirty = true;
-            ImGui.PopStyleColor();
-            if( ImGui.IsItemDeactivatedAfterEdit() ) {
-                file.GamePath = ModPack.Game( file.GamePath );
-                // A picture given a texture's path becomes that texture
-                if( TexImport.IsGame( file.GamePath ) && TexImport.Is( file.Stored ) && !TexImport.IsGame( file.Stored ) )
-                    try { file.Stored = Stored( ModPack.PathOf( file.Stored ), file.GamePath ); } catch( Exception e ) { Say( e.Message, true ); }
-                Dirty = true;
-            }
-            if( ImGui.IsItemHovered() && ImGui.CalcTextSize( file.GamePath ).X > ImGui.GetItemRectSize().X - 8 * S ) ImGui.SetTooltip( file.GamePath );
-            ImGui.TableNextColumn();
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextDisabled( Bytes( ModPack.Size( file.Stored ) ) );
-            ImGui.TableNextColumn();
-            ImGui.BeginDisabled( slot || file.GamePath.Length == 0 || FormatRegistry.Get( file.GamePath ) == null && !HostUi.IsTexture( file.GamePath ) );
-            if( ImGui.Button( $"{FontAwesomeIcon.PencilAlt.ToIconString()} {Gui.T( "编辑¦Edit" )}##open", new Vector2( EditWidth, 0 ) ) ) Open( option, file );
-            if( ImGui.IsItemHovered( ImGuiHoveredFlags.AllowWhenDisabled ) ) Gui.SetTooltip( slot ? "SlotFX 成品不能直接改¦Finished SlotFX files are not edited" : "在编辑器里打开。改完回来，点“更新”就放回这里¦Open in its editor. Back here, \"Update\" puts the changes in" );
-            ImGui.EndDisabled();
-            ImGui.SameLine();
-            if( Modern.Icon( FontAwesomeIcon.ExchangeAlt, "换成别的文件…¦Use another file…", "swap" ) && NativeDialogs.OpenFile( owner, "替换成¦Replace with", TexImport.IsGame( file.GamePath ) ? TexImport.Patterns : $"*{Path.GetExtension( file.GamePath )}" ) is { } other ) Swap( file, other );
-            ImGui.SameLine();
-            if( Modern.Icon( FontAwesomeIcon.TrashAlt, "从选项里移除¦Take out of the option", "remove" ) ) gone = file;
-            var mouse = ImGui.GetIO().MousePos;
-            if( mouse.Y >= top.Y && mouse.Y < top.Y + ImGui.GetFrameHeightWithSpacing() && ImGui.IsWindowHovered( ImGuiHoveredFlags.AllowWhenBlockedByActiveItem ) ) Hovered = file;
-            ImGui.PopID();
-        }
-        ImGui.EndTable();
-        if( gone != null ) Remove( Path.GetFileName( gone.GamePath ), () => option.Files.Remove( gone ) );
-    }
 }

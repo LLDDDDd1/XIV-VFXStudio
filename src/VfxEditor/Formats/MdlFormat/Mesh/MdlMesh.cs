@@ -79,6 +79,16 @@ namespace VfxEditor.Formats.MdlFormat.Mesh {
             }
         }
 
+        // standalone: for the page that lists them all
+        public IReadOnlyList<MdlSubMesh> Pieces => Submeshes;
+        public string MaterialName => Material.Value;
+        public int Vertices => VertexCount;
+        public IEnumerable<string> ShapeNames => Shapes.Select( x => x.Name ).Where( x => !string.IsNullOrEmpty( x ) ).Distinct();
+        public void DrawSettings() {
+            Material.Draw();
+            BoneTableIndex.Draw();
+        }
+
         private void DrawMesh() {
             BoneTableIndex.Draw();
             Material.Draw();

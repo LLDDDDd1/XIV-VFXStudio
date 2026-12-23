@@ -74,7 +74,7 @@ namespace VfxEditor.Standalone.Core {
                 return File.ReadAllBytes( path );
             }
             var gamePath = path.Replace( '\\', '/' ).ToLowerInvariant();
-            if( EffectMod.Resolve( gamePath ) is { } modFile ) {
+            if( EffectMod.Chosen( gamePath ) is { } modFile ) {
                 origin = "mod";
                 return File.ReadAllBytes( modFile );
             }

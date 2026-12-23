@@ -21,6 +21,9 @@ namespace VfxEditor.PhybFormat {
 
         public virtual void Write( BinaryWriter writer ) => WriteParsed( writer );
 
-        public virtual void Draw() => DrawParsed();
+        public virtual void Draw() {
+            Standalone.Reveal.Look( this ); // standalone
+            DrawParsed();
+        }
     }
 }

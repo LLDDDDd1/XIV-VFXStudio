@@ -185,8 +185,11 @@ namespace VfxEditor.Standalone.Editor {
                     }
                     else words = "";
                     Words = words.Trim();
+                    ImGui.PushStyleColor( ImGuiCol.Header, new Vector4( 0.10f, 0.45f, 0.91f, 0.45f ) ); // the row whose values are on the right
+                    ImGui.PushStyleColor( ImGuiCol.HeaderHovered, new Vector4( 0.10f, 0.45f, 0.91f, 0.28f ) ); // blue too, or the row just clicked would look unchosen
                     if( ImGui.BeginChild( "Items" ) ) list();
                     ImGui.EndChild();
+                    ImGui.PopStyleColor( 2 );
                     Words = "";
                 }
                 ImGui.EndChild();

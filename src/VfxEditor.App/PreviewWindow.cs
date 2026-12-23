@@ -17,7 +17,7 @@ namespace VfxEditor.App;
 /// Live preview of the AVFX file open in the active VFX editor. The runtime reads the parsed file directly,
 /// so parameter edits show up on the next frame without reloading.
 /// </summary>
-internal sealed unsafe class PreviewWindow : IDisposable {
+internal sealed unsafe partial class PreviewWindow : IDisposable {
     public const string Title = "预览¦Preview###LivePreview";
 
     private readonly PreviewRenderer Renderer;
@@ -89,6 +89,10 @@ internal sealed unsafe class PreviewWindow : IDisposable {
 
     public nint Output => Renderer.Output;
     public PreviewRenderer RendererForCapture => Renderer;
+    /// <summary>Shared with the second effect's view: both look from the same place.</summary>
+    public OrbitCamera ViewCamera => Camera;
+    /// <summary>The effect's own frame; null while a skill plays or nothing is open.</summary>
+    public int? EffectFrame => Skill == null && Runtime != null ? ( int )Runtime.Time : null;
 
     /// <summary>Puts the camera at a target, turn, tilt and distance (self-test).</summary>
     public void SetCamera( Vector3 target, float yaw, float pitch, float distance ) => (Camera.Target, Camera.Yaw, Camera.Pitch, Camera.Distance) = (target, yaw, pitch, distance);
@@ -354,8 +358,13 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         }
 
         if( ModelShown != null || ModelNote.Length > 0 ) {
-            var note = Gui.T( ModelNote ) + "\n" + Gui.T( "拖动旋转视角，滚轮缩放；切回其他编辑器时角色回来¦Drag to turn the view, wheel to zoom; the character comes back with another editor" );
-            ImGui.GetWindowDrawList().AddText( imagePos + new Vector2( 10, 10 ), 0xFFDDDDDD, note );
+            var note = Gui.T( ModelNote ) + "\n" + Gui.T( "点模型选中网格，双击只看它，双击空白处全部显示¦Click a mesh to choose it, double click to see only it; double click beside the model shows all" );
+            var room = size.X - 20;
+            var high = ImGui.CalcTextSize( note, wrapWidth: room ).Y;
+            var words = ImGui.GetWindowDrawList();
+            words.AddRectFilled( imagePos + new Vector2( 0, size.Y - high - 14 ), imagePos + size, 0x70000000 );
+            words.AddText( ImGui.GetFont(), ImGui.GetFontSize(), imagePos + new Vector2( 10, size.Y - high - 7 ), 0xFFDDDDDD, note, room );
+            DrawMeshes( imagePos, size, hovered );
         }
         else if( CurrentFile == null && Skill == null ) {
             var front = Gui.Modern ? Gui.ShownEditor : null;
@@ -415,10 +424,14 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     /// </summary>
     private Dictionary<AvfxNode, bool> OutlineSelection() {
         var wanted = new Dictionary<AvfxNode, bool>( ReferenceEqualityComparer.Instance );
-        if( !ShowOutlines ) {
-            Renderer.Outline.Clear();
-            return wanted;
-        }
+        Renderer.Outline.Clear();
+        if( !ShowOutlines ) return wanted;
+        OutlineOf( Selection, wanted );
+        foreach( var node in wanted.Keys ) Renderer.Outline.Add( node );
+        return wanted;
+    }
+
+    internal static void OutlineOf( EffectSelection selection, Dictionary<AvfxNode, bool> wanted ) {
         void Add( AvfxNode node, bool active, int depth ) {
             if( depth > 8 ) return;
             if( node is AvfxParticle ) wanted[node] = active || wanted.GetValueOrDefault( node );
@@ -428,22 +441,21 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             }
             else if( node is AvfxTimeline timeline ) foreach( var item in timeline.Items ) if( item.EmitterSelect.Selected is { } e ) Add( e, active, depth + 1 );
         }
-        foreach( var node in Selection.Nodes ) Add( node, node == Selection.Active, 0 );
-        Renderer.Outline.Clear();
-        foreach( var node in wanted.Keys ) Renderer.Outline.Add( node );
-        return wanted;
+        foreach( var node in selection.Nodes ) Add( node, node == selection.Active, 0 );
     }
 
     /// <summary>Each outlined particle's hull, using the configured colour and opacity (#14).</summary>
-    private void DrawOutlines( Vector2 corner, Vector2 size, Dictionary<AvfxNode, bool> outlined ) {
-        if( !ShowOutlines || Renderer.Outlines.Count == 0 || OutlineColor.W <= 0.005f ) return;
+    private void DrawOutlines( Vector2 corner, Vector2 size, Dictionary<AvfxNode, bool> outlined ) { if( ShowOutlines ) DrawOutlines( Renderer, corner, size, outlined ); }
+
+    internal void DrawOutlines( PreviewRenderer renderer, Vector2 corner, Vector2 size, Dictionary<AvfxNode, bool> outlined ) {
+        if( renderer.Outlines.Count == 0 || OutlineColor.W <= 0.005f ) return;
         var draw = ImGui.GetWindowDrawList();
         draw.PushClipRect( corner, corner + size, true );
         var baseCol = ImGui.ColorConvertFloat4ToU32( OutlineColor );
         var activeVec = new Vector4( MathF.Min( 1, OutlineColor.X + 0.25f ), MathF.Min( 1, OutlineColor.Y + 0.25f ), MathF.Min( 1, OutlineColor.Z + 0.25f ), OutlineColor.W );
         var activeCol = ImGui.ColorConvertFloat4ToU32( activeVec );
         var shadowCol = ImGui.ColorConvertFloat4ToU32( new Vector4( 0, 0, 0, OutlineColor.W * 0.56f ) );
-        foreach( var (node, hull) in Renderer.Outlines ) {
+        foreach( var (node, hull) in renderer.Outlines ) {
             if( hull.Length == 0 ) continue;
             var colour = outlined.GetValueOrDefault( node ) ? activeCol : baseCol;
             var points = hull.Select( h => corner + new Vector2( h.X, h.Y ) * size ).ToArray();
@@ -535,22 +547,22 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             ImGui.EndPopup();
         }
         if( Skill == null && Runtime != null ) foreach( var trigger in Runtime.Triggers.Take( 4 ) ) {
-            ImGui.SameLine();
+            Modern.Flow( $"触发 {trigger}¦Trigger {trigger}", true );
             if( Gui.Button( $"触发 {trigger}¦Trigger {trigger}" ) ) { Runtime.Fire( trigger ); Playing = true; }
             if( ImGui.IsItemHovered() ) Gui.SetTooltip( trigger == 0 ? "游戏让特效结束时的触发：看它怎么收尾¦Pulled when the game stops the effect: shows how it ends" : "特效里定义的触发¦A trigger the effect defines" );
         }
         if( Physics.Path.Length == 0 && ( Skill?.Scene ?? Runtime?.Scene ) is { } scene ) {
-            ImGui.SameLine();
+            Modern.Flow( 110 * ImGuiHelpers.GlobalScale );
             ImGui.SetNextItemWidth( 110 * ImGuiHelpers.GlobalScale );
             var distance = scene.TargetDistance;
             if( Gui.SliderFloat( "##target", ref distance, 1, 30, "目标 %.1fm¦target %.1fm" ) ) scene.TargetDistance = distance;
         }
-        ImGui.SameLine();
+        Modern.Flow( ImGui.GetFrameHeight() * 1.3f );
         if( Gui.Tool( FontAwesomeIcon.Home, "重置视角¦Reset view" ) ) Camera.Reset();
-        ImGui.SameLine();
+        Modern.Flow();
         Characters.DrawButton();
 
-        ImGui.SameLine();
+        Modern.Flow();
         if( Gui.Tool( FontAwesomeIcon.SlidersH, "校准¦Calibrate" ) ) Gui.OpenPopup( "##calibration" );
         if( ImGui.BeginPopup( "##calibration" ) ) {
             Gui.TextDisabled( "文件里没有写明的单位约定，对照游戏调整¦Conventions the files do not state; match them to the game" );
@@ -564,7 +576,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         }
 
         if( Gui.Modern ) {
-            ImGui.SameLine();
+            Modern.Flow( Physics.Path.Length > 0 ? "退出物理¦Close physics" : Skill == null ? "技能…¦Skill…" : "切换技能…¦Change skill…", true );
             DrawSkillButton();
             ImGui.SameLine();
             DrawSendButtons();
@@ -590,7 +602,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
             return;
         }
         if( Runtime == null ) {
-            Gui.TextDisabled( "无文件¦No file" );
+            Gui.TextDisabled( VfxEditor.Standalone.Preview.MeshView.Shown != null ? "模型预览¦Model preview" : "无文件¦No file" );
             return;
         }
         Gui.TextDisabled( $"第 {Runtime.Time:0} 帧（{Runtime.Time / FramesPerSecond:0.00} 秒） · 发射器 {Runtime.Emitters.Count} · 粒子 {Runtime.Particles.Count}¦frame {Runtime.Time:0} ({Runtime.Time / FramesPerSecond:0.00}s) · emitters {Runtime.Emitters.Count} · particles {Runtime.Particles.Count}" );
@@ -858,27 +870,6 @@ internal sealed unsafe class PreviewWindow : IDisposable {
     private int MtrlStamp;
     private int LastMtrlCmdHash;
 
-    /// <summary>Returns live bytes of a .mtrl currently open in the material editor if its game/replace path or filename matches.</summary>
-    private static byte[]? OpenMaterialBytes( string path ) {
-        if( Plugin.MtrlManager == null || string.IsNullOrEmpty( path ) ) return null;
-        var norm = path.Replace( '\\', '/' ).TrimStart( '/' );
-        var fileName = System.IO.Path.GetFileName( norm );
-        foreach( var manager in Plugin.MtrlManager.Managers ) {
-            foreach( var doc in manager.Documents ) {
-                if( doc?.File == null ) continue;
-                var sum = doc.AutomationSummary();
-                var rep = ( sum["replace"]?.ToString() ?? "" ).Replace( '\\', '/' ).TrimStart( '/' );
-                var src = ( sum["source"]?.ToString() ?? "" ).Replace( '\\', '/' ).TrimStart( '/' );
-                if( rep.Equals( norm, StringComparison.OrdinalIgnoreCase ) || src.Equals( norm, StringComparison.OrdinalIgnoreCase )
-                    || ( fileName.Length > 0 && ( System.IO.Path.GetFileName( rep ).Equals( fileName, StringComparison.OrdinalIgnoreCase ) || System.IO.Path.GetFileName( src ).Equals( fileName, StringComparison.OrdinalIgnoreCase ) ) ) ) {
-                    try { return doc.File.ToBytes(); }
-                    catch { return null; }
-                }
-            }
-        }
-        return null;
-    }
-
     /// <summary>Detects edits to open .mtrl files (throttled ~4Hz) so 3D equipment models hot-reload their material colors.</summary>
     private void PollMtrlEdits() {
         var now = ImGui.GetTime();
@@ -912,14 +903,18 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         PollMtrlEdits();
         var doc = Plugin.MdlManager.Managers.Select( m => m.ActiveDocument ).FirstOrDefault( d => d?.File != null );
         if( doc?.File is not { } file ) { if( ModelShown != null ) PutModelAway(); return; }
-        var summary = doc.AutomationSummary();
-        var replace = summary["replace"]?.ToString();
-        var source = !string.IsNullOrEmpty( replace ) ? replace : ( summary["source"]?.ToString() ?? "model.mdl" );
-        var mod = EffectMod.Current?.Source ?? "";
-        var key = (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( file ), source, mod, MtrlStamp);
+        var source = SourceOf( doc.AutomationSummary() ) is { Length: > 0 } path ? path : "model.mdl";
+        var view = MeshView.Of( file );
+        view.Path = source;
+        (WornModels, MaterialShown) = ([], "");
+        // Another material or attribute typed in shows too
+        var pieces = MdlGeometry.Pieces( file, view.Lod );
+        var stamp = pieces.Aggregate( view.Lod, ( h, p ) => HashCode.Combine( h, p.Material, p.Attributes.Count ) );
+        var mod = $"{EffectMod.Current?.Source}|{PackLayer.Version}|{stamp}";
+        var key = (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( file ), source, mod, MtrlStamp + DyePreview.Version);
         if( key == ModelKey && ModelShown != null ) return;
         var reframe = ModelShown == null || ModelKey.File != key.Item1 || ModelKey.Source != key.Item2;
-        DisplayModelProp( source, file.ToBytes(), key, reframe, liveMtrl: false );
+        DisplayModelProp( source, file.ToBytes(), key, reframe, view, "" );
     }
 
     /// <summary>When editing a .mtrl, automatically previews its matching .mdl equipment/weapon model with live material edits.</summary>
@@ -927,31 +922,34 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         PollMtrlEdits();
         var doc = Plugin.MtrlManager?.Managers.Select( m => m.ActiveDocument ).FirstOrDefault( d => d?.File != null );
         if( doc?.File == null ) { if( ModelShown != null ) PutModelAway(); return; }
-        var summary = doc.AutomationSummary();
-        var replace = summary["replace"]?.ToString();
-        var mtrlPath = !string.IsNullOrEmpty( replace ) ? replace : ( summary["source"]?.ToString() ?? "" );
-        var mdlPath = MdlMaterials.ModelForMaterial( mtrlPath );
+        var mtrlPath = SourceOf( doc.AutomationSummary() );
+        var own = PackModelFor( mtrlPath );
+        var mdlPath = own?.GamePath ?? MdlMaterials.ModelForMaterial( mtrlPath );
         if( string.IsNullOrEmpty( mdlPath ) ) { if( ModelShown != null ) PutModelAway(); return; }
-        var mod = EffectMod.Current?.Source ?? "";
-        var key = (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( doc.File ), mdlPath, mod, MtrlStamp);
+        var mod = $"{EffectMod.Current?.Source}|{PackLayer.Version}|{own?.Local}";
+        var key = (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( doc.File ), mdlPath, mod, MtrlStamp + DyePreview.Version);
         if( key == ModelKey && ModelShown != null ) return;
         var reframe = ModelShown == null || ModelKey.Source != mdlPath;
         byte[]? data = null;
         try {
-            var local = EffectMod.Resolve( mdlPath ) ?? GameOverlay.Resolve( mdlPath );
+            var local = own?.Local ?? EffectMod.Resolve( mdlPath ) ?? GameOverlay.Resolve( mdlPath );
             data = local != null ? System.IO.File.ReadAllBytes( local ) : Dalamud.GameFileExists( mdlPath ) ? Dalamud.DataManager.GetFile( mdlPath )?.Data : null;
         }
         catch { data = null; }
         if( data == null ) { if( ModelShown != null ) PutModelAway(); return; }
-        DisplayModelProp( mdlPath, data, key, reframe, liveMtrl: true );
+        if( !MaterialViews.TryGetValue( mdlPath + own?.Local, out var view ) ) MaterialViews[mdlPath + own?.Local] = view = new();
+        view.Path = mdlPath;
+        MaterialShown = mtrlPath;
+        DisplayModelProp( mdlPath, data, key, reframe, view, own?.Label ?? "" );
     }
 
-    private void DisplayModelProp( string source, byte[] data, (int File, string Source, string Mod, int MtrlStamp) key, bool reframe, bool liveMtrl ) {
+    private void DisplayModelProp( string source, byte[] data, (int File, string Source, string Mod, int MtrlStamp) key, bool reframe, MeshView view, string label ) {
+        var liveMtrl = MaterialShown.Length > 0;
         var first = ModelShown == null;
         RemoveModelProp();
         ModelKey = key;
         try {
-            ModelShown = SceneProps.Add( source, data );
+            ModelShown = SceneProps.Add( source, data, view );
             ModelShown.Position = Vector3.Zero;
             if( !liveMtrl && Gui.Modern ) Gui.ToFront( Title );
             if( first ) ActorsWereHidden = Stage.HideActors;
@@ -965,10 +963,8 @@ internal sealed unsafe class PreviewWindow : IDisposable {
                 Camera.Target = ( low + high ) / 2;
                 Camera.Distance = extent * 1.4f + 0.2f;
             }
-            var prefix = liveMtrl ? "实时材质联动预览 " : "";
-            var prefixEn = liveMtrl ? "Live material preview: " : "";
-            ModelNote = $"{prefix}{System.IO.Path.GetFileName( source )}：{model.TriangleCount} 个三角形，{model.Parts.Count} 个材质，{( high - low ).X:0.00}×{( high - low ).Y:0.00}×{( high - low ).Z:0.00} m"
-                + $"¦{prefixEn}{System.IO.Path.GetFileName( source )}: {model.TriangleCount} triangles, {model.Parts.Count} materials, {( high - low ).X:0.00}×{( high - low ).Y:0.00}×{( high - low ).Z:0.00} m";
+            var of = label.Length > 0 ? label : System.IO.Path.GetFileName( source );
+            ModelNote = $"{of}：{model.TriangleCount} 个三角形，{( high - low ).X:0.00}×{( high - low ).Y:0.00}×{( high - low ).Z:0.00} m¦{of}: {model.TriangleCount} triangles, {( high - low ).X:0.00}×{( high - low ).Y:0.00}×{( high - low ).Z:0.00} m";
         }
         catch( Exception e ) {
             ModelShown = null;
@@ -987,6 +983,7 @@ internal sealed unsafe class PreviewWindow : IDisposable {
         Stage.HideActors = ActorsWereHidden;
         ModelKey = default;
         ModelNote = "";
+        MeshView.Shown = null;
     }
 
     /// <summary>The animation (file and name) and the skill timeline last shown by themselves, so they start once.</summary>

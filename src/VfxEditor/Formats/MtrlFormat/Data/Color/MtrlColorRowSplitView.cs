@@ -8,6 +8,14 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
 
         public override string GetText( T item, int idx ) => $"#{idx}"; // standalone
 
+        // standalone: the list by itself
+        public T GetSelected() {
+            if( Selected == null || !Items.Contains( Selected ) ) Selected = Items.Count > 0 ? Items[0] : null;
+            return Selected;
+        }
+
+        public void DrawRows() => DrawLeftColumn();
+
         protected override void DrawLeftColumn() {
             if( Selected != null && !Items.Contains( Selected ) ) Selected = null;
             if( Selected == null && Items.Count > 0 ) Selected = Items[0];

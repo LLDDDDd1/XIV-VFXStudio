@@ -47,20 +47,11 @@ namespace VfxEditor.Standalone.Core {
                 var scene = model.UseScene( 0 );
                 HavokSkeleton skeleton = null;
                 if( Regex.Match( gamePath ?? "", @"c\d{4}" ) is { Success: true } race ) {
-                    try { skeleton = CharacterSetup.LoadSkeleton( race.Value, vanilla: true ); }
+                    try { skeleton = CharacterSetup.ModelSkeleton( race.Value, gamePath, file.BoneTables.Tables.SelectMany( t => t.Bones ).Select( b => b.Value ) ); }
                     catch( Exception ) { skeleton = null; }
                 }
                 Node[] joints = null;
-                if( skeleton != null && skeleton.Names.Length > 0 ) {
-                    var armature = scene.CreateNode( "Armature" );
-                    joints = new Node[skeleton.Names.Length];
-                    for( var i = 0; i < joints.Length; i++ ) {
-                        var parent = skeleton.Parents[i] < 0 ? armature : joints[skeleton.Parents[i]];
-                        joints[i] = parent.CreateNode( skeleton.Names[i] );
-                        var pose = skeleton.ReferencePose[i];
-                        joints[i].LocalTransform = new AffineTransform( pose.Scale, pose.Rotation, pose.Translation );
-                    }
-                }
+                if( skeleton != null && skeleton.Names.Length > 0 ) joints = Rig( scene, skeleton );
 
                 var meshes = Meshes( file );
                 var written = 0;
@@ -88,11 +79,7 @@ namespace VfxEditor.Standalone.Core {
                     var node = scene.CreateNode( name );
                     List<Vector4> jointData = null, weightData = null;
                     if( joints != null && Skin( file, mesh, v, skeleton, out jointData, out weightData ) ) {
-                        // JOINTS_0 must be whole numbers
-                        var accessor = model.CreateAccessor();
-                        accessor.SetVertexData( model.UseBufferView( Joints( jointData ), 8, BufferMode.ARRAY_BUFFER ), 0, jointData.Count, DimensionType.VEC4, EncodingType.UNSIGNED_SHORT, false );
-                        primitive.SetVertexAccessor( "JOINTS_0", accessor );
-                        primitive.WithVertexAccessor( "WEIGHTS_0", weightData );
+                        Hold( model, primitive, jointData, weightData );
                         node.WithSkinnedMesh( primitive.LogicalParent, Matrix4x4.Identity, joints );
                     }
                     else node.Mesh = primitive.LogicalParent;
@@ -107,6 +94,71 @@ namespace VfxEditor.Standalone.Core {
             finally { file.Dispose(); }
         }
 
+        /// <summary>The bones that hold a vertex of the nearest meshes, as the file itself says.</summary>
+        internal static HashSet<string> UsedBones( byte[] mdl ) {
+            var file = Read( mdl );
+            try {
+                var used = new HashSet<string>();
+                foreach( var mesh in Meshes( file ) ) {
+                    var v = Decode( file, mesh );
+                    var table = file.BoneTables.Tables[Field<Parsing.ParsedInt>( mesh, "BoneTableIndex" ).Value].Bones;
+                    for( var i = 0; i < v.Count; i++ ) for( var k = 0; k < v.Weights[i].Length; k++ ) if( v.Weights[i][k] > 0 ) used.Add( table[v.Joints[i][k]].Value );
+                }
+                return used;
+            }
+            finally { file.Dispose(); }
+        }
+
+        /// <summary>For some of a model's bones: the points each holds in the nearest meshes, and the box the file gives it in the bone's own space.</summary>
+        internal static Dictionary<string, (List<Vector3> Points, Vector3 Low, Vector3 High)> BoneSpaces( byte[] mdl, Func<string, bool> which ) {
+            var file = Read( mdl );
+            try {
+                var boxes = ( ( List<Formats.MdlFormat.Box.MdlBoneBoundingBox> )typeof( MdlFile ).GetField( "BoneBoundingBoxes", BindingFlags.Instance | BindingFlags.NonPublic )!.GetValue( file ) ).DistinctBy( b => b.Name.Value ).ToDictionary( b => b.Name.Value );
+                var found = new Dictionary<string, (List<Vector3> Points, Vector3 Low, Vector3 High)>();
+                foreach( var mesh in Meshes( file ) ) {
+                    var at = Field<Parsing.ParsedInt>( mesh, "BoneTableIndex" ).Value;
+                    if( at < 0 || at >= file.BoneTables.Tables.Count ) continue;
+                    var table = file.BoneTables.Tables[at].Bones;
+                    var own = table.Select( b => which( b.Value ) ).ToArray();
+                    if( !own.Any( o => o ) ) continue;
+                    var v = Decode( file, mesh );
+                    for( var i = 0; i < v.Count; i++ ) for( var k = 0; v.Weights[i] != null && v.Joints[i] != null && k < v.Weights[i].Length; k++ ) {
+                        if( v.Weights[i][k] == 0 || v.Joints[i][k] >= own.Length || !own[v.Joints[i][k]] ) continue;
+                        var bone = table[v.Joints[i][k]].Value;
+                        if( !found.TryGetValue( bone, out var space ) ) {
+                            var box = boxes.GetValueOrDefault( bone );
+                            found[bone] = space = ([], box == null ? default : new( box.Min.Value.X, box.Min.Value.Y, box.Min.Value.Z ), box == null ? default : new( box.Max.Value.X, box.Max.Value.Y, box.Max.Value.Z ));
+                        }
+                        space.Points.Add( v.Positions[i] );
+                    }
+                }
+                return found;
+            }
+            finally { file.Dispose(); }
+        }
+
+        /// <summary>A race's skeleton as a glTF armature; each bone's node.</summary>
+        internal static Node[] Rig( Scene scene, HavokSkeleton skeleton ) {
+            var armature = scene.CreateNode( "Armature" );
+            var joints = new Node[skeleton.Names.Length];
+            for( var i = 0; i < joints.Length; i++ ) {
+                var parent = skeleton.Parents[i] < 0 ? armature : joints[skeleton.Parents[i]];
+                joints[i] = parent.CreateNode( skeleton.Names[i] );
+                var pose = skeleton.ReferencePose[i];
+                joints[i].LocalTransform = new AffineTransform( pose.Scale, pose.Rotation, pose.Translation );
+            }
+            return joints;
+        }
+
+        /// <summary>Gives a mesh its bones and weights.</summary>
+        internal static void Hold( ModelRoot model, MeshPrimitive primitive, List<Vector4> joints, List<Vector4> weights ) {
+            // JOINTS_0 must be whole numbers
+            var accessor = model.CreateAccessor();
+            accessor.SetVertexData( model.UseBufferView( Joints( joints ), 8, BufferMode.ARRAY_BUFFER ), 0, joints.Count, DimensionType.VEC4, EncodingType.UNSIGNED_SHORT, false );
+            primitive.SetVertexAccessor( "JOINTS_0", accessor );
+            primitive.WithVertexAccessor( "WEIGHTS_0", weights );
+        }
+
         private static byte[] Joints( List<Vector4> joints ) {
             var bytes = new byte[joints.Count * 8];
             for( var i = 0; i < joints.Count; i++ ) {
@@ -118,7 +170,7 @@ namespace VfxEditor.Standalone.Core {
             return bytes;
         }
 
-        /// <summary>Each vertex's four strongest bones as skeleton indices; bones the skeleton lacks (gear's own) are left out.</summary>
+        /// <summary>Each vertex's four strongest bones as skeleton indices; the skeleton has the gear's own bones too.</summary>
         private static bool Skin( MdlFile file, MdlMesh mesh, Vertices v, HavokSkeleton skeleton, out List<Vector4> joints, out List<Vector4> weights ) {
             joints = []; weights = [];
             var table = Field<Parsing.ParsedInt>( mesh, "BoneTableIndex" ).Value;

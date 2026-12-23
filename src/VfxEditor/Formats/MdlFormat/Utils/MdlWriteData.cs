@@ -11,6 +11,8 @@ namespace VfxEditor.Formats.MdlFormat.Utils {
         public uint TotalStringLength { get; private set; } = 0;
 
         public readonly MdlStringTable OldStringTable;
+        /// <summary>standalone: nothing about the submeshes' bones was changed, so their list goes back the way it was read.</summary>
+        public readonly bool KeepBoneMap;
 
         public readonly List<string> AllStrings = [];
         public readonly Dictionary<string, uint> StringToOffset = [];
@@ -65,6 +67,9 @@ namespace VfxEditor.Formats.MdlFormat.Utils {
             AddStringOffsets( StringTable.MaterialStrings, OldStringTable.MaterialStrings );
             AddStringOffsets( BoneTableStrings, null );
             AddStringOffsets( ShapeStrings, null );
+
+            KeepBoneMap = file.OldBoneMap.Count > 0 && SubMeshes.TrueForAll( s => s.BonesAsRead ) && StringTable.BoneStrings.SequenceEqual( OldStringTable.BoneStrings );
+            if( KeepBoneMap ) SubmeshBoneMap.AddRange( file.OldBoneMap );
         }
 
         public void Dispose() {

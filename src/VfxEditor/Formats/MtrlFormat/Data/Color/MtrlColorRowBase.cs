@@ -14,8 +14,11 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
         public readonly MtrlTableBase Table;
         public readonly MtrlFile File;
 
-        public MtrlStain Stain { get; protected set; }
-        public StmDyeData StainTemplate { get; protected set; }
+        // standalone: the dye chosen for the place this row follows, and what it makes of the row
+        public MtrlStain Stain => Standalone.Preview.DyePreview.Of( DyeChannel );
+        public StmDyeData StainTemplate => GetStainTemplate();
+        /// <summary>Which of the gear's places to dye this row follows, or -1 when no dye changes it.</summary>
+        public abstract int DyeChannel { get; }
 
         public MtrlColorRowBase( MtrlFile file, MtrlTableBase table ) {
             Table = table;
@@ -30,7 +33,32 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
 
         public abstract void WriteDye( BinaryWriter writer );
 
-        protected abstract void DrawTabs();
+        /// <summary>The settings in groups: name, whether it starts open on the material page, what draws it.</summary>
+        protected abstract (string Name, bool Open, System.Action Draw)[] Parts { get; }
+
+        private void DrawTabs() {
+            foreach( var (name, _, draw) in Parts ) {
+                using var tab = ImRaii.TabItem( UiText.Label( name ) );
+                if( tab ) draw();
+            }
+        }
+
+        /// <summary>standalone: everything of the row in one column, the ball on top.</summary>
+        public void DrawPage( string title ) {
+            using var editing = new Edited();
+            DrawLiveMaterialBall( title );
+            foreach( var (name, open, draw) in Parts ) {
+                if( ImGui.CollapsingHeader( UiText.Label( name ), open ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None ) ) draw();
+            }
+            if( ImGui.CollapsingHeader( UiText.Label( "Dye" ) ) ) {
+                if( Table.File.DyeTableEnabled ) DrawDye();
+                else Standalone.Gui.TextDisabled( "这个材质不能染色。在“着色器”页的标志里可以打开¦This material cannot be dyed. The flags on the Shader page turn it on" );
+            }
+            if( editing.IsEdited ) UpdateRender();
+        }
+
+        /// <summary>The rows go in pairs that the id texture blends between, so they are called 1A, 1B, 2A…</summary>
+        public static string NameOf( int idx, int count ) => count > 16 ? $"{idx / 2 + 1}{( idx % 2 == 0 ? "A" : "B" )}" : $"{idx + 1}";
 
         protected abstract void DrawDye();
 
@@ -57,7 +85,7 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
             using( var style = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, ImGui.GetStyle().ItemInnerSpacing ) ) {
                 DrawLeftItemColors();
             }
-            if( ImGui.Selectable( UiText.Label( $"#{idx}" ), selected ) ) ret = true;
+            if( ImGui.Selectable( Standalone.Editor.Pages.New ? NameOf( idx, Table.Count ) : UiText.Label( $"#{idx}" ), selected ) ) ret = true;
 
 
             if( StainTemplate != null ) {
@@ -90,7 +118,7 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
         /// Real-time shaded PBR LookDev sphere preview for both Dawntrail 7.0 (MtrlColorRow) and Legacy (MtrlColorRowLegacy) rows.
         /// Reflects Diffuse, Specular, Emissive, Roughness, Metalness, Anisotropy, Sheen and active Dye Stain live as parameters change.
         /// </summary>
-        private void DrawLiveMaterialBall() {
+        private void DrawLiveMaterialBall( string title = null ) {
             var diffuse = System.Numerics.Vector3.One;
             var specular = System.Numerics.Vector3.One;
             var emissive = System.Numerics.Vector3.Zero;
@@ -100,6 +128,7 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
             var sheenTint = 0.2f;
             var sheenAperture = 5.0f;
 
+            var dyed = StainTemplate;
             if( this is MtrlColorRow pbr ) {
                 diffuse = pbr.Diffuse.Value;
                 specular = pbr.Specular.Value;
@@ -109,11 +138,16 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
                 sheenRate = System.Math.Clamp( pbr.SheenRate.Value, 0f, 2f );
                 sheenTint = System.Math.Clamp( pbr.SheenTint.Value, 0f, 1f );
                 sheenAperture = System.Math.Clamp( pbr.SheenAperature.Value, 0.5f, 12f );
-                if( StainTemplate != null ) {
+                if( dyed != null ) {
                     var f = pbr.DyeRow.Flags.Value;
-                    if( f.HasFlag( Dye.DyeRowFlags.Diffuse ) ) diffuse = StainTemplate.Diffuse;
-                    if( f.HasFlag( Dye.DyeRowFlags.Specular ) ) specular = StainTemplate.Specular;
-                    if( f.HasFlag( Dye.DyeRowFlags.Emissive ) ) emissive = StainTemplate.Emissive;
+                    if( f.HasFlag( Dye.DyeRowFlags.Diffuse ) ) diffuse = dyed.Diffuse;
+                    if( f.HasFlag( Dye.DyeRowFlags.Specular ) ) specular = dyed.Specular;
+                    if( f.HasFlag( Dye.DyeRowFlags.Emissive ) ) emissive = dyed.Emissive;
+                    if( f.HasFlag( Dye.DyeRowFlags.Metalness ) ) metalness = System.Math.Clamp( dyed.Metalness, 0f, 1f );
+                    if( f.HasFlag( Dye.DyeRowFlags.Rougness ) ) roughness = System.Math.Clamp( dyed.Roughness, 0.04f, 1f );
+                    if( f.HasFlag( Dye.DyeRowFlags.Sheen_Rate ) ) sheenRate = System.Math.Clamp( dyed.SheenRate, 0f, 2f );
+                    if( f.HasFlag( Dye.DyeRowFlags.Sheen_Tint_Rate ) ) sheenTint = System.Math.Clamp( dyed.SheenTint, 0f, 1f );
+                    if( f.HasFlag( Dye.DyeRowFlags.Sheen_Aperature ) ) sheenAperture = System.Math.Clamp( dyed.SheenAperture, 0.5f, 12f );
                 }
             }
             else if( this is MtrlColorRowLegacy leg ) {
@@ -121,32 +155,28 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
                 specular = leg.Specular.Value * System.Math.Clamp( leg.SpecularStrength.Value, 0f, 3f );
                 emissive = leg.Emissive.Value;
                 roughness = System.Math.Clamp( 1f - System.MathF.Sqrt( System.Math.Clamp( leg.GlossStrength.Value / 64f, 0f, 1f ) ), 0.06f, 0.96f );
-                if( StainTemplate != null ) {
-                    diffuse = StainTemplate.Diffuse;
-                    specular = StainTemplate.Specular;
-                    emissive = StainTemplate.Emissive;
+                if( dyed != null ) {
+                    var f = leg.DyeRow.Flags.Value;
+                    if( f.HasFlag( Dye.DyeRowFlags_Legacy.Diffuse ) ) diffuse = dyed.Diffuse;
+                    if( f.HasFlag( Dye.DyeRowFlags_Legacy.Specular ) ) specular = dyed.Specular;
+                    if( f.HasFlag( Dye.DyeRowFlags_Legacy.Emissive ) ) emissive = dyed.Emissive;
                 }
             }
 
-            ImGui.Spacing();
-            ImGui.Separator();
-            // Channel switcher strip
-            string[] chNames = ["最终着色", "粗糙度", "金属度", "绒光", "自发光"];
-            for( var i = 0; i < chNames.Length; i++ ) {
-                if( i > 0 ) ImGui.SameLine( 0, 4 );
-                var act = PreviewChannel == i;
-                if( act ) ImGui.PushStyleColor( ImGuiCol.Button, Standalone.Gui.Accent );
-                if( ImGui.SmallButton( $"{chNames[i]}##mch{i}" ) ) PreviewChannel = i;
-                if( act ) ImGui.PopStyleColor();
+            var compact = title != null; // the material page: the ball on the left, its buttons and numbers beside it
+            if( !compact ) {
+                ImGui.Spacing();
+                ImGui.Separator();
+                DrawBallChannels();
             }
-            ImGui.SameLine();
-            ImGui.TextDisabled( "拖动材质球旋转光源" );
 
+            var scale = global::Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale;
             var avail = ImGui.GetContentRegionAvail();
-            var h = System.Math.Clamp( avail.Y - 4, 150f, 230f );
-            var w = System.MathF.Max( 180f, avail.X );
+            var h = compact ? 108f * scale : System.Math.Clamp( avail.Y - 4, 150f, 230f );
+            var w = compact ? h : System.MathF.Max( 180f, avail.X );
             var pos = ImGui.GetCursorScreenPos();
             ImGui.InvisibleButton( $"##mtrlBall_{RenderId}", new( w, h ) );
+            if( ImGui.IsItemHovered() && !ImGui.IsItemActive() ) Standalone.Gui.SetTooltip( "拖动：转动光源¦Drag: turn the light" );
             if( ImGui.IsItemActive() && ImGui.IsMouseDragging( ImGuiMouseButton.Left ) ) {
                 var d = ImGui.GetIO().MouseDelta;
                 PreviewLightYaw += d.X * 0.015f;
@@ -157,7 +187,7 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
             draw.AddRectFilled( pos, pos + new System.Numerics.Vector2( w, h ), 0xFF161616, 6f );
             draw.AddRect( pos, pos + new System.Numerics.Vector2( w, h ), 0xFF383838, 6f );
 
-            var radius = System.MathF.Min( w, h ) * 0.40f;
+            var radius = System.MathF.Min( w, h ) * ( compact ? 0.44f : 0.40f );
             var center = pos + new System.Numerics.Vector2( w * 0.5f, h * 0.5f );
 
             // Light direction from interactive yaw/pitch
@@ -221,12 +251,33 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
                 }
             }
             draw.AddCircle( center, radius, 0x60FFFFFF, 48, 1.2f );
-            draw.AddText( pos + new System.Numerics.Vector2( 10, h - 20 ), 0xFF7EB338, $"⚡ 实时预览  粗糙 {roughness:0.00} · 金属 {metalness:0.00} · 绒光 {sheenRate:0.00}" );
+            var numbers = Standalone.Gui.T( $"粗糙 {roughness:0.00} · 金属 {metalness:0.00} · 绒光 {sheenRate:0.00}¦Rough {roughness:0.00} · Metal {metalness:0.00} · Sheen {sheenRate:0.00}" );
+            if( !compact ) {
+                draw.AddText( pos + new System.Numerics.Vector2( 10, h - ImGui.GetTextLineHeight() - 5 ), ImGui.GetColorU32( ImGuiCol.TextDisabled ), numbers );
+                return;
+            }
+            ImGui.SameLine( 0, 12 * scale );
+            ImGui.BeginGroup();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted( title );
+            DrawBallChannels();
+            ImGui.TextDisabled( numbers );
+            if( dyed != null ) ImGui.TextDisabled( Standalone.Gui.T( $"染色 {DyeChannel + 1}：{Stain.Name}¦Dye {DyeChannel + 1}: {Stain.Name}" ) );
+            else if( Standalone.Preview.DyePreview.Any && DyeChannel < 0 ) ImGui.TextDisabled( Standalone.Gui.T( "这一行不随染色变化¦No dye changes this row" ) );
+            ImGui.EndGroup();
         }
 
-        public void SetPreviewStain( MtrlStain stain ) {
-            Stain = stain;
-            StainTemplate = GetStainTemplate();
+        private void DrawBallChannels() {
+            string[] names = ["最终着色¦Final", "粗糙度¦Roughness", "金属度¦Metalness", "绒光¦Sheen", "自发光¦Emissive"];
+            var end = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
+            for( var i = 0; i < names.Length; i++ ) {
+                var words = Standalone.Gui.T( names[i] );
+                if( i > 0 && ImGui.GetItemRectMax().X + 4 + ImGui.CalcTextSize( words ).X + ImGui.GetStyle().FramePadding.X * 2 <= end ) ImGui.SameLine( 0, 4 );
+                var on = PreviewChannel == i;
+                if( on ) ImGui.PushStyleColor( ImGuiCol.Button, Standalone.Gui.Accent );
+                if( ImGui.SmallButton( $"{words}##mch{i}" ) ) PreviewChannel = i;
+                if( on ) ImGui.PopStyleColor();
+            }
         }
 
         public abstract StmDyeData GetStainTemplate();

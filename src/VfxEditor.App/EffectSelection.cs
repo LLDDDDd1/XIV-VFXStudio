@@ -8,6 +8,11 @@ namespace VfxEditor.App;
 
 /// <summary>The nodes selected in the effect being edited, shared by the outliner and the preview, with the keys both answer to.</summary>
 internal sealed class EffectSelection {
+    /// <summary>That of the second effect, edited beside the first: solo belongs to the preview of the first, and is left alone.</summary>
+    public bool Side { get; init; }
+    /// <summary>The selection of the effect beside this one, while two are shown.</summary>
+    public Func<EffectSelection?>? Other;
+
     /// <summary>A node's name in the chosen language; names the user gave stay as they are.</summary>
     public static string NameOf( AvfxNode node ) {
         var text = node.GetText();
@@ -74,7 +79,7 @@ internal sealed class EffectSelection {
     }
 
     private static string MarksPath => Path.Combine( global::VfxEditor.Dalamud.PluginInterface?.ConfigDirectory?.ToString() ?? ".", "editor-marks.json" );
-    private Dictionary<string, Dictionary<string, Mark>>? AllMarks;
+    private static Dictionary<string, Dictionary<string, Mark>>? AllMarks;
     private string MarksKey = "";
 
     /// <summary>Where the effect came from (its game path or file), which names its marks; nothing for a new one not saved yet.</summary>
@@ -93,7 +98,7 @@ internal sealed class EffectSelection {
         Labels.Clear();
         Locked.Clear();
         LockedLayers.Clear();
-        Standalone.Preview.AvfxRuntime.Soloed.Clear();
+        if( !Side ) Standalone.Preview.AvfxRuntime.Soloed.Clear();
         MarksKey = File == null ? "" : KeyOf( File );
         if( MarksKey.Length == 0 ) return;
         try { AllMarks ??= System.IO.File.Exists( MarksPath ) ? System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, Mark>>>( System.IO.File.ReadAllText( MarksPath ) ) : []; }
@@ -102,12 +107,12 @@ internal sealed class EffectSelection {
         foreach( var node in EffectBatch.All( File! ) ) {
             if( !marks.TryGetValue( node.GetWorkspaceId(), out var mark ) ) continue;
             if( mark.Label > 0 && mark.Label < Palette.Length ) Labels[node] = mark.Label;
-            if( mark.Solo ) Soloed.Add( node );
+            if( mark.Solo && !Side ) Soloed.Add( node );
             if( mark.Lock ) Locked.Add( node );
         }
         foreach( var timeline in File!.Main.Timelines ) foreach( var item in timeline.Items ) {
             if( !marks.TryGetValue( LayerId( item ), out var mark ) ) continue;
-            if( mark.Solo ) Standalone.Preview.AvfxRuntime.Soloed.Add( item );
+            if( mark.Solo && !Side ) Standalone.Preview.AvfxRuntime.Soloed.Add( item );
             if( mark.Lock ) LockedLayers.Add( item );
         }
     }
@@ -120,6 +125,7 @@ internal sealed class EffectSelection {
         foreach( var (node, label) in Labels ) Of( node.GetWorkspaceId() ).Label = label;
         foreach( var node in Soloed ) Of( node.GetWorkspaceId() ).Solo = true;
         foreach( var node in Locked ) Of( node.GetWorkspaceId() ).Lock = true;
+        if( Side && AllMarks.TryGetValue( MarksKey, out var were ) ) foreach( var (id, mark) in were ) if( mark.Solo ) Of( id ).Solo = true;
         foreach( var item in Standalone.Preview.AvfxRuntime.Soloed.Where( i => i.Timeline.File == File ) ) Of( LayerId( item ) ).Solo = true;
         foreach( var item in LockedLayers ) Of( LayerId( item ) ).Lock = true;
         if( marks.Count == 0 ) AllMarks.Remove( MarksKey ); else AllMarks[MarksKey] = marks;
@@ -139,7 +145,7 @@ internal sealed class EffectSelection {
 
     public void UpdateSolo() {
         Soloed.RemoveWhere( n => File == null || n.File != File );
-        Standalone.Preview.AvfxRuntime.SetSolo( File!, Soloed );
+        if( !Side ) Standalone.Preview.AvfxRuntime.SetSolo( File!, Soloed );
     }
     public void Touch() => Version++;
 
@@ -208,7 +214,10 @@ internal sealed class EffectSelection {
         else if( Pressed( ImGuiKey.A, alt: true ) ) Nodes.Clear();
         else if( Pressed( ImGuiKey.I, ctrl: true ) ) Set( all().Except( Nodes ) );
         else if( Pressed( ImGuiKey.H, alt: true ) ) Say( new EffectBatch( File, all() ).Show( true ) ? "全部显示¦All shown" : "没有隐藏的¦Nothing hidden" );
+        else if( Pressed( ImGuiKey.V, ctrl: true ) && NodeClipboard.Current != null ) NodeClipboard.Paste( this );
         else if( Nodes.Count == 0 ) return false;
+        else if( Pressed( ImGuiKey.C, ctrl: true ) ) NodeClipboard.Copy( this );
+        else if( Pressed( ImGuiKey.X, ctrl: true ) ) NodeClipboard.Cut( this );
         else if( Pressed( ImGuiKey.X ) || Pressed( ImGuiKey.Delete ) ) Delete();
         else if( Pressed( ImGuiKey.D, shift: true ) ) duplicated = Duplicate();
         else if( Pressed( ImGuiKey.H ) ) ToggleShown();

@@ -123,12 +123,12 @@ public static class EffectFields {
         Sub/UvSN|tex|c|0||使用的 UV 组¦UV set used|用下面哪一组 UV 的缩放和滚动¦Which of the UV sets below scales and scrolls it
         Sub/TCCT|tex|c||||颜色怎么和上一层合并¦How its colour joins the layer before
         Sub/TCAT|tex|c||||透明度怎么和上一层合并¦How its opacity joins the layer before
-        Sub/bC2A|tex||0|||用贴图的明暗当透明度¦Uses the picture's brightness as opacity
-        Sub/bUSC|tex||0|||
+        Sub/bC2A|tex|c|0|||用贴图的明暗当透明度¦Uses the picture's brightness as opacity
+        Sub/bUSC|tex|c|0|||
         Sub/bPFC|tex||0|||
         Sub/TFT|tex||1|||
-        Sub/TBUT|tex||1||横向边缘¦Border, across|贴图边缘以外怎么填¦What lies past the picture's edge
-        Sub/TBVT|tex||1||纵向边缘¦Border, down|贴图边缘以外怎么填¦What lies past the picture's edge
+        Sub/TBUT|tex|c|1||横向边缘¦Border, across|贴图边缘以外怎么填¦What lies past the picture's edge
+        Sub/TBVT|tex|c|1||纵向边缘¦Border, down|贴图边缘以外怎么填¦What lies past the picture's edge
         Sub/TBT|tex||0|||
         Sub/bUOS|tex||0|||
         Sub/bT1|tex|c|0||扭曲贴图层 1¦Distort layer 1|

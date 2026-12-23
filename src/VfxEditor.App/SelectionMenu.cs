@@ -67,7 +67,11 @@ internal sealed class SelectionMenu( EffectSelection selection ) {
         more?.Invoke();
         ImGui.Separator();
         if( Gui.MenuItem( "打开编辑¦Edit", "", false, any ) ) file.SelectItem( selection.Active );
-        if( Gui.MenuItem( "复制¦Duplicate", "Shift+D", false, any ) ) selection.Duplicate();
+        if( Gui.MenuItem( "复制¦Copy", "Ctrl+C", false, any ) ) NodeClipboard.Copy( selection );
+        if( Gui.MenuItem( "剪切¦Cut", "Ctrl+X", false, any ) ) NodeClipboard.Cut( selection );
+        if( Gui.MenuItem( NodeClipboard.Current is { } clip ? $"粘贴（{clip.Summary().Split( '¦' )[0]}）¦Paste ({clip.Summary().Split( '¦' )[1]})" : "粘贴¦Paste", "Ctrl+V", false, NodeClipboard.Current != null ) ) NodeClipboard.Paste( selection );
+        if( selection.Other?.Invoke() is { File: { } beside } other && Gui.MenuItem( $"复制到 {NodeClipboard.NameOf( beside )}¦Copy into {NodeClipboard.NameOf( beside )}", "", false, any ) ) NodeClipboard.Send( selection, other );
+        if( Gui.MenuItem( "原地复制一份¦Duplicate", "Shift+D", false, any ) ) selection.Duplicate();
         if( Gui.MenuItem( "删除¦Delete", "X", false, any ) ) selection.Delete();
         ImGui.Separator();
         if( Gui.MenuItem( "隐藏 / 显示¦Hide or show", "H", false, any ) ) selection.ToggleShown();

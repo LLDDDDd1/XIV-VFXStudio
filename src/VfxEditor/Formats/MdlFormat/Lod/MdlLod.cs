@@ -17,6 +17,9 @@ namespace VfxEditor.Formats.MdlFormat.Lod {
         private readonly ParsedFloat ModelRange = new( "Model Range" );
         private readonly ParsedFloat TextureRange = new( "Texture Range" );
 
+        /// <summary>standalone: which lines of a face's neck table are this level's: the first, and in the next byte how many.</summary>
+        public readonly uint NeckPoints;
+
         private readonly ushort _MeshIndex;
         private readonly ushort _MeshCount;
         private readonly ushort _TerrainShadowMeshIndex;
@@ -64,7 +67,7 @@ namespace VfxEditor.Formats.MdlFormat.Lod {
             var edgeGeometrySize = reader.ReadUInt32();
             var edgeGeometryOffset = reader.ReadUInt32(); // equal to `vertexBufferOffset + vertexBufferSize` if `edgeGeometrySize = 0`
             var polygonCount = reader.ReadUInt32();
-            var unknown = reader.ReadUInt32();
+            NeckPoints = reader.ReadUInt32();
 
             reader.ReadUInt32(); // vertex buffer size, same as MdlFile
             reader.ReadUInt32(); // index buffer size
@@ -72,8 +75,8 @@ namespace VfxEditor.Formats.MdlFormat.Lod {
             reader.ReadUInt32(); // index data offset
 
             // https://github.com/xivdev/Xande/blob/8fc75ce5192edcdabc4d55ac93ca0199eee18bc9/Xande.GltfImporter/MdlFileBuilder.cs#L558
-            if( edgeGeometrySize != 0 || polygonCount != 0 || unknown != 0 ) {
-                Dalamud.Error( $"LoD: {edgeGeometrySize:X4} {edgeGeometryOffset:X4} {polygonCount:X4} {unknown:X4}" );
+            if( edgeGeometrySize != 0 || polygonCount != 0 ) {
+                Dalamud.Error( $"LoD: {edgeGeometrySize:X4} {edgeGeometryOffset:X4} {polygonCount:X4}" );
             }
 
             // ========= VIEWS ==============
@@ -83,6 +86,16 @@ namespace VfxEditor.Formats.MdlFormat.Lod {
             WaterMeshView = new( "Water Mesh", WaterMeshes );
             ShadowMeshView = new( "Shadow Mesh", ShadowMeshes );
             VerticalFogMeshView = new( "Vertical Fog Mesh", VerticalFogMeshes );
+        }
+
+        // standalone: for the page that lists them all
+        public IReadOnlyList<MdlMesh> AllMeshes => Meshes;
+        public (string Name, int Count, System.Action Draw)[] Others => [
+            ("Terrain Shadows", TerrainShadows.Count, TerrainShadowView.Draw), ("Water", WaterMeshes.Count, WaterMeshView.Draw),
+            ("Shadows", ShadowMeshes.Count, ShadowMeshView.Draw), ("Vertical Fog", VerticalFogMeshes.Count, VerticalFogMeshView.Draw)];
+        public void DrawRanges() {
+            ModelRange.Draw();
+            TextureRange.Draw();
         }
 
         public void Draw() {

@@ -99,8 +99,8 @@ namespace VfxEditor.Standalone.Preview {
             index = set.IsAssigned() ? Math.Clamp( set.Value, 0, 3 ) : 0;
             if( index >= node.UvSets.Count || p.Kind is ParticleType.Powder or ParticleType.Windmill ) return UvTransform.Identity; // powder has no UV sets
             var uv = node.UvSets[index];
-            var scale = CurveEval.Eval2( uv.Scale, t, CurveEval.Has( uv.Scale.X ) || CurveEval.Has( uv.Scale.Y ) ? Vector2.Zero : Vector2.One );
-            var scroll = CurveEval.Eval2( uv.Scroll, t, Vector2.Zero );
+            var scale = CurveEval.Eval2( uv.Scale, t, CurveEval.Has( uv.Scale.X ) || CurveEval.Has( uv.Scale.Y ) ? Vector2.Zero : Vector2.One ) + CurveEval.Random2( uv.Scale, t, p.Seed, index * 2 );
+            var scroll = CurveEval.Eval2( uv.Scroll, t, Vector2.Zero ) + CurveEval.Random2( uv.Scroll, t, p.Seed, index * 2 + 1 );
             var rot = CurveEval.EvalWithRandom( uv.Rot, uv.RotRandom, t, 0, p.RandomUnit, rng );
             var isId = scale == Vector2.One && scroll == Vector2.Zero && rot == 0;
             return new UvTransform {

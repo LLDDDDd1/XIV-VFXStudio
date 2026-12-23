@@ -1254,10 +1254,11 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 .Concat( scene.Props.Select( p => (scene.Caster, p.Model, p.Bones) ) );
             if( Stage.Current is { } stage ) meshes = meshes.Append( (scene.Caster, stage.Model, stage.Bones) );
             NMatrix Placed( ActorRig actor ) => NMatrix.CreateFromQuaternion( actor.Rotation ) * NMatrix.CreateTranslation( actor.Position );
-            var placed = meshes.Select( m => (m.Model, m.Bones, World: Placed( m.Item1 )) )
-                .Concat( SceneProps.All.Where( p => p.Visible ).Select( p => (p.Model, p.Bones, World: p.OnCharacter ? p.World * Placed( scene.Caster ) : p.World) ) ).ToList();
+            var placed = meshes.Select( m => (m.Model, m.Bones, World: Placed( m.Item1 ), View: ( MeshView )null) )
+                .Concat( SceneProps.All.Where( p => p.Visible ).Select( p => (p.Model, p.Bones, World: p.OnCharacter ? p.World * Placed( scene.Caster ) : p.World, p.View) ) ).ToList();
             var shaded = new List<(ShaderPart Part, NMatrix[] Bones, NMatrix World, string Material)>();
-            foreach( var (model, bones, world) in placed ) {
+            var frame = Hexa.NET.ImGui.ImGui.GetFrameCount();
+            foreach( var (model, bones, world, view) in placed ) {
                 if( model.Triangles.Count == 0 ) continue;
                 var buffer = MeshBuffer( model );
                 UploadBones( bones );
@@ -1276,12 +1277,25 @@ float4 PS(float4 pos : SV_POSITION) : SV_TARGET {
                 Ctx.PixelShader.Set( CharacterPs );
                 Ctx.OutputMerger.SetBlendState( Opaque );
                 Ctx.OutputMerger.SetDepthStencilState( DepthReadWrite );
-                if( !textured ) Ctx.Draw( model.Triangles.Count, 0 );
+                bool Hidden( int start ) => view != null && model.Pieces.TryGetValue( start, out var id ) && view.Hidden.Contains( id );
+                // The one pointed at in the list of meshes, in one plain colour
+                bool Marked( int start, int count ) {
+                    if( view == null || !model.Pieces.TryGetValue( start, out var id ) || !view.Marked( id, frame ) ) return false;
+                    constants.Flags = new( -1, 1f, 0.55f, 0.12f );
+                    Ctx.UpdateSubresource( ref constants, ConstantBuffer );
+                    Ctx.Draw( count, start );
+                    constants.Flags = default;
+                    Ctx.UpdateSubresource( ref constants, ConstantBuffer );
+                    return true;
+                }
+                if( !textured && model.Pieces.Count > 0 ) { foreach( var (start, count, _, _) in model.Parts ) if( !Hidden( start ) && !Marked( start, count ) ) Ctx.Draw( count, start ); }
+                else if( !textured ) Ctx.Draw( model.Triangles.Count, 0 );
                 else {
                     // Each material with its colour texture; the sampler repeats, as scenery tiles its textures
                     Ctx.PixelShader.SetSampler( 0, Samplers[0] );
                     var over = new List<(int Start, int Count, string Kind, string Of, string Material)>();
                     foreach( var (start, count, texture, material) in model.Parts ) {
+                        if( Hidden( start ) || Marked( start, count ) ) continue;
                         if( model.ShaderParts.TryGetValue( start, out var own ) ) { shaded.Add( (own, bones, world, PartPaint.Read( texture ).Of) ); continue; }
                         if( PartPaint.Read( texture ) is { Kind.Length: > 0 } paint ) { over.Add( (start, count, paint.Kind, paint.Of, material ?? "") ); continue; }
                         var flat = MdlMaterials.FlatColour( texture );

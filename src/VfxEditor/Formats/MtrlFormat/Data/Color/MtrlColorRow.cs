@@ -21,9 +21,9 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
         public readonly ParsedHalf3Color Emissive = new( "Emissive" );
         public readonly ParsedHalf Unknown3 = new( "Unknown 3", 1f );
 
-        public readonly ParsedHalf SheenRate = new( "Sheen Rate", 0.1f );
-        public readonly ParsedHalf SheenTint = new( "Sheen Tint", 0.2f );
-        public readonly ParsedHalf SheenAperature = new( "Sheen Aperature", 5f );
+        public readonly ParsedHalf SheenRate = new( "Sheen Strength", 0.1f );
+        public readonly ParsedHalf SheenTint = new( "Sheen Tint Rate", 0.2f );
+        public readonly ParsedHalf SheenAperature = new( "Sheen Aperture", 5f );
         public readonly ParsedHalf Unknown4 = new( "Unknown 4" );
 
         public readonly ParsedHalf Roughness = new( "Roughness", 0.5f );
@@ -114,57 +114,46 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Color {
             ImGui.SameLine();
         }
 
-        protected override void DrawTabs() {
-            using( var tab = ImRaii.TabItem( UiText.Label( "Color" ) ) ) {
-                if( tab ) {
-                    Shader.Draw();
-                    Diffuse.Draw();
-                    Specular.Draw();
-                    Emissive.Draw();
-                }
-            }
-
-            using( var tab = ImRaii.TabItem( UiText.Label( "Texture" ) ) ) {
-                if( tab ) {
-                    SheenRate.Draw();
-                    SheenTint.Draw();
-                    SheenAperature.Draw();
-                    Metalness.Draw();
-                    Roughness.Draw();
-                    Anisotropy.Draw();
-                }
-            }
-
-            using( var tab = ImRaii.TabItem( UiText.Label( "Tiling and Sphere" ) ) ) {
-                if( tab ) {
-                    Sphere.Draw();
-                    SphereMask.Draw();
-                    TileAlpha.Draw();
-                    TileMaterial.Draw();
-                    TileMatrix.Draw();
-                }
-            }
-
-            using( var tab = ImRaii.TabItem( UiText.Label( "Unknown" ) ) ) {
-                if( tab ) {
-                    Unknown1.Draw();
-                    Unknown2.Draw();
-                    Unknown3.Draw();
-                    Unknown4.Draw();
-                    Unknown5.Draw();
-                    Unknown6.Draw();
-                    Unknown7.Draw();
-                    Unknown8.Draw();
-                }
-            }
-        }
+        protected override (string Name, bool Open, System.Action Draw)[] Parts => [
+            ("Color", true, () => {
+                Diffuse.Draw();
+                Specular.Draw();
+                Emissive.Draw();
+                Shader.Draw();
+            }),
+            ("Surface", true, () => {
+                Roughness.Draw();
+                Metalness.Draw();
+                Anisotropy.Draw();
+                SheenRate.Draw();
+                SheenTint.Draw();
+                SheenAperature.Draw();
+            }),
+            ("Tiling and Sphere", false, () => {
+                Sphere.Draw();
+                SphereMask.Draw();
+                TileAlpha.Draw();
+                TileMaterial.Draw();
+                TileMatrix.Draw();
+            }),
+            ("Unknown", false, () => {
+                Unknown1.Draw();
+                Unknown2.Draw();
+                Unknown3.Draw();
+                Unknown4.Draw();
+                Unknown5.Draw();
+                Unknown6.Draw();
+                Unknown7.Draw();
+                Unknown8.Draw();
+            }),
+        ];
 
         // ===== PREVIEW =========
 
-        public override StmDyeData GetStainTemplate() => Stain == null ? null : Plugin.MtrlManager.StmFile?.GetDye( DyeRow.Template.Value, ( int )Stain.Id );
+        public override int DyeChannel => Table.File.DyeTableEnabled && DyeRow.Template.Value > 0 ? DyeRow.Channel.Value : -1;
 
-        public override void UpdateRender() {
-            StainTemplate = GetStainTemplate();
-        }
+        public override StmDyeData GetStainTemplate() => Standalone.Preview.DyePreview.Colours( false, DyeRow.Template.Value, Stain );
+
+        public override void UpdateRender() { }
     }
 }

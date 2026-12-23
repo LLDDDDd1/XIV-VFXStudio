@@ -215,6 +215,7 @@ internal static unsafe class Program {
         InputScript.Drop = OpenDropped;
         var script = GetArg( args, "--input" ) is { } input ? new InputScript( input ) : null;
         Scripted = script != null;
+        NodeClipboard.Private = Scripted;
         Ui.WatchMods();
         if( capturePath == null || Projects.Testing != null ) Ui.Projects.StartKeeping();
         if( args.Contains( "--outliner" ) ) Ui.ToggleOutliner();
@@ -315,7 +316,7 @@ internal static unsafe class Program {
         if( path.EndsWith( ".pmp", StringComparison.OrdinalIgnoreCase ) ) Ui.OpenMod( path );
         else if( path.EndsWith( ".vfxproj", StringComparison.OrdinalIgnoreCase ) ) Ui.Projects.Open( path );
         else if( path.EndsWith( ".json", StringComparison.OrdinalIgnoreCase ) ) Ui.OpenSpec( path );
-        else if( new[] { ".wav", ".ogg", ".mp3", ".flac" }.Any( e => path.EndsWith( e, StringComparison.OrdinalIgnoreCase ) ) ) VfxEditor.Standalone.ScdQuick.Drop( path ); // a sound: into the .scd in front
+        else if( new[] { ".wav", ".ogg", ".mp3", ".flac", ".m4a" }.Any( e => path.EndsWith( e, StringComparison.OrdinalIgnoreCase ) ) ) VfxEditor.Standalone.ScdQuick.Drop( path ); // a sound: into the .scd in front
         else if( path.EndsWith( ".gif", StringComparison.OrdinalIgnoreCase ) ) Ui.DropGif( path ); // frames to a sprite sheet on the selected particles
         else if( new[] { ".png", ".dds", ".atex", ".tex" }.Any( e => path.EndsWith( e, StringComparison.OrdinalIgnoreCase ) ) ) {
             if( Ui.DropTextureImage( path ) ) return;

@@ -62,6 +62,10 @@ namespace VfxEditor.Formats.MtrlFormat {
         private readonly ParsedFlag<ShaderFlagOptions> ShaderOptions = new( "Shader Options" );
         private readonly ParsedUIntHex ShaderFlags = new( "Shader Flags" );
 
+        // standalone: for the material page
+        public MtrlTableBase ColorTable => ColorTableEnabled ? Table : null;
+        public List<MtrlMaterialParameter> Constants => MaterialParameters;
+
         private readonly List<MtrlKey> Keys = [];
         private readonly List<MtrlMaterialParameter> MaterialParameters = [];
         private readonly List<MtrlSampler> Samplers = [];
@@ -260,6 +264,26 @@ namespace VfxEditor.Formats.MtrlFormat {
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;
 
+            // standalone: the colours and the constants in one place
+            if( Standalone.Editor.Pages.New ) {
+                using( var tab = ImRaii.TabItem( Standalone.Gui.T( "材质¦Material" ) + "###Material" ) ) {
+                    if( tab ) Standalone.Editor.MaterialPage.Draw( this );
+                }
+                using( var tab = ImRaii.TabItem( UiText.Label( "Textures" ) ) ) {
+                    if( tab ) TextureView.Draw();
+                }
+                using( var tab = ImRaii.TabItem( Standalone.Gui.T( "着色器¦Shader" ) + "###ShaderTab" ) ) {
+                    if( tab ) DrawParameters();
+                }
+                using( var tab = ImRaii.TabItem( UiText.Label( "UV Sets" ) ) ) {
+                    if( tab ) UvSetView.Draw();
+                }
+                using( var tab = ImRaii.TabItem( UiText.Label( "Color Sets" ) ) ) {
+                    if( tab ) ColorSetView.Draw();
+                }
+                return;
+            }
+
             if( ColorTableEnabled && Table != null ) {
                 using var tab = ImRaii.TabItem( UiText.Label( "Color Table" ) );
                 if( tab ) Table?.Draw();
@@ -309,7 +333,7 @@ namespace VfxEditor.Formats.MtrlFormat {
                 if( tab ) KeyView.Draw();
             }
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Material Parameters" ) ) ) {
+            if( !Standalone.Editor.Pages.New ) using( var tab = ImRaii.TabItem( UiText.Label( "Material Parameters" ) ) ) {
                 if( tab ) MaterialParameterView.Draw();
             }
 

@@ -9,6 +9,8 @@ namespace VfxEditor.Formats.MtrlFormat.Stm {
         public Vector3 Emissive = new();
         public float Gloss = 0;
         public float Power = 0;
+        // standalone: Dawntrail templates
+        public float Metalness, Roughness, SheenRate, SheenTint, SheenAperture;
 
         public void Draw() {
             ImGui.ColorEdit3( UiText.Label( "##Diffuse" ), ref Diffuse, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.DisplayRgb | ImGuiColorEditFlags.InputRgb | ImGuiColorEditFlags.NoTooltip );

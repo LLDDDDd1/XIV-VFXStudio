@@ -97,16 +97,20 @@ namespace VfxEditor.Standalone.Preview {
 
         private static readonly Dictionary<string, byte[]> Overlay = new( StringComparer.OrdinalIgnoreCase );
         private static string overlayKey = "";
+        /// <summary>The table settings of the base mods.</summary>
+        private static readonly List<Newtonsoft.Json.Linq.JObject> OverlaySettings = [];
 
         private void LoadBaseMods( List<string> errors ) {
             var key = string.Join( "|", BaseMods );
             if( key == overlayKey ) return;
             Overlay.Clear();
+            OverlaySettings.Clear();
             deformer = null;
             overlayKey = key;
             foreach( var path in BaseMods ) {
                 try {
                     using var mod = ModPackage.Open( path );
+                    OverlaySettings.AddRange( mod.Manipulations );
                     foreach( var entry in mod.Entries.Where( e => e.Default && e.GamePath.EndsWith( ".mdl" ) || e.Default && e.GamePath.EndsWith( ".sklb" ) || e.Default && e.GamePath.EndsWith( ".pbd" ) ) )
                         if( !Overlay.ContainsKey( entry.GamePath ) ) Overlay[entry.GamePath] = mod.Read( entry );
                 }
@@ -403,7 +407,7 @@ namespace VfxEditor.Standalone.Preview {
                     Skeleton = LoadSkeleton( Race );
                     if( Skeleton != null ) {
                         FaceSkeleton = null;
-                        foreach( var (slot, part) in sources ) if( PartialSkeleton( Race, slot, part.Path ) is { } partial ) {
+                        foreach( var (slot, part) in sources ) if( PartialSkeleton( Race, part ) is { } partial ) {
                             Skeleton = Skeleton.Merge( partial );
                             if( slot == EquipSlot.Face ) FaceSkeleton = partial;
                         }
@@ -495,27 +499,22 @@ namespace VfxEditor.Standalone.Preview {
         /// <summary>The preview character's face bones, which facial animations are numbered by; its source names the face.</summary>
         public static HavokSkeleton FaceSkeleton { get; private set; }
 
-        private static readonly Regex PartId = new( @"c\d{4}([fhe])(\d{4})_\w+\.mdl$", RegexOptions.IgnoreCase );
-
-        /// <summary>Extra bones a face, hair, headgear or body model brings (looked up in the game's .est tables), or null.</summary>
-        private static HavokSkeleton PartialSkeleton( string race, EquipSlot slot, string modelPath ) {
-            var m = PartId.Match( modelPath );
-            if( !m.Success ) return null;
-            var (table, folder, prefix) = (m.Groups[1].Value.ToLowerInvariant(), slot) switch {
-                ("f", _) => ("faceskeletontemplate", "face", "f"),
-                ("h", _) => ("hairskeletontemplate", "hair", "h"),
-                ("e", EquipSlot.Head) => ("extra_met", "met", "m"),
-                ("e", EquipSlot.Body) => ("extra_top", "top", "t"),
-                _ => default,
-            };
-            if( table == null ) return null;
-            var set = int.Parse( m.Groups[2].Value );
-            foreach( var (_, _, id) in Extra( table ).Where( e => e.Set == set && e.Race == race ) ) {
-                var path = $"chara/human/{race}/skeleton/{folder}/{prefix}{id:0000}/skl_{race}{prefix}{id:0000}.sklb";
-                return Exists( path ) ? HavokSkeleton.FromSklb( ReadGame( path ), path ) : null;
+        /// <summary>
+        /// Extra bones a face, hair, headgear or body model brings: as the mod it is from, a replacement or a base mod sets them, else by
+        /// the game's .est tables. Null for none.
+        /// </summary>
+        private static HavokSkeleton PartialSkeleton( string race, PartSource part ) {
+            if( Core.ExtraBones.Of( part.Path ) is not { } at ) return null;
+            ModPackage closed = null;
+            try {
+                var mod = part.Kind != "mod" ? null : EffectMod.Current is { } open && open.Source == part.Mod ? open : closed = ModPackage.Open( part.Mod );
+                var number = Core.ExtraBones.Given( ( mod?.Manipulations ?? [] ).Concat( ModelSwap.Swaps.AsEnumerable().Reverse().SelectMany( s => s.Settings ) ).Concat( OverlaySettings ), at.Place, race ) ?? Core.ExtraBones.Game( at.Place, race );
+                return Core.ExtraBones.Skeleton( at.Place.Slot, race, number, path => mod?.Find( path ) is { } entry ? mod.Read( entry ) : Changed( path ) ? ReadGame( path ) : null );
             }
-            return null;
+            finally { closed?.Dispose(); }
         }
+
+        private static bool Changed( string path ) => SkillReplace.Resolve( path ) != null || Overlay.ContainsKey( path ) || GameOverlay.Resolve( path ) != null;
 
         /// <summary>The game's table of which models bring bones of their own.</summary>
         public static IEnumerable<(int Set, string Race, int Skeleton)> Extra( string table ) {
@@ -523,6 +522,31 @@ namespace VfxEditor.Standalone.Preview {
             var est = Dalamud.DataManager.GetFile( $"chara/xls/charadb/{table}.est" ).Data;
             var count = BitConverter.ToInt32( est, 0 );
             for( var i = 0; i < count; i++ ) yield return (BitConverter.ToUInt16( est, 4 + i * 4 ), $"c{BitConverter.ToUInt16( est, 6 + i * 4 ):0000}", BitConverter.ToUInt16( est, 4 + count * 4 + i * 2 ));
+        }
+
+        /// <summary>
+        /// The race's skeleton with the bones a model brings (a hat's feather, a skirt's own chain). Bones no game skeleton has hang where
+        /// the model is worn, so that what they hold keeps its bone's name.
+        /// </summary>
+        public static HavokSkeleton ModelSkeleton( string race, string modelPath, IEnumerable<string> bones ) {
+            var skeleton = LoadSkeleton( race, vanilla: true );
+            if( skeleton == null || skeleton.Count == 0 || !Creature.IsHuman( race ) ) return skeleton;
+            var slot = Regex.Match( modelPath, @"_(\w{3})\.mdl$", RegexOptions.IgnoreCase ).Groups[1].Value.ToLowerInvariant() switch {
+                "met" => EquipSlot.Head, "top" => EquipSlot.Body, "hir" => EquipSlot.Hair, "fac" => EquipSlot.Face, "ear" => EquipSlot.Ears, "nek" => EquipSlot.Neck, _ => EquipSlot.Legs,
+            };
+            // What replaces the model, or the open mod, may give it others than the game
+            if( Core.ExtraBones.Of( modelPath ) is { } model ) {
+                var settings = ( ModelSwap.Of( modelPath )?.Settings ?? [] ).Concat( EffectMod.Current?.Manipulations ?? [] );
+                if( Core.ExtraBones.Skeleton( model.Place.Slot, race, Core.ExtraBones.Given( settings, model.Place, race ) ?? Core.ExtraBones.Game( model.Place, race ),
+                    p => EffectMod.Resolve( p ) is { } file ? File.ReadAllBytes( file ) : null ) is { } own ) skeleton = skeleton.Merge( own );
+            }
+            var missing = bones.Where( b => skeleton.IndexOf( b ) < 0 ).Distinct().ToArray();
+            if( missing.Length == 0 ) return skeleton;
+            var at = Math.Max( 0, skeleton.IndexOf( FallbackBone( slot ) ) );
+            return skeleton.Merge( new HavokSkeleton {
+                Source = "?", Names = [skeleton.Names[at], .. missing], Parents = [-1, .. missing.Select( _ => 0 )],
+                ReferencePose = [.. Enumerable.Repeat( BoneTransform.Identity, missing.Length + 1 )],
+            } );
         }
 
         // Where bones the skeleton lacks (gear physics bones without a table entry) are attached.

@@ -117,10 +117,15 @@ namespace VfxEditor.Standalone.Preview {
         /// <summary>Random contribution: unit is a per-spawn random in [-1, 1] ("First" types) or a per-frame one ("Always").</summary>
         public static float Random( AvfxCurveData randomCurve, float t, float firstUnit, Random rng ) {
             if( !Has( randomCurve ) ) return 0;
+            return Spread( randomCurve, t, Always( randomCurve ) ? ( float )( rng.NextDouble() * 2 - 1 ) : firstUnit );
+        }
+
+        /// <summary>Whether a random curve draws anew every frame, not once when the particle appears.</summary>
+        public static bool Always( AvfxCurveData randomCurve ) => randomCurve.Random.IsAssigned() && randomCurve.Random.Value >= RandomType.AlwaysPlusMinus;
+
+        private static float Spread( AvfxCurveData randomCurve, float t, float unit ) {
             var amount = Eval( randomCurve, t, 0 );
-            var type = randomCurve.Random.IsAssigned() ? randomCurve.Random.Value : RandomType.FirstPlusMinus;
-            var unit = type >= RandomType.AlwaysPlusMinus ? ( float )( rng.NextDouble() * 2 - 1 ) : firstUnit;
-            return type switch {
+            return ( randomCurve.Random.IsAssigned() ? randomCurve.Random.Value : RandomType.FirstPlusMinus ) switch {
                 RandomType.FirstPlus or RandomType.AlwaysPlus => MathF.Abs( unit ) * amount,
                 RandomType.FirstMinus or RandomType.AlwaysMinus => -MathF.Abs( unit ) * amount,
                 _ => unit * amount,
@@ -143,12 +148,33 @@ namespace VfxEditor.Standalone.Preview {
         public static Vector2 Eval2( AvfxCurve2Axis curve, float t, Vector2 fallback ) {
             if( curve == null || !curve.IsAssigned() ) return fallback;
             var v = new Vector2( Eval( curve.X, t, fallback.X ), Eval( curve.Y, t, fallback.Y ) );
-            var connect = curve.AxisConnectType.IsAssigned() ? curve.AxisConnectType.Value : AxisConnect2.None;
-            return connect switch {
-                AxisConnect2.X_Y => new( v.X, v.X ),
-                AxisConnect2.Y_X => new( v.Y, v.Y ),
-                _ => v,
-            };
+            return Connect( v, curve.AxisConnectType );
+        }
+
+        private static Vector2 Connect( Vector2 v, AvfxEnum<AxisConnect2> connect ) => ( connect.IsAssigned() ? connect.Value : AxisConnect2.None ) switch {
+            AxisConnect2.X_Y => new( v.X, v.X ),
+            AxisConnect2.Y_X => new( v.Y, v.Y ),
+            _ => v,
+        };
+
+        /// <summary>
+        /// A 2-axis curve's random part. Drawn from the seed instead of a running generator, so that everything that reads the curve for
+        /// the same particle (several texture layers can share a UV set) gets the same.
+        /// </summary>
+        public static Vector2 Random2( AvfxCurve2Axis curve, float t, int seed, int which ) {
+            if( curve == null || !curve.IsAssigned() || !Has( curve.RX ) && !Has( curve.RY ) ) return Vector2.Zero;
+            float One( AvfxCurveData random, int axis ) => Has( random ) ? Spread( random, t, Unit( seed, axis, Always( random ) ? 1 + ( int )t : 0 ) ) : 0;
+            return Connect( new Vector2( One( curve.RX, which * 2 ), One( curve.RY, which * 2 + 1 ) ), curve.AxisConnectRandomType );
+        }
+
+        // Evenly spread in [-1, 1] (the end of MurmurHash3)
+        private static float Unit( int seed, int axis, int frame ) {
+            unchecked {
+                var h = ( uint )seed * 0x9E3779B1 + ( uint )axis * 0x85EBCA77 + ( uint )frame * 0xC2B2AE3D;
+                h = ( h ^ h >> 16 ) * 0x85EBCA6B;
+                h = ( h ^ h >> 13 ) * 0xC2B2AE35;
+                return ( h ^ h >> 16 ) / ( float )uint.MaxValue * 2 - 1;
+            }
         }
 
         private static Vector3 Connect( Vector3 v, AxisConnect3 connect ) => connect switch {

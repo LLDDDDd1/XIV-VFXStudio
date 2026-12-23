@@ -74,6 +74,7 @@ namespace VfxEditor.PhybFormat.Simulator.Chain {
 
         public override void Draw() {
             using var _ = ImRaii.PushId( "Chain" );
+            Standalone.Reveal.Look( this ); // standalone
 
             using var tabBar = ImRaii.TabBar( "Tabs", ImGuiTabBarFlags.NoCloseWithMiddleMouseButton );
             if( !tabBar ) return;

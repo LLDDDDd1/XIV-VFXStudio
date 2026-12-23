@@ -13,6 +13,7 @@ namespace VfxEditor.Standalone.Preview {
     public static class MdlMaterials {
         private static readonly Dictionary<string, string> Known = new( StringComparer.OrdinalIgnoreCase );
         private static readonly Regex Name = new( @"^mt_([cdmw])(\d{4})([abefhtwzd])(\d{4})", RegexOptions.IgnoreCase );
+        private static readonly Dictionary<string, int> Dyeable = new( StringComparer.OrdinalIgnoreCase );
         /// <summary>Live bytes of a .mtrl currently open in the material editor, so edits show immediately on 3D models.</summary>
         public static Func<string, byte[]> OpenMtrl;
 
@@ -49,9 +50,11 @@ namespace VfxEditor.Standalone.Preview {
         /// <summary>The colour texture's game path, or null.</summary>
         /// <param name="material">As the model names it.</param>
         /// <param name="model">Where the model came from: a file on disk or a game path.</param>
-        public static string Texture( string material, string model ) {
+        /// <param name="dyes">For a model on its own: shown in the dyes being tried, and takes the places to dye the material has.</param>
+        public static string Texture( string material, string model, MeshView dyes = null ) {
             if( string.IsNullOrEmpty( material ) ) return null;
-            var key = material + "|" + Path.GetDirectoryName( model );
+            var key = material + "|" + Path.GetDirectoryName( model ) + ( dyes == null ? "" : "|dye" );
+            if( dyes != null && Dyeable.TryGetValue( key, out var places1 ) ) dyes.Dyes |= places1;
             if( Known.TryGetValue( key, out var known ) ) return known;
             string found = null;
             try {
@@ -61,6 +64,10 @@ namespace VfxEditor.Standalone.Preview {
                 if( Regex.Match( material, @"_[b-z]\.mtrl$", RegexOptions.IgnoreCase ).Success ) places.AddRange( Places( material[..^6] + "a.mtrl", model ) );
                 foreach( var path in places ) {
                     if( Read( path ) is not { } data ) continue;
+                    if( dyes != null ) {
+                        dyes.Dyes |= Dyeable[key] = DyePreview.Channels( data );
+                        data = DyePreview.Apply( data );
+                    }
                     var textures = Textures( data );
                     if( Opacity( data ).Veil && OwnPackage( data ) != null ) { found = "shader:" + path; break; }
                     if( Special( data, textures ) is { } paint ) { found = paint; break; }
@@ -183,6 +190,10 @@ namespace VfxEditor.Standalone.Preview {
         private static IEnumerable<string> Places( string material, string model ) {
             var file = material.TrimStart( '/' );
             if( file.Contains( '/' ) ) { yield return file; yield break; } // a full game path (scenery)
+            // The mod being packed, its own folder's first
+            var named = "/" + file;
+            var root = ( model ?? "" ).Replace( '\\', '/' ) is var from && from.IndexOf( "/model/", StringComparison.OrdinalIgnoreCase ) is >= 0 and var cut ? from[..cut] : "";
+            foreach( var path in Core.PackLayer.GamePaths.Where( p => p.EndsWith( named, StringComparison.OrdinalIgnoreCase ) ).OrderByDescending( p => root.Length > 0 && p.StartsWith( root, StringComparison.OrdinalIgnoreCase ) ).ThenBy( p => p, StringComparer.Ordinal ).ToList() ) yield return path;
             // First check the currently loaded mod for any matching .mtrl (handles custom variants like v0002 or option-scoped materials).
             if( Core.EffectMod.Current is { } mod ) {
                 var modelNorm = ( model ?? "" ).Replace( '\\', '/' );
@@ -242,7 +253,7 @@ namespace VfxEditor.Standalone.Preview {
             }
         }
 
-        public static void Forget() { Known.Clear(); Version++; }
+        public static void Forget() { Known.Clear(); Dyeable.Clear(); Version++; }
         /// <summary>Goes up whenever materials may have changed.</summary>
         public static int Version { get; private set; }
 
@@ -315,7 +326,7 @@ namespace VfxEditor.Standalone.Preview {
 
         /// <summary>
         /// A colour texture for a material that keeps its colours in its colour table (Dawntrail gear, the scrolling
-        /// "characterscroll" shader): the id texture's red picks a pair of rows, its green blends between the two, as the
+        /// "characterscroll" shader): the id texture's red picks a pair of rows, its green blends between the two (255 the first, 0 the second), as the
         /// game does. Written once as a plain .tex in the cache and served under a made-up game path; null when the
         /// material has no id texture or table.
         /// </summary>
@@ -326,7 +337,7 @@ namespace VfxEditor.Standalone.Preview {
                 var idLocal = Core.EffectMod.Resolve( idPath ) ?? Core.GameOverlay.Resolve( idPath );
                 var baseLocal = basePath != null ? ( Core.EffectMod.Resolve( basePath ) ?? Core.GameOverlay.Resolve( basePath ) ) : null;
                 static string Stamp( string p ) => p != null && File.Exists( p ) ? $"{p}:{new FileInfo( p ).Length}:{File.GetLastWriteTimeUtc( p ).Ticks}" : "";
-                var hashKey = $"{idPath}|{basePath}|{Stamp( idLocal )}|{Stamp( baseLocal )}|v3";
+                var hashKey = $"{idPath}|{basePath}|{Stamp( idLocal )}|{Stamp( baseLocal )}|v4";
                 var hash = Convert.ToHexString( System.Security.Cryptography.SHA1.HashData( [.. data, .. Encoding.UTF8.GetBytes( hashKey )] ) )[..20];
                 var gamePath = $"vfxstudio/baked/{hash}.tex";
                 var folder = VfxEditor.Standalone.Core.StudioPaths.BakedCacheDir;
@@ -346,7 +357,7 @@ namespace VfxEditor.Standalone.Preview {
                         for( var x = 0; x < w; x++ ) {
                             var at = ( Math.Min( idH - 1, y * idH / h ) * idW + Math.Min( idW - 1, x * idW / w ) ) * 4;
                             var pair = Math.Clamp( ( int )MathF.Round( pixels[at] / 17f ), 0, table.Length / 2 - 1 );
-                            var blend = pixels[at + 1] / 255f;
+                            var blend = 1 - pixels[at + 1] / 255f; // full green is the first row of the pair (A), none the second (B)
                             var colour = System.Numerics.Vector3.Lerp( table[pair * 2], table[pair * 2 + 1], blend );
                             byte alpha = 255;
                             if( basePixels != null ) {

@@ -1,6 +1,7 @@
 using System.Numerics;
 using Dalamud.Interface;
 using Hexa.NET.ImGui;
+using Newtonsoft.Json.Linq;
 using VfxEditor.Standalone.Core;
 
 namespace VfxEditor.App;
@@ -106,6 +107,8 @@ internal sealed partial class PackWindow {
         List<(string From, string Was, string Path, string Stored)> made = [];
         List<ModelSwap.Swap> models = [];
         List<string> failed = [], notes = [];
+        var (kept, tables) = (BoneFiles( Pack, option ), ( JArray )option.Settings.DeepClone());
+        ExtraBones.Answer bones = new( [], [], [] );
         Run( "正在填写…¦Filling in…", () => {
             foreach( var (stored, from, place) in chosen ) {
                 try {
@@ -127,6 +130,9 @@ internal sealed partial class PackWindow {
                 catch( Exception e ) { failed.Add( e is ArgumentException ? e.Message : $"{Path.GetFileName( from )}：{e.Message}¦{Path.GetFileName( from )}: {e.Message}" ); }
                 Progress += 1f / chosen.Count;
             }
+            // A whole model has brought its own already
+            bones = NewBones( kept, tables, made.Where( m => !models.Any( x => x.Files.ContainsKey( m.Path ) ) ).Select( m => (m.Path, m.Stored, m.From) ).ToList() );
+            notes.AddRange( bones.Notes.Concat( models.SelectMany( m => m.BoneNotes ) ) );
         }, () => Change( () => {
             if( Pack.Find( id ) is not { } to ) return;
             // What was given for a place itself goes before what only came along with a model
@@ -139,8 +145,9 @@ internal sealed partial class PackWindow {
                 foreach( var old in to.Settings.Where( s => ModelSwap.About( model, s ) ).ToList() ) old.Remove();
                 foreach( var setting in model.Settings ) to.Settings.Add( setting.DeepClone() );
             }
+            var also = PutBones( to, bones ).Split( '¦' );
             if( failed.Count > 0 ) Say( string.Join( "\n", failed.Select( Plain ) ), true );
-            else Say( $"填好了 {chosen.Count} 个文件{( made.Count > chosen.Count ? $"，连同模型用到的材质共 {made.Count} 个" : "" )}¦{chosen.Count} files filled in{( made.Count > chosen.Count ? $"; {made.Count} with the materials the model needs" : "" )}" );
+            else Say( $"填好了 {chosen.Count} 个文件{( made.Count > chosen.Count ? $"，连同模型用到的材质共 {made.Count} 个" : "" )}{also[0]}¦{chosen.Count} files filled in{( made.Count > chosen.Count ? $"; {made.Count} with the materials the model needs" : "" )}{also[^1]}" );
             if( notes.Count > 0 ) Say( string.Join( "\n", notes.Distinct().Select( Plain ) ), true );
         } ) );
     }

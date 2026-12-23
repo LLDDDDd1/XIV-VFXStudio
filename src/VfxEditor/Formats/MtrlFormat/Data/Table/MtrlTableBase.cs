@@ -2,6 +2,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using VfxEditor.Formats.MtrlFormat.Data.Color;
 
 namespace VfxEditor.Formats.MtrlFormat.Data.Table {
@@ -25,13 +26,21 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Table {
         public abstract void Write( BinaryWriter writer );
 
         public abstract void Draw();
+
+        // ===== standalone: the material page puts these where there is room =====
+
+        public abstract int Count { get; }
+        public abstract MtrlColorRowBase Picked { get; }
+        public abstract int PickedIndex { get; }
+        public abstract void DrawRows();
+        /// <summary>Which places' dyes the rows follow: 1 the first, 2 the second, 3 both, 0 none.</summary>
+        public abstract int DyeChannels { get; }
+        public abstract void DrawDyeCombo();
     }
 
     public abstract class MtrlTableBase<T> : MtrlTableBase where T : MtrlColorRowBase {
         public readonly List<T> Rows = [];
         public readonly MtrlColorRowSplitView<T> RowView;
-
-        protected MtrlStain Stain;
 
         protected MtrlTableBase( MtrlFile file ) : base( file ) {
             for( var i = 0; i < GetRowCount(); i++ ) Rows.Add( GetNew() );
@@ -51,6 +60,11 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Table {
             if( File.DyeTableEnabled ) foreach( var row in Rows ) row.WriteDye( writer );
         }
 
+        public override int Count => Rows.Count;
+        public override MtrlColorRowBase Picked => RowView.GetSelected();
+        public override int PickedIndex => Rows.IndexOf( RowView.GetSelected() );
+        public override void DrawRows() => RowView.DrawRows();
+
         public override void Draw() {
             DrawDyeCombo();
             ImGui.Separator();
@@ -63,36 +77,8 @@ namespace VfxEditor.Formats.MtrlFormat.Data.Table {
 
         protected abstract DyeTableSize GetDyeTableSize();
 
-        private void DrawDyeCombo() {
-            var v = Stain == null ? new( 0 ) : Stain.Color;
-            ImGui.ColorEdit3( UiText.Label( "##Color" ), ref v, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.DisplayRgb | ImGuiColorEditFlags.InputRgb | ImGuiColorEditFlags.NoTooltip );
-            using( var style = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, ImGui.GetStyle().ItemInnerSpacing ) ) {
-                ImGui.SameLine();
-            }
-
-            ImGui.SetNextItemWidth( 200f );
-            using var combo = ImRaii.Combo( UiText.Label( "Preview Dye" ), UiText.Text( Stain == null ? "[NONE]" : Stain.Name ) );
-            if( !combo ) return;
-
-            DrawDyeComboRow( null, 0 );
-            foreach( var (item, idx) in Plugin.MtrlManager.Stains.WithIndex() ) DrawDyeComboRow( item, idx + 1 );
-        }
-
-        private void DrawDyeComboRow( MtrlStain stain, int idx ) {
-            using var _ = ImRaii.PushId( idx );
-            using var style = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, ImGui.GetStyle().ItemInnerSpacing );
-
-            var v = stain == null ? new( 0 ) : stain.Color;
-            ImGui.ColorEdit3( UiText.Label( "##Color" ), ref v, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.DisplayRgb | ImGuiColorEditFlags.InputRgb | ImGuiColorEditFlags.NoTooltip );
-
-            ImGui.SameLine();
-            if( ImGui.Selectable( UiText.Label( stain == null ? "[NONE]" : stain.Name ), Stain == stain ) ) {
-                Stain = stain;
-                //foreach( var item in Rows ) item.SetPreviewStain( stain );
-                //RowView.GetSelected()?.UpdateRender();
-            }
-
-            if( Stain == stain ) ImGui.SetItemDefaultFocus();
-        }
+        // standalone: the dyes are the same for every material, see DyePreview
+        public override int DyeChannels => Rows.Where( r => r.DyeChannel is 0 or 1 ).Aggregate( 0, ( all, r ) => all | 1 << r.DyeChannel );
+        public override void DrawDyeCombo() => Standalone.Preview.DyePreview.Combos( DyeChannels, Standalone.Editor.Pages.New ? ImGui.GetContentRegionAvail().X : 420f, !Standalone.Editor.Pages.New );
     }
 }

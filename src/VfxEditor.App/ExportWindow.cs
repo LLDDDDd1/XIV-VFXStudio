@@ -47,6 +47,23 @@ internal sealed class ExportWindow( nint owner ) {
         return [.. Rows.Select( r => (r.Place, r.Target, r.Data()) )];
     }
 
+    private readonly Dictionary<string, (string Hash, byte[]? Written)> Rewritten = [];
+
+    /// <summary>The source as the editor writes it when nothing is changed: another tool's file may differ from that by itself, which is no edit.</summary>
+    private byte[]? Untouched( string source, byte[] original ) {
+        var hash = ModPack.Hash( original );
+        if( Rewritten.TryGetValue( source, out var known ) && known.Hash == hash ) return known.Written;
+        byte[]? written = null;
+        try {
+            var file = FormatRegistry.Parse( original, source, false );
+            written = file.ToBytes();
+            file.Dispose();
+        }
+        catch( Exception e ) { Dalamud.Error( e, $"Reading {source} again" ); }
+        Rewritten[source] = (hash, written);
+        return written;
+    }
+
     /// <summary>Every open file whose contents differ from where it was opened from, and every replaced texture.</summary>
     private void Refresh() {
         Rows = [];
@@ -64,7 +81,10 @@ internal sealed class ExportWindow( nint owner ) {
                     try {
                         // Editors read game paths from the game itself, not from the open mod.
                         var original = local ? File.ReadAllBytes( source ) : Dalamud.DataManager.GetFile( source )?.Data;
-                        if( original != null && file.ToBytes().AsSpan().SequenceEqual( original ) ) continue;
+                        if( original != null ) {
+                            var now = file.ToBytes();
+                            if( now.AsSpan().SequenceEqual( original ) || Untouched( source, original ) is { } same && now.AsSpan().SequenceEqual( same ) ) continue;
+                        }
                     }
                     catch( Exception e ) {
                         Status += $"{Path.GetFileName( source )}: {e.Message}\n";

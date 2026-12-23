@@ -59,6 +59,12 @@ namespace VfxEditor.ScdFormat {
             }
         }
 
+        /// <summary>standalone: the loop points as they are written; 0, 0 for none.</summary>
+        public (int Start, int End) Loop {
+            get => (LoopStart, LoopEnd);
+            set { (LoopStart, LoopEnd) = value; _LoopTimeInternal = new( -1, -1 ); }
+        }
+
         public readonly ParsedFlag<AudioFlag> Flags = new( "Flags" );
         public ScdAudioMarker Marker = new();
 

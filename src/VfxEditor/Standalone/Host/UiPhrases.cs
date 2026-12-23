@@ -546,6 +546,9 @@ namespace VfxEditor.Standalone {
             Metalness=金属度
             Anisotropy=各向异性
             Sheen Rate=绒光强度
+            Sheen Strength=绒光强度
+            Sheen Tint Rate=绒光染色
+            Surface=质感
             Sheen_Rate=绒光强度
             Sheen Tint=绒光染色
             Sheen_Tint_Rate=绒光染色

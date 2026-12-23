@@ -45,6 +45,9 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
           vfx info <path>                     parse a local or game file and print a summary
           vfx roundtrip <path>...             parse + write back + byte compare
           vfx roundtrip --list <file> [--limit N]   same, for paths listed in a file
+          vfx model build <in.glb> <out.mdl> [--material /mt_x.mtrl]   a new model from a glTF file bound to the game's skeleton
+          vfx extra-bones <hat, top or e0279> | --check   the extra skeletons (.est) the game gives gear
+          vfx test-pack <folder> [--plugin zip]  the mods and the page for testing a release in the game
           vfx shader-demo <out.pmp> [--files dir] [--try dir] [--check]  the sample mod with an effect made of shaders
           vfx shpk <path>... [--against <path>]     what a shader package holds, and what differs from another
           vfx mcp                             run the MCP server on stdio (for AI clients)
@@ -345,6 +348,328 @@ switch( command ) {
         }
         return 0;
     }
+    case "update-check": {
+        // vfx update-check: how versions are ordered, and the updater's script on a made-up install in a temporary folder: all of it is replaced, or, when
+        // one part is in use, nothing is
+        var wrongUpdate = 0;
+        void WrongUpdate( string text ) { wrongUpdate++; Console.WriteLine( "FAIL " + text ); }
+        string[] rising = ["0.3.9", "0.3.10-alpha", "0.3.10-beta.2", "0.3.10-beta.10", "0.3.10-beta.10.1", "0.3.10-rc.1", "0.3.10", "0.4.0-beta.1", "0.4.0", "0.10.0"];
+        for( var i = 0; i < rising.Length; i++ ) for( var j = 0; j < rising.Length; j++ )
+            if( UpdateService.IsNewerVersion( rising[i], rising[j] ) != i > j ) WrongUpdate( $"{rising[i]} newer than {rising[j]}: {i <= j}" );
+        if( UpdateService.IsNewerVersion( "v0.4.0+build7", "0.4.0" ) ) WrongUpdate( "a build number makes a version newer" );
+        var place = Path.Combine( Path.GetTempPath(), "vfx-update-" + Guid.NewGuid().ToString( "N" ) );
+        try {
+            void Put( string root, params string[] files ) {
+                foreach( var file in files ) {
+                    var at = Path.Combine( place, root, file );
+                    Directory.CreateDirectory( Path.GetDirectoryName( at )! );
+                    File.WriteAllText( at, root.StartsWith( "new" ) ? "new " + file : "old " + file );
+                }
+            }
+            Dictionary<string, string> Look( string root ) => Directory.EnumerateFiles( Path.Combine( place, root ), "*", SearchOption.AllDirectories ).ToDictionary( f => Path.GetRelativePath( Path.Combine( place, root ), f ), File.ReadAllText );
+            foreach( var busy in new[] { "", "app/old.dll", "runtime/host.dll", "vfx.exe", "plugins/a.zip" } ) {
+                var name = busy.Length == 0 ? "free" : Path.GetFileName( busy ).Replace( '.', '-' );
+                var (old, fresh) = ("it's " + name, "new-" + name);
+                Put( old, "app/a.dll", "app/old.dll", "runtime/host.dll", "vfx.exe", "XIV-VFXStudio.exe", "plugins/a.zip", "plugins/mine.txt", "notes.txt" );
+                Put( fresh, "app/a.dll", "app/b.dll", "runtime/host.dll", "runtime/more.dll", "vfx.exe", "XIV-VFXStudio.exe", "plugins/a.zip", "examples/one.avfx" );
+                var before = Look( old );
+                var made = Look( fresh );
+                var script = Path.Combine( place, name + ".ps1" );
+                Directory.CreateDirectory( Path.Combine( place, "work" ) );
+                File.WriteAllText( script, UpdateService.BuildApplyScript( Path.Combine( place, fresh ), Path.Combine( place, old ), "", -1, Path.Combine( place, "work" ) ), new System.Text.UTF8Encoding( true ) );
+                using( busy.Length == 0 ? null : new FileStream( Path.Combine( place, old, busy ), FileMode.Open, FileAccess.Read, FileShare.Read ) ) {
+                    using var run = System.Diagnostics.Process.Start( new System.Diagnostics.ProcessStartInfo( "powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\"" ) { UseShellExecute = false, CreateNoWindow = true } );
+                    if( !run!.WaitForExit( 60000 ) ) { run.Kill(); WrongUpdate( $"{name}: does not end" ); }
+                }
+                var after = Look( old );
+                var failure = UpdateService.TakeLastFailure();
+                var wanted = busy.Length > 0 ? before : before.Where( f => !f.Key.StartsWith( "app" ) && !f.Key.StartsWith( "runtime" ) ).Concat( made ).GroupBy( f => f.Key ).ToDictionary( g => g.Key, g => g.Last().Value );
+                if( !after.OrderBy( f => f.Key ).SequenceEqual( wanted.OrderBy( f => f.Key ) ) ) WrongUpdate( $"{name}: {string.Join( ", ", after.Except( wanted ).Concat( wanted.Except( after ) ).Select( f => $"{f.Key}={f.Value}" ) )}" );
+                if( failure == null != ( busy.Length == 0 ) ) WrongUpdate( $"{name}: the note about it says {failure ?? "nothing"}" );
+            }
+        }
+        finally { if( Directory.Exists( place ) ) Directory.Delete( place, true ); }
+        Console.WriteLine( $"update: {rising.Length * rising.Length} version pairs, 5 installs, {wrongUpdate} problems" );
+        return wrongUpdate == 0 ? 0 : 1;
+    }
+    case "copy-check": {
+        // vfx copy-check <list> [--every N]: nodes of the game's effects copied into the next effect of the list, as the clipboard has them. The first
+        // effect stays as it was, all that was in the second stays as it was, what is pasted is what was copied (looked at all the way down, wherever
+        // its parts are now), and undo gives the second one's bytes back, redo what was pasted
+        var stepCopy = int.TryParse( rest.SkipWhile( a => a != "--every" ).Skip( 1 ).FirstOrDefault(), out var everyCopy ) ? everyCopy : 1;
+        var effects = File.ReadAllLines( rest[0] ).Where( l => l.EndsWith( ".avfx" ) ).Where( ( _, i ) => i % stepCopy == 0 ).ToList();
+        var (wrongCopy, pasted, sharedCopies, refused, onNode) = (0, 0, 0, 0, 0);
+        void WrongCopy( string text ) { if( ++wrongCopy <= 20 ) Console.WriteLine( "FAIL " + text ); }
+        VfxEditor.AvfxFormat.AvfxFile ReadEffect( byte[] data, string path ) => ( VfxEditor.AvfxFormat.AvfxFile )FormatRegistry.Parse( data, path, verify: false );
+        // A node written without the numbers of what it uses, then the same for each of those: the same text for the same thing in any effect
+        string Print( VfxEditor.AvfxFormat.AvfxNode node, HashSet<VfxEditor.AvfxFormat.AvfxNode> path ) {
+            if( node == null ) return "-";
+            if( node is VfxEditor.AvfxFormat.AvfxTexture texture ) return "T:" + texture.PathTrimmed.ToLowerInvariant();
+            if( !path.Add( node ) ) return "loop";
+            var links = new VfxEditor.Standalone.Core.EffectLinks( node.File ).Slots( node );
+            var text = new System.Text.StringBuilder( node.GetType().Name ).Append( '(' );
+            using( var stream = new MemoryStream() ) {
+                node.Write( new BinaryWriter( stream ) );
+                text.Append( stream.Length );
+            }
+            foreach( var slot in links.Where( l => node is not VfxEditor.AvfxFormat.AvfxEmitter || !l.Name.StartsWith( "绑定点" ) ) ) text.Append( // that is the timeline's
+                 '|' ).AppendJoin( ',', slot.Links.Select( l => Print( l.To, path ) ) );
+            path.Remove( node );
+            return text.Append( ')' ).ToString();
+        }
+        var dice = new Random( 5 );
+        for( var e = 0; e + 1 < effects.Count; e++ ) {
+            VfxEditor.AvfxFormat.AvfxFile a = null, b = null, again = null;
+            try {
+                if( !VfxEditor.Dalamud.GameFileExists( effects[e] ) || !VfxEditor.Dalamud.GameFileExists( effects[e + 1] ) ) continue;
+                a = ReadEffect( FormatRegistry.ReadBytes( effects[e], out _ ), effects[e] );
+                b = ReadEffect( FormatRegistry.ReadBytes( effects[e + 1], out _ ), effects[e + 1] );
+                // Numbers of textures that are not in the file count as none from the first change on: one more texture must not become theirs
+                foreach( var select in VfxEditor.Standalone.Core.EffectBatch.All( b ).SelectMany( n => n.Selectors ) ) select.UpdateLiteral();
+                var (beforeA, beforeB) = (a.ToBytes(), b.ToBytes());
+                var nodes = VfxEditor.Standalone.Core.EffectBatch.All( a ).Where( n => n is not VfxEditor.AvfxFormat.AvfxScheduler ).ToList();
+                if( nodes.Count == 0 ) continue;
+                var one = nodes[dice.Next( nodes.Count )];
+                var chosen = e % 3 == 0 ? [one] : e % 3 == 1 ? nodes.Where( n => n.GetType() == one.GetType() ).ToList() : nodes.OrderBy( _ => dice.Next() ).Take( 4 ).ToList();
+                var what = $"{effects[e]} -> {Path.GetFileName( effects[e + 1] )} ({string.Join( ", ", chosen.Take( 4 ).Select( n => n.GetText() ) )})";
+                var clip = VfxEditor.Standalone.Core.NodeClip.Take( a, chosen, "a.avfx" );
+                if( clip == null ) { WrongCopy( $"{what}: nothing copied" ); continue; }
+                if( !a.ToBytes().AsSpan().SequenceEqual( beforeA ) ) WrongCopy( $"{what}: copying changed the effect" );
+                var text = clip.ToText();
+                clip = VfxEditor.Standalone.Core.NodeClip.FromText( text );
+                if( clip == null || clip.ToText() != text ) { WrongCopy( $"{what}: not the same through the clipboard" ); continue; }
+                if( VfxEditor.Standalone.Core.NodeClip.FromText( text[..( text.Length * 2 / 3 )] ) != null ) WrongCopy( $"{what}: half a clipboard was taken" );
+                var were = VfxEditor.Standalone.Core.EffectBatch.All( b ).ToDictionary( n => n, n => Print( n, [] ) );
+                var bodies = were.Keys.Where( n => n is VfxEditor.AvfxFormat.AvfxParticle or VfxEditor.AvfxFormat.AvfxModel or VfxEditor.AvfxFormat.AvfxTexture or VfxEditor.AvfxFormat.AvfxBinder or VfxEditor.AvfxFormat.AvfxEffector ).ToDictionary( n => n, BytesOf );
+                byte[] BytesOf( VfxEditor.AvfxFormat.AvfxNode n ) { using var s = new MemoryStream(); n.Write( new BinaryWriter( s ) ); return s.ToArray(); }
+                var there = were.Keys.ToList();
+                var onto = e % 2 == 0 || there.Count == 0 ? null : there[dice.Next( there.Count )];
+                VfxEditor.Standalone.Core.NodeClip.Pasted made;
+                try { made = clip.Paste( b, onto ); }
+                catch( InvalidOperationException ) {
+                    refused++;
+                    if( !b.ToBytes().AsSpan().SequenceEqual( beforeB ) ) WrongCopy( $"{what}: refused, but the effect changed" );
+                    continue;
+                }
+                pasted += made.Nodes.Count;
+                sharedCopies += made.Shared;
+                if( onto != null ) onNode++;
+                var wanted = chosen.Select( n => Print( n, [] ) ).ToHashSet();
+                foreach( var node in made.Nodes ) if( !wanted.Contains( Print( node, [] ) ) ) WrongCopy( $"{what} onto {onto?.GetText()}: {node.GetText()} is not what was copied\n   {Print( node, [] )}\n   {string.Join( "\n   ", wanted.Take( 1 ) )}" );
+                foreach( var (node, body) in bodies ) if( node != onto && !BytesOf( node ).AsSpan().SequenceEqual( body ) ) { WrongCopy( $"{what} onto {onto?.GetText()}: {node.GetText()} that was there changed" ); break; }
+                foreach( var node in there.Where( n => n is VfxEditor.AvfxFormat.AvfxEmitter && n != onto && !made.Added.Contains( n ) ) )
+                    if( onto == null && Print( node, [] ) != were[node] ) { WrongCopy( $"{what}: {node.GetText()} that was there changed" ); break; }
+                var after = b.ToBytes();
+                again = ReadEffect( after, effects[e + 1] );
+                if( !again.ToBytes().AsSpan().SequenceEqual( after ) ) WrongCopy( $"{what}: saved and read again it is another" );
+                // Played: with somewhere to be played, what was copied from a playing place is played again
+                if( onto == null && made.Nodes.FirstOrDefault( n => n is VfxEditor.AvfxFormat.AvfxParticle ) is { } particle && made.Loose == 0 && !VfxEditor.Standalone.Core.EffectBatch.All( b ).Any( n => new VfxEditor.Standalone.Core.EffectLinks( b ).Slots( n ).Any( s => s.Links.Any( l => l.To == particle ) ) ) ) WrongCopy( $"{what}: nothing makes the pasted particle" );
+                VfxEditor.CommandManager.Push( b.Command );
+                VfxEditor.CommandManager.Undo();
+                if( !b.ToBytes().AsSpan().SequenceEqual( beforeB ) ) WrongCopy( $"{what} onto {onto?.GetText()}: undo does not give the effect back: {b.ToBytes().Length} for {beforeB.Length}, {string.Join( " ", bodies.Where( x => !BytesOf( x.Key ).AsSpan().SequenceEqual( x.Value ) ).Select( x => x.Key.GetText() ).Take( 3 ) )}" );
+                VfxEditor.CommandManager.Redo();
+                if( !b.ToBytes().AsSpan().SequenceEqual( after ) ) WrongCopy( $"{what}: redo does not give what was pasted" );
+                VfxEditor.CommandManager.Pop();
+            }
+            catch( Exception problem ) { WrongCopy( $"{effects[e]} -> {effects[e + 1]}: {problem.GetType().Name} {problem.Message} {problem.StackTrace?.Split( '\n' ).FirstOrDefault( l => l.Contains( "NodeClip" ) )?.Trim()}" ); }
+            finally { a?.Dispose(); b?.Dispose(); again?.Dispose(); }
+        }
+        Console.WriteLine( $"copies: {pasted} nodes into {effects.Count - 1} effects ({onNode} onto a node), {sharedCopies} parts shared, {refused} refused, {wrongCopy} problems" );
+        return wrongCopy == 0 && pasted > 0 ? 0 : 1;
+    }
+    case "sound-check": {
+        // vfx sound-check: recordings of each kind replaced, looped and turned down as the sound page does it; what is saved reads back
+        // the same, and undoing it all gives the original bytes. And a size in the header that leaves the padding out is no difference
+        var wrongSound = 0;
+        void WrongSound( string text ) { wrongSound++; Console.WriteLine( "FAIL " + text ); }
+        var tone = Path.Combine( Path.GetTempPath(), $"vfx-tone-{Guid.NewGuid():N}.wav" );
+        const double toneSeconds = 1.5;
+        using( var writer = new NAudio.Wave.WaveFileWriter( tone, new NAudio.Wave.WaveFormat( 44100, 16, 1 ) ) )
+            for( var i = 0; i < ( int )( 44100 * toneSeconds ); i++ ) writer.WriteSample( 0.5f * MathF.Sin( i * 0.06f ) );
+        var kinds = new SortedDictionary<string, int>();
+        try {
+            foreach( var path in rest.Count > 0 ? rest : ["music/ffxiv/bgm_system_title.scd", "sound/system/SE_UI.scd", "sound/battle/mon/13250.scd", "sound/battle/wep/2katana_02.scd"] ) {
+                VfxEditor.ScdFormat.ScdFile Read( byte[] data ) => ( VfxEditor.ScdFormat.ScdFile )FormatRegistry.Parse( data, path, verify: true );
+                var original = FormatRegistry.ReadBytes( path, out _ );
+                var file = Read( original );
+                foreach( var kind in file.Audio.Where( a => a.DataLength > 0 && a.Data != null ).GroupBy( a => a.Format ) ) foreach( var entry in kind.Take( 2 ).ToList() ) {
+                    var what = $"{path} #{file.Audio.IndexOf( entry )} ({entry.Format})";
+                    kinds[$"{entry.Format}"] = kinds.GetValueOrDefault( $"{entry.Format}" ) + 1;
+                    var index = file.Audio.IndexOf( entry );
+                    var steps = 0;
+                    var (_, long0) = VfxEditor.Standalone.ScdQuick.Shape( entry.Data );
+                    if( long0 <= 0 ) WrongSound( $"{what}: no length" );
+                    var (made, seconds) = VfxEditor.Standalone.ScdQuick.Convert( entry, tone );
+                    if( Math.Abs( seconds - toneSeconds ) > 0.1 ) WrongSound( $"{what}: {toneSeconds} s became {seconds:0.00} s" );
+                    if( entry.LoopEnd > 0 != made.LoopEnd > 0 ) WrongSound( $"{what}: looping was not kept" );
+                    file.Command.AddAndExecute( VfxEditor.Standalone.ScdQuick.Swap( file, entry, made ) ); steps++;
+                    var whole = VfxEditor.Standalone.ScdQuick.Whole( made, seconds );
+                    if( whole.End <= 0 || Math.Abs( made.Data.RawToTime( whole.End ) - seconds ) > 0.05 ) WrongSound( $"{what}: the whole ends at {made.Data.RawToTime( whole.End ):0.00} of {seconds:0.00} s" );
+                    file.Command.AddAndExecute( VfxEditor.Standalone.ScdQuick.SetLoop( file, made, whole ) ); steps++;
+                    var numbers = VfxEditor.Standalone.ScdQuick.SoundsOf( file, made );
+                    foreach( var n in numbers ) if( !file.Sounds[n].Attributes.Value.HasFlag( VfxEditor.ScdFormat.SoundAttribute.Loop ) ) WrongSound( $"{what}: sound {n} does not loop" );
+                    var saved = file.ToBytes();
+                    var again = Read( saved );
+                    if( !again.ToBytes().AsSpan().SequenceEqual( saved ) ) WrongSound( $"{what}: what was saved is written differently" );
+                    var back = again.Audio[index];
+                    if( back.Loop != whole ) WrongSound( $"{what}: loop {back.Loop} instead of {whole}" );
+                    var (peaks, long1) = VfxEditor.Standalone.ScdQuick.Shape( back.Data );
+                    if( Math.Abs( long1 - toneSeconds ) > 0.1 || peaks.Skip( 5 ).Take( peaks.Length - 15 ).Any( p => p is < 0.35f or > 0.65f ) ) WrongSound( $"{what}: does not sound like the tone ({long1:0.00} s, {peaks.Min():0.00} to {peaks.Max():0.00})" );
+                    for( var i = 0; i < file.Audio.Count; i++ ) if( i != index && file.Audio[i].DataLength != again.Audio[i].DataLength ) WrongSound( $"{what}: recording {i} changed too" );
+                    again.Dispose();
+                    VfxEditor.CommandManager.Push( file.Command );
+                    for( ; steps > 0; steps-- ) VfxEditor.CommandManager.Undo();
+                    VfxEditor.CommandManager.Pop();
+                    if( !file.ToBytes().AsSpan().SequenceEqual( original ) ) WrongSound( $"{what}: undo does not give the original" );
+                }
+                var other = original.ToArray();
+                BitConverter.TryWriteBytes( other.AsSpan( 0x10 ), BitConverter.ToInt32( other, 0x10 ) - 0x30 );
+                if( Read( other ).Verified != VerifiedStatus.VERIFIED ) WrongSound( $"{path}: another tool's size in the header is taken for a fault" );
+                file.Dispose();
+            }
+        }
+        finally { File.Delete( tone ); }
+        Console.WriteLine( $"sounds: {string.Join( ", ", kinds.Select( k => $"{k.Value} {k.Key}" ) )} replaced, looped, undone, {wrongSound} problems" );
+        return wrongSound == 0 && kinds.Count > 1 ? 0 : 1;
+    }
+    case "dye-check": {
+        // vfx dye-check [--every N]: every dyeable material of the game's gear follows its dyes: each template is known, only rows
+        // of the dyed place change, only their diffuse colour does, and the colours are close to the dyes' own
+        var step = int.TryParse( rest.SkipWhile( a => a != "--every" ).Skip( 1 ).FirstOrDefault(), out var everyDye ) ? everyDye : 1;
+        var stains = Plugin.MtrlManager.Stains;
+        var (dyeable, both, wrongDye, changedRows, missingDye) = (0, 0, 0, 0, new SortedSet<int>());
+        void WrongDye( string text ) { if( ++wrongDye <= 20 ) Console.WriteLine( "FAIL " + text ); }
+        if( stains.Count < 80 ) WrongDye( $"only {stains.Count} dyes" );
+        for( var e = 1; e < 1000; e += step ) foreach( var piece in new[] { "met", "top", "glv", "dwn", "sho" } ) {
+            var path = $"chara/equipment/e{e:0000}/material/v0001/mt_c0101e{e:0000}_{piece}_a.mtrl";
+            if( !VfxEditor.Dalamud.GameFileExists( path ) ) continue;
+            var data = VfxEditor.Dalamud.DataManager.GetFile( path ).Data;
+            var places = VfxEditor.Standalone.Preview.DyePreview.Channels( data );
+            if( places == 0 ) continue;
+            dyeable++;
+            if( places == 3 ) both++;
+            using var stream = new BinaryReader( new MemoryStream( data ) );
+            var file = new VfxEditor.Formats.MtrlFormat.MtrlFile( stream, false );
+            if( file.ColorTable?.DyeChannels != places ) WrongDye( $"{path}: the editor finds places {file.ColorTable?.DyeChannels}, the preview {places}" );
+            var stain = stains[e % stains.Count];
+            var before = VfxEditor.Standalone.Preview.MdlMaterials.TableOf( data );
+            var rowBytes = before.Length == 32 ? 64 : 32;
+            foreach( var channel in new[] { 0, 1 } ) {
+                var after = VfxEditor.Standalone.Preview.DyePreview.Apply( data, c => c == channel ? stain : null );
+                if( ( places & 1 << channel ) == 0 ) { if( !after.AsSpan().SequenceEqual( data ) ) WrongDye( $"{path}: changed by a dye it does not follow" ); continue; }
+                var table = 16 + ( data[12] + data[13] + data[14] ) * 4 + BitConverter.ToUInt16( data, 8 ) + data[15];
+                for( var i = 0; i < data.Length; i++ ) {
+                    if( data[i] == after[i] ) continue;
+                    var at = i - table;
+                    if( at < 0 || at >= before.Length * rowBytes || at % rowBytes >= 6 ) { WrongDye( $"{path}: byte {i} changed" ); break; }
+                    changedRows += at % rowBytes == 0 ? 1 : 0;
+                }
+                for( var r = 0; r < before.Length; r++ ) {
+                    var at = table + before.Length * rowBytes + r * ( rowBytes == 64 ? 4 : 2 );
+                    var (template, follows) = rowBytes == 64 ? (( int )( BitConverter.ToUInt32( data, at ) >> 16 & 0x7FF ), ( int )( BitConverter.ToUInt32( data, at ) >> 27 & 3 )) : (( int )( BitConverter.ToUInt16( data, at ) >> 5 ), 0);
+                    if( template > 0 && VfxEditor.Standalone.Preview.DyePreview.Colours( rowBytes == 32, template, stain ) == null ) missingDye.Add( template );
+                    var now = VfxEditor.Standalone.Preview.MdlMaterials.TableOf( after )[r];
+                    if( ( template == 0 || follows != channel ) && now != before[r] ) WrongDye( $"{path}: row {r} changed though it does not follow the dye" );
+                }
+            }
+        }
+        if( missingDye.Count > 0 ) WrongDye( $"templates without colours: {string.Join( " ", missingDye )}" );
+        if( dyeable == 0 || both == 0 ) WrongDye( "no material with one or with two places to dye" );
+        // Hue: over all dyes, the commonest cloth template goes with the dye's own colour
+        foreach( var (legacy, template) in new[] { (false, 1200), (true, 200) } ) {
+            var off = stains.Select( s => VfxEditor.Standalone.Preview.DyePreview.Colours( legacy, template, s ) is { } c ? System.Numerics.Vector3.Distance( System.Numerics.Vector3.SquareRoot( c.Diffuse ), s.Color ) : 9 ).Order().ToList();
+            foreach( var s in stains ) if( VfxEditor.Standalone.Preview.DyePreview.Colours( legacy, template, s ) is not { } own ) Console.WriteLine( $"template {template}: nothing for dye {s.Id} {s.Name}" );
+                else if( System.Numerics.Vector3.Distance( System.Numerics.Vector3.SquareRoot( own.Diffuse ), s.Color ) > 0.1 ) Console.WriteLine( $"template {template}: dye {s.Id} {s.Name} is {s.Color:0.00}, the template has {System.Numerics.Vector3.SquareRoot( own.Diffuse ):0.00}" );
+            Console.WriteLine( $"template {template}: off from the dyes' own colours by {off[off.Count / 2]:0.000} (middle), {off[^1]:0.000} (most)" );
+            if( off[off.Count / 2] > 0.2 ) WrongDye( $"template {template} does not look like the dyes" );
+        }
+        Console.WriteLine( $"dyes: {stains.Count} dyes, {dyeable} dyeable materials, {both} with two places, {changedRows} rows changed, {wrongDye} problems" );
+        return wrongDye == 0 ? 0 : 1;
+    }
+    case "uv-check": {
+        // vfx uv-check <effect>…: particles whose UV scroll or scale has a random part each get their own, within what the curve allows, and keep it
+        var (kept, spreads, wrongUv) = (0, 0, 0);
+        foreach( var path in rest ) {
+            var effect = ( VfxEditor.AvfxFormat.AvfxFile )FormatRegistry.Parse( FormatRegistry.ReadBytes( path, out _ ), path, verify: false );
+            var playing = new VfxEditor.Standalone.Preview.AvfxRuntime( effect );
+            var first = new Dictionary<(VfxEditor.Standalone.Preview.ParticleState, int, int), System.Numerics.Vector2>();
+            var values = new Dictionary<(VfxEditor.AvfxFormat.AvfxParticle, int), HashSet<System.Numerics.Vector2>>();
+            for( var f = 0; f < 90; f++ ) {
+                playing.Step();
+                foreach( var p in playing.Particles ) for( var layer = 0; layer < 4; layer++ ) {
+                    if( !p.Layers[layer].On || p.UvIndex[layer] >= p.Node.UvSets.Count ) continue;
+                    var scroll = p.Node.UvSets[p.UvIndex[layer]].Scroll;
+                    // One steady value, drawn when the particle appears: easy to say what is right
+                    if( !scroll.RX.IsAssigned() || scroll.RX.Keys.Count != 1 || scroll.X.IsAssigned() && scroll.X.Keys.Count > 1 || VfxEditor.Standalone.Preview.CurveEval.Always( scroll.RX ) || scroll.RX.Keys[0].Data.Value.Z == 0 || scroll.AxisConnectType.Value != 0 || scroll.AxisConnectRandomType.Value != 0 ) continue;
+                    var own = p.UvSets[layer].Scroll.X - VfxEditor.Standalone.Preview.CurveEval.Eval( scroll.X, 0, 0 );
+                    if( MathF.Abs( own ) > MathF.Abs( scroll.RX.Keys[0].Data.Value.Z ) + 1e-3f ) { wrongUv++; Console.WriteLine( $"FAIL {path}: scroll is off by {own}, past the curve's {scroll.RX.Keys[0].Data.Value.Z}" ); }
+                    var at = new System.Numerics.Vector2( own, 0 );
+                    if( first.TryAdd( (p, layer, p.Seed), at ) ) { if( !values.TryGetValue( (p.Node, layer), out var set ) ) values[(p.Node, layer)] = set = []; set.Add( at ); }
+                    else if( MathF.Abs( first[(p, layer, p.Seed)].X - own ) > 1e-3f ) { wrongUv++; Console.WriteLine( $"FAIL {path}: a particle's own scroll changes from {first[(p, layer, p.Seed)].X} to {own}" ); }
+                    else kept++;
+                }
+            }
+            foreach( var ((node, layer), set) in values ) {
+                var count = first.Count( x => x.Key.Item2 == layer && x.Key.Item1.Node == node );
+                if( count > 3 && set.Count < 3 ) { wrongUv++; Console.WriteLine( $"FAIL {path}: {count} particles share {set.Count} scrolls" ); }
+                if( set.Count >= 3 ) spreads++;
+            }
+        }
+        Console.WriteLine( $"uv randomness: {spreads} particle layers with a scroll for each, {kept} times unchanged, {wrongUv} problems" );
+        return wrongUv == 0 && spreads > 0 ? 0 : 1;
+    }
+    case "extra-bones": {
+        // vfx extra-bones <name of a hat or top | e0279> | --check [--every n]: the skeletons the game's .est tables give gear beyond the race's own
+        if( Flag( "--check" ) ) {
+            var sw = Stopwatch.StartNew();
+            var bad = ExtraBones.Check( int.Parse( Option( "--every" ) ?? "8" ), out var tried );
+            // A cape on a plain robe: put in by hand it brings its skeletons, taken back they go; the preview and the exported skeleton follow the mod
+            var plain = ModelSwap.All().First( t => t.Kind == "body" && t.Model == 4 );
+            const string worn = "chara/equipment/e0004/model/c0101e0004_top.mdl";
+            var pack = Path.Combine( Path.GetTempPath(), $"vfx-bones-{Guid.NewGuid():N}" );
+            Directory.CreateDirectory( pack );
+            try {
+                var own = Path.Combine( pack, "cape.mdl" );
+                File.WriteAllBytes( own, FormatRegistry.ReadBytes( worn.Replace( "e0004", "e0100" ), out _ ) );
+                List<string> Est() => ModelSwap.Swaps.SelectMany( s => s.Settings ).Where( s => ExtraBones.From( s ) != null ).Select( s => s["Manipulation"]!["Entry"]!.ToString() ).ToList();
+                ModelSwap.Put( plain, worn, own, File.ReadAllBytes( own ) );
+                if( Est() is not { Count: > 0 } set || set.Any( e => e != "100" ) ) bad.Add( $"a cape put on e0004 sets [{string.Join( ", ", Est() )}] and not 100" );
+                var file = ModExport.Export( Path.Combine( pack, "cape.pmp" ), new( "cape" ), SkillReplace.Items( [] ), false, true ).Output;
+                ModelSwap.TakeBack( plain, worn );
+                if( Est().Count > 0 ) bad.Add( "a cape taken back leaves its skeletons" );
+                EffectMod.Use( file );
+                var skeleton = VfxEditor.Standalone.Preview.CharacterSetup.ModelSkeleton( "c0101", worn, [] );
+                if( skeleton.IndexOf( "j_ex_top_a" ) < 0 ) bad.Add( "the exported skeleton does not follow the open mod" );
+                var wearer = VfxEditor.Standalone.Preview.CharacterSetup.Current;
+                wearer.WearMod();
+                wearer.Apply();
+                if( VfxEditor.Standalone.Preview.CharacterSetup.Skeleton.IndexOf( "j_ex_top_a" ) < 0 ) bad.Add( "the preview does not follow the open mod" );
+                EffectMod.Use( null );
+            }
+            finally { try { Directory.Delete( pack, true ); } catch( IOException ) { } }
+            foreach( var line in bad.Take( 30 ) ) Console.WriteLine( $"FAIL  {line}" );
+            Console.WriteLine( $"extra bones: {tried} models, {bad.Count} problems, {sw.ElapsedMilliseconds} ms" );
+            return bad.Count > 0 || tried == 0 ? 1 : 0;
+        }
+        List<ExtraBones.Place> places = [];
+        if( System.Text.RegularExpressions.Regex.Match( rest[0], @"^e(\d{4})$" ) is { Success: true } code ) places.AddRange( new[] { "Head", "Body" }.Select( s => new ExtraBones.Place( s, int.Parse( code.Groups[1].Value ) ) ) );
+        else foreach( var t in ModelSwap.All().Where( t => t.Kind is "head" or "body" && t.Name == rest[0] ).Take( 1 ) ) places.Add( new( t.Kind == "head" ? "Head" : "Body", t.Model ) );
+        if( places.Count == 0 ) throw new ArgumentException( $"没有找到头部或身体装备 {rest[0]} / no such headgear or top" );
+        foreach( var place in places ) {
+            Console.WriteLine( $"{place.Slot} {place.Code}" );
+            foreach( var (race, name, gender) in GameTables.Races ) if( ExtraBones.Game( place, race ) is > 0 and var id )
+                Console.WriteLine( $"  {race} {name} {gender}: {id}  {string.Join( ", ", ExtraBones.Adds( place.Slot, race, id ) )}" );
+        }
+        return 0;
+    }
+    case "test-pack": {
+        // vfx test-pack <folder> [--plugin VfxStudio.zip] [--no-pictures]: everything that is to be looked at in the game before a release, with a page to tick off
+        var (testPlugin, bare) = (Option( "--plugin" ), Flag( "--no-pictures" ));
+        var testNotes = TestPack.Write( Path.GetFullPath( rest[0] ), testPlugin );
+        foreach( var line in testNotes ) Console.WriteLine( line );
+        TestPack.WritePage( Path.GetFullPath( rest[0] ), bare ? new Dictionary<string, byte[]>() : TestPack.Pictures( Path.GetFullPath( rest[0] ) ) );
+        return testNotes.Any( n => n.StartsWith( "ERROR" ) ) ? 1 : 0;
+    }
     case "shader-demo": {
         // vfx shader-demo <out.pmp> [--files folder] [--try folder]: the sample mod whose effect is a shader of its own; --files its parts, --try draws its shaders here
         foreach( var line in ShaderEffect.Write( rest[0] ) ) Console.WriteLine( line );
@@ -463,6 +788,29 @@ switch( command ) {
         File.WriteAllBytes( rest[3], result.Data );
         Console.WriteLine( $"wrote {rest[3]}: {result.Moved} vertices moved in {result.Meshes} meshes; {result.Ignored} vertices not from the model left out" + ( result.Skipped.Count > 0 ? $"; not written: {string.Join( ", ", result.Skipped )}" : "" ) );
         return 0;
+    }
+    case "model" when rest.Count >= 3 && rest[0] == "build": {
+        // vfx model build <in.glb> <out.mdl> [--material /mt_….mtrl]: a new model from a glTF file bound to the game's skeleton
+        var built = ModelBuild.Read( rest[1], Option( "--material" ) );
+        Directory.CreateDirectory( Path.GetDirectoryName( Path.GetFullPath( rest[2] ) )! );
+        File.WriteAllBytes( rest[2], ModelBuild.Write( built ) );
+        foreach( var m in built ) Console.WriteLine( $"{m.Name}: {m.Positions.Length} vertices, {m.Indices.Length / 3} triangles, {m.Weights.SelectMany( x => x ).Select( x => x.Bone ).Distinct().Count()} bones, {m.Material}" );
+        return 0;
+    }
+    case "model" when rest.Count >= 1 && rest[0] == "build-check": {
+        // vfx model build-check [mdl game paths]: game models through glTF and built anew must keep every vertex
+        var paths = rest.Count > 1 ? rest.Skip( 1 ).ToArray() : ["chara/accessory/a0008/model/c0101a0008_ear.mdl", "chara/equipment/e0056/model/c0101e0056_met.mdl", "chara/equipment/e0028/model/c0101e0028_top.mdl", "chara/equipment/e0104/model/c0201e0104_top.mdl"];
+        var glb = Path.Combine( Path.GetTempPath(), $"vfx-model-{Guid.NewGuid():N}.glb" );
+        var bad = 0;
+        try {
+            foreach( var p in paths ) {
+                var wrong = ModelBuild.Check( FormatRegistry.ReadBytes( p, out _ ), p, glb );
+                if( wrong.Length > 0 ) bad++;
+                Console.WriteLine( wrong.Length > 0 ? $"FAIL  {p}: {wrong}" : $"PASS  {p}" );
+            }
+        }
+        finally { File.Delete( glb ); }
+        return bad;
     }
     case "model": {
         // vfx model <fbx|glb|gltf>: what the preview would use from a character model
@@ -1913,6 +2261,7 @@ switch( command ) {
                 var json = p.ToJson();
                 foreach( var id in json.Descendants().OfType<Newtonsoft.Json.Linq.JProperty>().Where( x => x.Name is "Id" ).ToList() ) id.Remove();
                 foreach( var from in json.Descendants().OfType<Newtonsoft.Json.Linq.JProperty>().Where( x => x.Name is "FromMod" ).ToList() ) from.Remove();
+                json.Remove( "Origins" ); // names the .pmp it was read from
                 if( json["Version"]!.ToString().Length == 0 ) json["Version"] = "1.0.0";
                 json["Name"] = json["Name"]!.ToString().Trim();
                 return json.ToString();
@@ -1944,6 +2293,21 @@ switch( command ) {
             foreach( var g in new[] { made, back } ) if( g.Groups[2].Kept is { } kept ) { g.Groups[2].Rest = []; kept.Remove( "Description" ); kept.Remove( "Image" ); }
             Same( "made", made, back );
             if( notes.Count > 0 ) Fail( string.Join( "; ", notes ) );
+            // Files of a kept group can be listed and replaced, and every file says where in the mod it was
+            var inside = ModPack.FilesOf( back.Groups[2] ).ToList();
+            if( inside.Count != 1 || inside[0].Path != "vfx/custom/k.atex" || !back.OriginOf( inside[0].Stored ).StartsWith( "made.pmp › " ) ) Fail( "the kept group's file is not listed with its origin" );
+            else {
+                var other = ModPack.Keep( [6, 6], "k.atex" );
+                var again = Path.Combine( folder, "again.pmp" );
+                var copy = back.Clone();
+                if( ModPack.Replace( copy.Groups[2], inside[0].Path, inside[0].Stored, other ) != 1 ) Fail( "the kept group's file was not replaced" );
+                copy.Write( again );
+                if( ModPack.FilesOf( ModPack.Open( again, [] ).Groups[2] ).Single().Stored != other ) Fail( "the replaced file of the kept group is not in the mod" );
+            }
+            // A new line without a file holds up the export, and says so
+            var empty = back.Clone();
+            empty.Always.Files.Add( new() );
+            if( !empty.Check().Any( p => p.Error ) ) Fail( "an empty line is let through" );
             Same( "draft", made, ModPack.FromJson( Newtonsoft.Json.Linq.JObject.Parse( made.ToJson().ToString() ) ) );
             using( var mod = ModPackage.Open( output ) ) {
                 if( mod.Read( mod.Find( effect )! ).AsSpan()[^1] != ( byte )'3' ) Fail( "the option chosen first is not the one that was set" );

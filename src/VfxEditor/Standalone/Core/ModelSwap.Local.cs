@@ -143,6 +143,7 @@ namespace VfxEditor.Standalone.Core {
             if( !swap.Local.ContainsKey( path ) ) swap.Under[path] = swap.Files.GetValueOrDefault( path );
             swap.Files[path] = data;
             swap.Local[path] = (Path.GetFullPath( file ), TimeOf( file ));
+            if( path.EndsWith( ".mdl" ) ) LocalBones( swap );
             SkillReplace.Rewrite( path );
             Forget();
         }
@@ -154,6 +155,7 @@ namespace VfxEditor.Standalone.Core {
             // The materials that came with a model go once no part uses that model
             if( path.EndsWith( ".mdl" ) && !swap.Local.Any( l => l.Key.EndsWith( ".mdl" ) && l.Value.File == gone.File ) )
                 foreach( var other in swap.Local.Where( l => l.Value.File == gone.File ).Select( l => l.Key ).ToList() ) TakeBack( thing, other );
+            if( path.EndsWith( ".mdl" ) ) LocalBones( swap );
             if( swap.OnlyLocal && swap.Local.Count == 0 ) Swaps.Remove( swap );
             SkillReplace.Rewrite( path );
             Forget();
@@ -162,6 +164,27 @@ namespace VfxEditor.Standalone.Core {
         /// <summary>The local files of an earlier swap stay when only the model under them is another.</summary>
         public static void Carry( Swap from, Swap to ) {
             foreach( var (path, local) in from.Local ) if( !to.Files.ContainsKey( path ) ) { Put( to.Target, path, local.File, from.Files[path] ); to.Local[path] = local; }
+        }
+
+        /// <summary>Gives a swap the extra skeletons some models need, in place of what it has; returns what there is to know.</summary>
+        private static List<string> Extra( Swap swap, IEnumerable<(string Path, byte[] Data, string Name)> models ) {
+            var answer = ExtraBones.For( models, swap.Settings, p => swap.Files.GetValueOrDefault( p ) ?? ( EffectMod.Original( p ) is { } file ? System.IO.File.ReadAllBytes( file ) : null ) );
+            foreach( var setting in answer.Settings ) {
+                var at = ExtraBones.From( setting ).Value;
+                swap.Settings.RemoveAll( s => ExtraBones.From( s ) is { } old && old.Place == at.Place && old.Race == at.Race );
+                swap.Settings.Add( setting );
+            }
+            return answer.Notes;
+        }
+
+        // Worked out anew from the local models there are
+        private static void LocalBones( Swap swap ) {
+            swap.OldBones ??= [.. swap.Settings.Where( s => ExtraBones.From( s ) != null )];
+            swap.Settings.RemoveAll( s => ExtraBones.From( s ) != null );
+            swap.Settings.AddRange( swap.OldBones );
+            swap.Notes.RemoveAll( n => swap.BoneNotes.Contains( n ) );
+            swap.BoneNotes = Extra( swap, swap.Local.Where( l => l.Key.EndsWith( ".mdl" ) ).Select( l => (l.Key, swap.Files[l.Key], l.Value.File) ) );
+            swap.Notes.AddRange( swap.BoneNotes );
         }
 
         private static void Forget() {

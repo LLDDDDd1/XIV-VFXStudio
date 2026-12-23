@@ -216,7 +216,7 @@ namespace VfxEditor.Standalone.Core {
             w.Write( 0u ); w.Write( indexAt ); w.Write( 0u ); w.Write( 0u ); w.Write( vertexSize ); w.Write( indexSize ); w.Write( end ); w.Write( indexAt );
             stream.Position = 0;
             w.Write( 0x01000006u ); w.Write( ( uint )stack ); w.Write( ( uint )( end - 68 - stack ) ); Shorts( 1, 1 );
-            foreach( var v in new[] { end, total, total, indexAt, total, total, vertexSize, 0u, 0u, indexSize, 0u, 0u } ) w.Write( v );
+            foreach( var v in new[] { end, 0u, 0u, indexAt, 0u, 0u, vertexSize, 0u, 0u, indexSize, 0u, 0u } ) w.Write( v );
             w.Write( [1, 0, 0, 0] );
             return stream.ToArray();
         }
@@ -253,6 +253,16 @@ namespace VfxEditor.Standalone.Core {
 
         public static List<string> Write( string output ) {
             var notes = new List<string>();
+            var pack = Build( notes );
+            notes.AddRange( pack.Check().Select( p => $"{( p.Error ? "ERROR" : "note" )} {p.Path} {PackPlain( p.Message )}" ) );
+            foreach( var (_, found) in pack.CheckFiles() ) notes.AddRange( found.Select( p => $"{( p.Error ? "ERROR" : "note" )} {p.Path} {PackPlain( p.Message )}" ) );
+            pack.Write( output );
+            return notes;
+            static string PackPlain( string text ) => text.Split( '¦' )[0];
+        }
+
+        /// <summary>The mod, not written yet.</summary>
+        public static ModPack Build( List<string> notes ) {
             var pack = new ModPack {
                 Name = "着色器特效示例：背后光环", Author = "XIV-VFXStudio", Version = "0.1.0",
                 Description = "不用 .avfx，全靠自定义着色器画出来的光环。佩戴“皇帝的新项链”（可用 Glamourer）后出现在背后。\n三个步骤从易到难，换步骤后请重绘角色。\n步骤 3 的光环随 /joy 动作从空到满。",
@@ -278,11 +288,7 @@ namespace VfxEditor.Standalone.Core {
                     notes.Add( note );
                 }
             }
-            notes.AddRange( pack.Check().Select( p => $"{( p.Error ? "ERROR" : "note" )} {p.Path} {PackPlain( p.Message )}" ) );
-            foreach( var (_, found) in pack.CheckFiles() ) notes.AddRange( found.Select( p => $"{( p.Error ? "ERROR" : "note" )} {p.Path} {PackPlain( p.Message )}" ) );
-            pack.Write( output );
-            return notes;
-            static string PackPlain( string text ) => text.Split( '¦' )[0];
+            return pack;
         }
 
         // ===== Trying it without the game =====

@@ -68,7 +68,8 @@ namespace VfxEditor.ScdFormat {
                 Sounds.Add( newSound );
             }
 
-            if( verify ) Verified = FileUtils.Verify( reader, ToBytes() );
+            // standalone: other tools count the padding into the size in the header, or not; that is no difference in what is there
+            if( verify ) Verified = FileUtils.Verify( reader, ToBytes(), [(( int )ScdHeader.FileSizeOffset, ( int )ScdHeader.FileSizeOffset + 4)] );
             if( offsets.Modded || Audio.Any( x => x.Data is ScdVorbis vorbis && vorbis.LegacyImported ) ) {
                 Verified = VerifiedStatus.UNSUPPORTED;
             }
@@ -94,7 +95,7 @@ namespace VfxEditor.ScdFormat {
             if( !tabItem ) return;
 
             using var _ = ImRaii.PushId( "Audio" );
-            if( Standalone.Gui.Modern ) { Standalone.ScdQuick.Draw( this ); ImGui.Spacing(); } // standalone: replacing in a click
+            if( Standalone.Editor.Pages.New ) { Standalone.ScdQuick.Draw( this ); return; } // standalone: one list with everything in it
 
             if( ImGui.CollapsingHeader( UiText.Label( "Settings" ) ) ) {
                 using var indent = ImRaii.PushIndent( 10f );
@@ -118,7 +119,7 @@ namespace VfxEditor.ScdFormat {
         }
 
         private void DrawSounds() {
-            using var tabItem = ImRaii.TabItem( UiText.Label( "Sounds" ) );
+            using var tabItem = ImRaii.TabItem( UiText.Label( "Sounds" ), Standalone.Reveal.Tab( Standalone.Reveal.Target is ScdSoundEntry shown && Sounds.Contains( shown ) ) );
             if( !tabItem ) return;
 
             using var _ = ImRaii.PushId( "Sounds" );

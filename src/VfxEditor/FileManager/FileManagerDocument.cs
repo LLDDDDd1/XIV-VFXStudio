@@ -44,7 +44,8 @@ namespace VfxEditor.FileManager {
         public bool Unsaved => File != null && File.Unsaved;
         public bool LocalSource => Source != null && Source.Type == SelectResultType.Local;
 
-        public string DisplayName => string.IsNullOrEmpty( Name ) ? ReplaceDisplay : Name;
+        // standalone: with nothing replaced yet, the file it came from tells the tabs apart
+        public string DisplayName => !string.IsNullOrEmpty( Name ) ? Name : Replace == null && Source?.Path is { Length: > 0 } path ? System.IO.Path.GetFileName( path ) : ReplaceDisplay;
         protected string Name = "";
 
         protected SelectResult Source;

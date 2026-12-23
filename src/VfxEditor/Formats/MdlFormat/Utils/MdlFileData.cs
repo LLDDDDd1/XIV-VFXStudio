@@ -19,6 +19,8 @@ namespace VfxEditor.Formats.MdlFormat.Utils {
         public MdlStringTable StringTable = new();
 
         public readonly List<ushort> SubmeshBoneMap = [];
+        /// <summary>standalone: some tools write where a submesh's bones end in place of where they start.</summary>
+        public bool BoneStartsAreEnds;
 
         public readonly List<MdlShape> Shapes = [];
         public readonly List<MdlShapeMesh> ShapesMeshes = [];

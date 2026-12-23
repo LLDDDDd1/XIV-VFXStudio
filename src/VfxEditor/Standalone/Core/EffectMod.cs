@@ -56,7 +56,10 @@ namespace VfxEditor.Standalone.Core {
                 : Current.Entries.FirstOrDefault( e => Hash( e.FilePath ) == Path.GetFileName( Path.GetDirectoryName( localPath ) ) );
 
         /// <summary>What stands in for a game path, as a file on disk: a skill replacement, else the mod's file; null when neither.</summary>
-        public static string Resolve( string gamePath ) => SkillReplace.Resolve( gamePath ) ?? Original( gamePath );
+        public static string Resolve( string gamePath ) => SkillReplace.Resolve( gamePath ) ?? PackLayer.Resolve( gamePath ) ?? Original( gamePath );
+
+        /// <summary>The same without the files of the mod being packed, which stand in only for looking.</summary>
+        public static string Chosen( string gamePath ) => SkillReplace.Resolve( gamePath ) ?? Original( gamePath );
 
         /// <summary>The mod's replacement of a game path, as a file on disk; null when it has none.</summary>
         public static string Original( string gamePath ) {

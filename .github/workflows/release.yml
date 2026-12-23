@@ -63,7 +63,7 @@ jobs:
           .\tools\package-release.ps1 -Configuration Release -Version "${{ steps.ver.outputs.version }}" -OutDir "out" -Variant All
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: XIV-VFXStudio ${{ steps.ver.outputs.tag }}

@@ -456,7 +456,18 @@ namespace VfxEditor.Standalone.Core {
             if( string.IsNullOrEmpty( cParts.Pre ) != string.IsNullOrEmpty( curParts.Pre ) ) {
                 return string.IsNullOrEmpty( cParts.Pre );
             }
-            return string.Compare( cParts.Pre, curParts.Pre, StringComparison.OrdinalIgnoreCase ) > 0;
+            return ComparePre( cParts.Pre, curParts.Pre ) > 0;
+        }
+
+        /// <summary>Part by part, numbers as numbers: beta.10 comes after beta.2, and rc.1.1 after rc.1.</summary>
+        private static int ComparePre( string one, string two ) {
+            string[] a = one.Split( '.' ), b = two.Split( '.' );
+            for( var i = 0; i < Math.Min( a.Length, b.Length ); i++ ) {
+                var (first, second) = (ulong.TryParse( a[i], out var m ), ulong.TryParse( b[i], out var n ));
+                var order = first && second ? m.CompareTo( n ) : first != second ? ( first ? -1 : 1 ) : string.Compare( a[i], b[i], StringComparison.OrdinalIgnoreCase );
+                if( order != 0 ) return order;
+            }
+            return a.Length.CompareTo( b.Length );
         }
 
         public static string NormalizeVersionString( string? raw ) {
@@ -474,7 +485,7 @@ namespace VfxEditor.Standalone.Core {
         }
 
         private static (int[] Main, string Pre) ParseVersionParts( string raw ) {
-            var norm = NormalizeVersionString( raw );
+            var norm = NormalizeVersionString( raw ).Split( '+' )[0]; // what follows a + does not order versions
             var dash = norm.IndexOf( '-' );
             var mainStr = dash >= 0 ? norm[..dash] : norm;
             var pre = dash >= 0 ? norm[( dash + 1 )..] : "";
@@ -558,7 +569,8 @@ namespace VfxEditor.Standalone.Core {
             return dir;
         }
 
-        private static string BuildApplyScript( string payloadRoot, string installRoot, string relaunchExe, int callerPid, string workRoot ) {
+        /// <summary>The script that puts an unpacked package over an install once nothing in it runs. Public for the update check.</summary>
+        public static string BuildApplyScript( string payloadRoot, string installRoot, string relaunchExe, int callerPid, string workRoot ) {
             static string Esc( string s ) => s.Replace( "'", "''" );
             return $$"""
                 $ErrorActionPreference = 'Stop'
@@ -608,61 +620,55 @@ namespace VfxEditor.Standalone.Core {
 
                     Start-Sleep -Milliseconds 400
 
-                    # Mirror app/ cleanly so both GUI and CLI binaries update together with no stale DLLs
-                    $srcApp = Join-Path $payload 'app'
-                    $dstApp = Join-Path $target 'app'
-                    if (Test-Path $srcApp) {
-                        Write-Log "Updating app/ (GUI + CLI)..."
-                        if (Test-Path $dstApp) {
-                            $backupApp = Join-Path $target 'app.old'
-                            if (Test-Path $backupApp) { Remove-Item $backupApp -Recurse -Force -ErrorAction SilentlyContinue }
-                            Move-Item -Path $dstApp -Destination $backupApp -Force
-                            try {
-                                Copy-Item -Path $srcApp -Destination $dstApp -Recurse -Force
-                                Remove-Item $backupApp -Recurse -Force -ErrorAction SilentlyContinue
-                            } catch {
-                                Write-Log "Copy app/ failed, rolling back: $_"
-                                if (Test-Path $dstApp) { Remove-Item $dstApp -Recurse -Force -ErrorAction SilentlyContinue }
-                                Move-Item -Path $backupApp -Destination $dstApp -Force
-                                throw
+                    # The program, its runtime and the launchers belong together: each is set aside before it is replaced,
+                    # and if one cannot be replaced all of them go back
+                    $aside = Join-Path $target 'update.old'
+                    if (Test-Path $aside) { Remove-Item $aside -Recurse -Force }
+                    New-Item -ItemType Directory -Path $aside -Force | Out-Null
+                    $done = New-Object System.Collections.ArrayList
+                    try {
+                        foreach ($item in @(Get-ChildItem -LiteralPath $payload -Force)) {
+                            $dest = Join-Path $target $item.Name
+                            $kept = Join-Path $aside $item.Name
+                            $whole = $item.Name -ieq 'app' -or $item.Name -ieq 'runtime'
+                            $had = Test-Path -LiteralPath $dest
+                            Write-Log "Updating $($item.Name)..."
+                            if ($had) {
+                                # app/ and runtime/ are replaced whole, so that no old DLL stays; in other folders the user's own files stay
+                                if ($whole) { Move-Item -LiteralPath $dest -Destination $kept -Force }
+                                else { Copy-Item -LiteralPath $dest -Destination $kept -Recurse -Force }
                             }
-                        } else {
-                            Copy-Item -Path $srcApp -Destination $dstApp -Recurse -Force
+                            [void]$done.Add(@{ Source = $item.FullName; Dest = $dest; Kept = $kept; Had = $had; Whole = $whole })
+                            if ($item.PSIsContainer -and $had -and -not $whole) { Copy-Item -Path (Join-Path $item.FullName '*') -Destination $dest -Recurse -Force }
+                            else { Copy-Item -LiteralPath $item.FullName -Destination $dest -Recurse -Force }
                         }
+                    } catch {
+                        $why = $_
+                        Write-Log "Failed, putting everything back: $why"
+                        $left = @()
+                        for ($i = $done.Count - 1; $i -ge 0; $i--) {
+                            $step = $done[$i]
+                            try {
+                                if ($step.Whole -or -not $step.Had) {
+                                    if (Test-Path -LiteralPath $step.Dest) { Remove-Item -LiteralPath $step.Dest -Recurse -Force }
+                                    if ($step.Had) { Move-Item -LiteralPath $step.Kept -Destination $step.Dest -Force }
+                                    continue
+                                }
+                                # File by file, only what did change: the one in use did not
+                                foreach ($file in @(Get-ChildItem -LiteralPath $step.Source -Recurse -Force | Where-Object { -not $_.PSIsContainer }) + @(Get-Item -LiteralPath $step.Source -Force | Where-Object { -not $_.PSIsContainer })) {
+                                    $rest = $file.FullName.Substring($step.Source.Length)
+                                    $now = $step.Dest + $rest
+                                    $was = $step.Kept + $rest
+                                    if (-not (Test-Path -LiteralPath $was)) { if (Test-Path -LiteralPath $now) { Remove-Item -LiteralPath $now -Force } }
+                                    elseif (-not (Test-Path -LiteralPath $now) -or (Get-FileHash -LiteralPath $now).Hash -ne (Get-FileHash -LiteralPath $was).Hash) { Copy-Item -LiteralPath $was -Destination $now -Force }
+                                }
+                            } catch { $left += $step.Dest; Write-Log "Could not put back $($step.Dest): $_" }
+                        }
+                        if ($left.Count -gt 0) { throw "$why (not put back: $($left -join ', '); the old files are in $aside)" }
+                        Remove-Item $aside -Recurse -Force -ErrorAction SilentlyContinue
+                        throw $why
                     }
-
-                    # Update runtime/ if included in the update archive
-                    $srcRuntime = Join-Path $payload 'runtime'
-                    $dstRuntime = Join-Path $target 'runtime'
-                    if (Test-Path $srcRuntime) {
-                        Write-Log "Updating runtime/..."
-                        $backupRt = Join-Path $target 'runtime.old'
-                        if (Test-Path $dstRuntime) {
-                            if (Test-Path $backupRt) { Remove-Item $backupRt -Recurse -Force -ErrorAction SilentlyContinue }
-                            Move-Item -Path $dstRuntime -Destination $backupRt -Force
-                        }
-                        try {
-                            Copy-Item -Path $srcRuntime -Destination $dstRuntime -Recurse -Force
-                            if (Test-Path $backupRt) { Remove-Item $backupRt -Recurse -Force -ErrorAction SilentlyContinue }
-                        } catch {
-                            Write-Log "Copy runtime/ failed, rolling back: $_"
-                            if (Test-Path $dstRuntime) { Remove-Item $dstRuntime -Recurse -Force -ErrorAction SilentlyContinue }
-                            if (Test-Path $backupRt) { Move-Item -Path $backupRt -Destination $dstRuntime -Force }
-                            throw
-                        }
-                    }
-
-                    # Copy root launchers (XIV-VFXStudio.exe, vfx.exe) and other payload files/dirs (examples/, plugins/, etc.)
-                    Get-ChildItem -Path $payload -Force | ForEach-Object {
-                        if ($_.Name -ieq 'app' -or $_.Name -ieq 'runtime') { return }
-                        $dest = Join-Path $target $_.Name
-                        if ($_.PSIsContainer) {
-                            if (-not (Test-Path $dest)) { New-Item -ItemType Directory -Path $dest -Force | Out-Null }
-                            Copy-Item -Path (Join-Path $_.FullName '*') -Destination $dest -Recurse -Force
-                        } else {
-                            Copy-Item -Path $_.FullName -Destination $dest -Force
-                        }
-                    }
+                    Remove-Item $aside -Recurse -Force -ErrorAction SilentlyContinue
 
                     Write-Log "Update applied successfully."
                     if ($relaunch -and (Test-Path $relaunch)) {

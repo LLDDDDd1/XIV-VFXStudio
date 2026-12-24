@@ -1907,9 +1907,11 @@ switch( command ) {
             for( var f = 0; f < 60 * length + 5; f++ ) runtime.Step();
             var warnings = made["data"]!["warnings"]!.AsArray();
             usual.TryAdd( t.Id, most );
-            var fine = warnings.Count == 0 && most > 0 && ( length < 1 || most >= usual[t.Id] * 0.8f ) && runtime.Particles.Count == 0 && file.Verified == VerifiedStatus.VERIFIED && File.Exists( t.Picture );
+            // Textures move only as described: no random offsets left over from what the particles were made from
+            var jumps = file.Main.Particles.SelectMany( p => p.UvSets ).Any( u => new VfxEditor.AvfxFormat.AvfxBase[] { u.RotRandom, u.Scale.RX, u.Scale.RY, u.Scroll.RX, u.Scroll.RY }.Any( c => c.IsAssigned() ) );
+            var fine = !jumps && warnings.Count == 0 && most > 0 && ( length < 1 || most >= usual[t.Id] * 0.8f ) && runtime.Particles.Count == 0 && file.Verified == VerifiedStatus.VERIFIED && File.Exists( t.Picture );
             if( !fine ) wrong++;
-            Console.WriteLine( $"{( fine ? "ok  " : "FAIL" )} {what}: at most {most} particles, {runtime.Particles.Count} left at the end, {file.Verified}{( warnings.Count > 0 ? " " + warnings.ToJsonString() : "" )}" );
+            Console.WriteLine( $"{( fine ? "ok  " : "FAIL" )} {what}: at most {most} particles, {runtime.Particles.Count} left at the end, {file.Verified}{( jumps ? ", textures jump at random" : "" )}{( warnings.Count > 0 ? " " + warnings.ToJsonString() : "" )}" );
             checker.Close( made["data"]!["document"]!["id"]!.GetValue<string>() );
         }
         return wrong == 0 && EffectTemplates.All().Count >= 6 ? 0 : 1;

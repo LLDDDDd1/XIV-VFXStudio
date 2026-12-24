@@ -268,7 +268,13 @@ namespace VfxEditor.Standalone.Core {
                 if( speed == 0 ) Constant( $"{particle}.UvSets[{set}].Scroll.{axis}", 0 );
                 else Data( Curve( id, $"{particle}.UvSets[{set}].Scroll.{axis}", [new JsonObject { ["time"] = 0, ["value"] = 0 }, new JsonObject { ["time"] = life, ["value"] = speed * life / 30 }], "Const", "Add", null ) );
             }
-            if( own ) Constant( $"{particle}.UvSets[0].Rot", 0 );
+            if( own ) for( var set = 0; set < node.UvSets.Count; set++ ) {
+                var uv = node.UvSets[set];
+                if( set == 0 || uv.Rot.IsAssigned() ) Constant( $"{particle}.UvSets[{set}].Rot", 0 );
+                // The template's own random offsets would throw the texture somewhere else every frame.
+                foreach( var (random, name) in new (AvfxBase, string)[] { (uv.RotRandom, "RotRandom"), (uv.Scale.RX, "Scale.RX"), (uv.Scale.RY, "Scale.RY"), (uv.Scroll.RX, "Scroll.RX"), (uv.Scroll.RY, "Scroll.RY") } )
+                    if( random.IsAssigned() ) Data( Assign( id, $"{particle}.UvSets[{set}].{name}", false ) );
+            }
 
             // Colour, at frames counted from the element's start
             var colour = Keys( e["color"], 3, new( 1, 1, 1, 0 ) );

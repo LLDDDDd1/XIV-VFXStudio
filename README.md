@@ -11,7 +11,7 @@
 <p align="center">
   <a href="#简体中文">简体中文</a> ·
   <a href="#english">English</a> ·
-  <a href="https://github.com/sparkbarry/XIV-VFXStudio/issues">问题反馈 / Issues</a> ·
+  <a href="https://github.com/LLDDDDd1/XIV-VFXStudio/issues">问题反馈 / Issues</a> ·
   <a href="LICENSE">MIT License</a>
 </p>
 
@@ -78,15 +78,11 @@
 1. 解压发布包，双击根目录 `XIV-VFXStudio.exe`。完整包自带 .NET 运行时；`no-runtime` 精简包需要系统已装 [.NET 10 桌面运行时 (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)，缺少时会提示。同目录的 `vfx.exe` 可直接运行 CLI / MCP，并在更新时与桌面端同步升级。
 2. 首次启动选择语言即可使用（自动识别游戏目录，或直接拖入 `.vfxproj` / `.pmp` / `.avfx`）；配套插件见 [`dist/README.md`](dist/README.md)。
 
-### 从 0.3.5 或更早版本升级
-
-项目地址已更换，0.3.5 及更早版本仍在旧地址检查更新，可能收不到新版提示。请到[发布页](https://github.com/sparkbarry/XIV-VFXStudio/releases)手动下载一次：解压到新文件夹，再把旧文件夹里的 `data` 复制过去。个人设置会保留，以后可以正常自动更新。
-
 ### 社区交流与问题反馈
 
-- **项目地址**：<https://github.com/sparkbarry/XIV-VFXStudio>
+- **项目地址**：<https://github.com/LLDDDDd1/XIV-VFXStudio>
 - **讨论 QQ 群**：`1136618652`
-- **提交反馈**：使用问题、Bug 或功能建议均可通过 **QQ 群（1136618652）** 或 **[GitHub Issues](https://github.com/sparkbarry/XIV-VFXStudio/issues)** 提交反馈。
+- **提交反馈**：使用问题、Bug 或功能建议均可通过 **QQ 群（1136618652）** 或 **[GitHub Issues](https://github.com/LLDDDDd1/XIV-VFXStudio/issues)** 提交反馈。
 
 ---
 
@@ -151,15 +147,11 @@ A **standalone desktop** authoring suite built on [VFXEditor](https://github.com
 1. Extract the release zip and double-click `XIV-VFXStudio.exe`. The full package bundles the .NET runtime; the `no-runtime` package needs the [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) and tells you if it is missing. `vfx.exe` in the same folder provides CLI / MCP and updates together with the GUI.
 2. Choose your language on first launch (auto-detects FFXIV, or drag-and-drop `.vfxproj` / `.pmp` / `.avfx`); optional plugins in [`dist/README.md`](dist/README.md).
 
-### Upgrading from 0.3.5 or Earlier
-
-The project has moved. Version 0.3.5 and earlier still check the old address and may not see new versions. Download once from the [releases page](https://github.com/sparkbarry/XIV-VFXStudio/releases): extract to a new folder, then copy `data` over from the old one. Your settings are kept, and later updates are automatic again.
-
 ### Community & Feedback
 
-- **Repository**: <https://github.com/sparkbarry/XIV-VFXStudio>
+- **Repository**: <https://github.com/LLDDDDd1/XIV-VFXStudio>
 - **Discussion QQ Group**: `1136618652`
-- **Feedback**: Report bugs or submit feature suggestions via **QQ Group (`1136618652`)** or **[GitHub Issues](https://github.com/sparkbarry/XIV-VFXStudio/issues)**.
+- **Feedback**: Report bugs or submit feature suggestions via **QQ Group (`1136618652`)** or **[GitHub Issues](https://github.com/LLDDDDd1/XIV-VFXStudio/issues)**.
 
 ---
 

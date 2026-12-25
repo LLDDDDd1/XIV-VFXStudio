@@ -54,6 +54,7 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
           vfx export --out <pmp> --name <name> <game path=file>...   write a mod (--into-mod with --use-mod: copy that mod with files replaced)
           vfx animation <pap> [--clip name] [--out x.glb]   list animations, or take one to Blender
           vfx animation <pap> --from x.glb --out new.pap    and back; .sklb skeletons work the same way
+          vfx animation <pap> --from x.bvh|x.vmd|x.fbx --out new.pap   retarget a motion of another skeleton (Mixamo, Unity humanoid, MMD; FBX needs Blender)
           vfx spec <json> [--out x.pmp|x.avfx] [--render x.png]   build an effect described by Blender
           vfx spec <effect.avfx> --out x.json   take an effect's meshes and their movement to Blender
           vfx template [id] [--main #rrggbb --accent #rrggbb --size 1 --length 1] [--replaces path] [--out x.pmp|x.avfx] [--render x.png]   start from a ready-made effect; no id lists them
@@ -62,6 +63,7 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
           vfx swap [kind] [what changes] [what it becomes | model.mdl] [--from kind] [--out <pmp>]   replace the model of gear, a minion or a mount
           vfx parts <kind> <name> [files or folder…] [--export <folder>] [--out <pmp>]   its models, materials and textures; put files of your own in their place by name
           vfx replace <skill>=<other>[:motion|:effects]... [--out <pmp> --name <name>]   make a skill look like another
+          vfx material collect [--out vfx-materials.json.gz]   the settings of the game's materials in one file, to count elsewhere; changes nothing
           vfx check <path>...                 the checks an export runs
           vfx mod <pmp> [text] [--ext avfx]   list a mod's files by option
           vfx mod <pmp> --check               parse + write back every supported file of a mod
@@ -69,12 +71,13 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
           vfx game push <game path=local file>... [--play effect|timeline|emote --target X]   show files in the game, then play
           vfx game play effect|timeline|emote <target>   play on your character (.avfx, .tmb/.pap/timeline key, emote name)
           vfx game timelines <text>           find action timeline keys
+          vfx game-test make|play|record <folder>   a round of tests for the game: mod, launchers, a page to tick off (tools/game-test/make.ps1)
           vfx mcdf <file.mcdf> [--extract dir] [--design]   what a Mare character file holds
           vfx character --mcdf <file.mcdf>    dress the preview character from a Mare file
           vfx pose [--race c0101] [--load x.pose|x.json] [--turn bone=x,y,z] [--ik bone=x,y,z --depth 2] [--mirror l|r|flip] [--export out.pose] [--pages] [--check]
           vfx render <avfx> ... [--ground] [--no-occlude] [--ground-height m]   the ground and what it hides
           vfx update [--check|--apply|--open|--skip]   check GitHub Releases or update GUI & CLI together
-          vfx version                         print version
+          vfx version [--newer <a> <b>]       print version, or say whether a is newer than b
 
         options: --game <install dir>  --json  --use-mod <pmp> (its files replace the game's)
         Paths that are not local files are read from the game install (Lumina).
@@ -83,6 +86,11 @@ if( argList.Count == 0 || argList[0] is "-h" or "--help" or "help" ) {
 }
 
 if( argList[0] is "version" or "--version" or "-v" ) {
+    if( argList.Count == 4 && argList[1] == "--newer" ) {
+        var newer = UpdateService.IsNewerVersion( argList[2], argList[3] );
+        Console.WriteLine( newer ? "newer" : "not newer" );
+        return newer ? 0 : 1;
+    }
     var installInfo = UpdateService.DetectInstall();
     if( json ) {
         Console.WriteLine( new JsonObject {
@@ -761,7 +769,7 @@ switch( command ) {
         return worstTurned < 1 && worstOther < 1 ? 0 : 2;
     }
     case "animation": {
-        // vfx animation <pap> [--clip name] [--out x.glb]   |   vfx animation <pap> --from x.glb [--clip name] --out new.pap
+        // vfx animation <pap> [--clip name] [--out x.glb]   |   vfx animation <pap> --from x.glb|x.bvh|x.vmd|x.fbx [--clip name] --out new.pap
         var (clipName, motionOut, motionFrom, motionOver) = (Option( "--clip" ) ?? "", Option( "--out" ), Option( "--from" ), Flag( "--overwrite" ));
         var motions = new EditorSession();
         var motionPath = argList[1];
@@ -1539,6 +1547,7 @@ switch( command ) {
         Console.WriteLine( $"{looked} particles, {settings.Count} different settings, {bad} problems" );
         return bad == 0 && looked > 0 ? 0 : 1;
     }
+    case "material" when rest is ["collect", ..]: return VfxEditor.Cli.MaterialCollect.Run( Option( "--out" ) );
     case "template-check": {
         // vfx template-check: every template, as it is and at both ends of size and length, builds without warnings, shows something, and ends
         var (checker, wrong) = (new EditorSession(), 0);
@@ -1683,6 +1692,8 @@ switch( command ) {
         Console.WriteLine( reply.ToJsonString( new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping } ) );
         return reply["ok"]?.GetValue<bool>() == true ? 0 : 2;
     }
+    case "game-test":
+        return VfxEditor.Cli.GameTest.GameTestCommand.Run( Option, argList );
     case "export": {
         // vfx export --out x.pmp --name N [--author A] [--into-mod] [--overwrite] [--check] <game path=local file>…
         var (exportTo, modInfo) = (Option( "--out" ) ?? "", new ModExport.Info( Option( "--name" ) ?? "", Option( "--author" ) ?? "", Option( "--version" ) ?? "" ));

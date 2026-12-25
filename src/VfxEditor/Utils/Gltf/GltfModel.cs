@@ -1,45 +1,38 @@
-using SharpGLTF.Geometry;
-using SharpGLTF.Geometry.VertexTypes;
-using SharpGLTF.Materials;
 using SharpGLTF.Memory;
-using SharpGLTF.Scenes;
+using SharpGLTF.Schema2;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using VfxEditor.AvfxFormat;
 
 namespace VfxEditor.Utils.Gltf {
     public static class GltfModel {
         public static void ExportModel( AvfxModel model, string path ) {
-            var mesh = new MeshBuilder<VertexPositionNormalTangent, VertexColor1Texture4>( "mesh" );
-            var material = new MaterialBuilder( "material" );
-
-            var vertexes = new List<(VertexPositionNormalTangent, VertexColor1Texture4)>();
-            foreach( var v in model.Vertexes.Vertexes ) vertexes.Add( GetVertex( v ) );
-
-            foreach( var tri in model.Indexes.Indexes ) {
-                var v1 = vertexes[tri.I1];
-                var v2 = vertexes[tri.I2];
-                var v3 = vertexes[tri.I3];
-                mesh.UsePrimitive( material ).AddTriangle( v1, v2, v3 );
-            }
-
-            var scene = new SceneBuilder();
-            scene.AddRigidMesh( mesh, Matrix4x4.Identity );
-            scene.ToGltf2().SaveGLTF( path );
+            // standalone: written as it is. The mesh builder left out triangles without area and gave the vertices another order
+            var vertexes = model.Vertexes.Vertexes;
+            var root = SharpGLTF.Schema2.ModelRoot.CreateModel();
+            var material = root.CreateMaterial( Standalone.Editor.ModelImport.GameUvMark ).WithDefault();
+            var primitive = root.CreateMesh( "mesh" ).CreatePrimitive()
+                .WithVertexAccessor( "POSITION", vertexes.ConvertAll( v => new Vector3( v.Position.X, v.Position.Y, v.Position.Z ) ) )
+                .WithVertexAccessor( "NORMAL", vertexes.ConvertAll( v => Direction( v.Normal, Vector3.UnitY ) ) )
+                .WithVertexAccessor( "TANGENT", vertexes.ConvertAll( v => new Vector4( Direction( v.Tangent, Vector3.UnitX ), 1 ) ) )
+                .WithVertexAccessor( "COLOR_0", vertexes.ConvertAll( v => new Vector4( v.Color[0], v.Color[1], v.Color[2], v.Color[3] ) / 255f ) )
+                .WithVertexAccessor( "TEXCOORD_0", vertexes.ConvertAll( v => v.Uv1 ) )
+                .WithVertexAccessor( "TEXCOORD_1", vertexes.ConvertAll( v => v.Uv2 ) )
+                .WithVertexAccessor( "TEXCOORD_2", vertexes.ConvertAll( v => v.Uv3 ) )
+                .WithVertexAccessor( "TEXCOORD_3", vertexes.ConvertAll( v => v.Uv4 ) )
+                .WithIndicesAccessor( SharpGLTF.Schema2.PrimitiveType.TRIANGLES, [.. model.Indexes.Indexes.SelectMany( t => new[] { t.I1, t.I2, t.I3 } )] )
+                .WithMaterial( material );
+            root.UseScene( 0 ).CreateNode( "mesh" ).Mesh = primitive.LogicalParent;
+            if( path.EndsWith( ".glb", StringComparison.OrdinalIgnoreCase ) ) root.SaveGLB( path );
+            else root.SaveGLTF( path );
             Dalamud.Log( $"Saved GLTF to: {path}" );
         }
 
-        private static (VertexPositionNormalTangent, VertexColor1Texture4) GetVertex( AvfxVertex vertex ) {
-            var pos = new Vector3( vertex.Position[0], vertex.Position[1], vertex.Position[2] );
-            var normal = Vector3.Normalize( new Vector3( vertex.Normal[0], vertex.Normal[1], vertex.Normal[2] ) );
-            var tangent = Vector4.Normalize( new Vector4( vertex.Tangent[0], vertex.Tangent[1], vertex.Tangent[2], 1 ) );
-            var combinedPos = new VertexPositionNormalTangent( pos, normal, tangent );
-
-            var color = new Vector4( vertex.Color[0] / 255f, vertex.Color[1] / 255f, vertex.Color[2] / 255f, vertex.Color[3] / 255f ); // 255
-            var combinedTexture = new VertexColor1Texture4( color, vertex.Uv1, vertex.Uv2, vertex.Uv3, vertex.Uv4 );
-
-            return (combinedPos, combinedTexture);
+        private static Vector3 Direction( int[] value, Vector3 none ) {
+            var direction = new Vector3( value[0], value[1], value[2] );
+            return direction.LengthSquared() > 0 ? Vector3.Normalize( direction ) : none;
         }
 
         private static AvfxVertex GetAvfxVertex( Vector3 pos, Vector3 normal, Vector4 tangent, Vector4 color, Vector2 uv1, Vector2 uv2, Vector2 uv3, Vector2 uv4 ) {
@@ -159,6 +152,12 @@ namespace VfxEditor.Utils.Gltf {
             }
 
             return count > 0;
+        }
+
+        /// <summary>standalone: ordinary texture coordinates, counted from the corner, to the game's, counted from the picture's centre.</summary>
+        public static void CentreUvs( List<AvfxVertex> vertexes ) {
+            var half = new Vector2( 0.5f );
+            foreach( var v in vertexes ) (v.Uv1, v.Uv2, v.Uv3, v.Uv4) = (v.Uv1 - half, v.Uv2 - half, v.Uv3 - half, v.Uv4 - half);
         }
 
         public static int ColorToInt( Vector4 color ) {

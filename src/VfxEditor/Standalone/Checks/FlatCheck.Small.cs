@@ -90,7 +90,34 @@ namespace VfxEditor.Standalone.Checks {
             }
             foreach( var (kind, (files, seen, done, skipped)) in tally ) Console.WriteLine( $"  .{kind}: {files} files, {seen} rows, {done} changes done, undone and saved; {skipped} files the parser does not give back" );
             foreach( var kind in new[] { "scd", "mtrl", "mdl", "sklb", "skp", "kdb" } ) if( tally.GetValueOrDefault( kind ).Done == 0 ) wrong( $"no .{kind} was changed" );
+            if( tally.GetValueOrDefault( "kdb" ).Skipped > 0 ) wrong( ".kdb files are not given back as they were" );
+            KdbNumbers( wrong );
             return parts;
+        }
+
+        /// <summary>An expression asks for its inputs by number: cutting one leaves the others theirs, and what is joined next takes the free one.</summary>
+        private static void KdbNumbers( Action<string> wrong ) {
+            const string path = "chara/human/c0101/skeleton/face/f0002/kdi_c0101f0002.kdb";
+            var data = FormatRegistry.ReadBytes( path, out _ );
+            var kdb = ( KdbFile )FormatRegistry.Parse( data, path, verify: false );
+            CommandManager.Push( kdb.Command );
+            try {
+                var slot = kdb.Nodes.SelectMany( n => n.Inputs ).First( s => s.GetConnections().Select( s.NumberOf ).Max() >= s.GetConnections().Count );
+                string Now() => string.Join( ",", slot.GetConnections().Select( s => slot.NumberOf( s ) ) );
+                var start = Now();
+                var cut = slot.GetConnections()[1];
+                CommandManager.Add( new NodeSlotCommand( slot, cut, false ) );
+                var rest = Now();
+                if( rest != string.Join( ",", start.Split( ',' ).Where( ( _, i ) => i != 1 ) ) ) wrong( $"cutting an input of {start} leaves {rest}" );
+                var other = kdb.Nodes.SelectMany( n => n.Outputs ).First( s => s != cut && !slot.GetConnections().Contains( s ) && s.Node != slot.Node );
+                CommandManager.Add( new NodeSlotCommand( slot, other, true ) );
+                if( slot.NumberOf( other ) != 1 ) wrong( $"another input in its place is number {slot.NumberOf( other )}, not 1" );
+                CommandManager.Undo(); CommandManager.Undo();
+                if( Now() != start || !kdb.ToBytes().AsSpan().SequenceEqual( data ) ) wrong( $"undone the inputs are {Now()}, not {start}" );
+                CommandManager.Redo(); CommandManager.Redo();
+                if( slot.NumberOf( other ) != 1 ) wrong( "done again it has another number" );
+            }
+            finally { CommandManager.Pop(); kdb.Dispose(); }
         }
 
         private static byte[] SavedAgain( byte[] data, string path ) {

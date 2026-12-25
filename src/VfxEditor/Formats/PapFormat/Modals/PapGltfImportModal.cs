@@ -155,7 +155,7 @@ namespace VfxEditor.PapFormat {
                     ( !Exclude || SelectedExcludeList == null ) ? [] : [.. SelectedExcludeList.Bones.Select( x => x.BoneName ).Where( x => !string.IsNullOrEmpty( x ) )],
                     ImportPath );
             } ) );
-            Dalamud.OkNotification( "Havok data imported" );
+            Dalamud.OkNotification( "动作已导入¦Animation imported" );
         }
     }
 }

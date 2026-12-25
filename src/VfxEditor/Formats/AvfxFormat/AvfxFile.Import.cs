@@ -17,7 +17,7 @@ namespace VfxEditor.AvfxFormat {
         }
 
         public void Import( string path ) {
-            using var reader = new BinaryReader( File.Open( path, FileMode.Open ) );
+            using var reader = new BinaryReader( File.OpenRead( path ) );
 
             if( Path.GetExtension( path ) == ".vfxedit" ) { // OLD METHOD
                 var dataSize = reader.BaseStream.Length;
@@ -94,6 +94,8 @@ namespace VfxEditor.AvfxFormat {
             }, size );
 
             var commands = new List<ICommand>();
+            try { // standalone: one that cannot be read leaves nothing behind
+            if( models.Count + textures.Count + binders.Count + effectors.Count + particles.Count + emitters.Count + timelines.Count == 0 ) throw new InvalidDataException( Standalone.Gui.T( "里面没有特效的内容¦It holds no parts of an effect" ) );
             // Import items in a specific order
             ImportGroup( models, reader, ModelView, NodeGroupSet.Models, commands );
             ImportGroup( textures, reader, TextureView, NodeGroupSet.Textures, commands );
@@ -102,6 +104,12 @@ namespace VfxEditor.AvfxFormat {
             ImportGroup( particles, reader, ParticleView, NodeGroupSet.Particles, commands );
             ImportGroup( emitters, reader, EmitterView, NodeGroupSet.Emitters, commands );
             ImportGroup( timelines, reader, TimelineView, NodeGroupSet.Timelines, commands );
+            }
+            catch {
+                for( var i = commands.Count - 1; i >= 0; i-- ) commands[i].Undo();
+                NodeGroupSet.PostImport();
+                throw;
+            }
 
             Command.AddAndExecute( new CompoundCommand( commands ) ); // doesn't actually execute anything
 

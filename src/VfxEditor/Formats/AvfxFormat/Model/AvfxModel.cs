@@ -111,6 +111,7 @@ namespace VfxEditor.AvfxFormat {
 
         public override void Draw() {
             using var _ = ImRaii.PushId( "Model" );
+            Standalone.Editor.ModelImport.Draw( this ); // standalone
             NodeView.Draw();
             DrawRename();
 
@@ -229,22 +230,14 @@ namespace VfxEditor.AvfxFormat {
                     }
                 }
                 catch( Exception e ) {
-                    Dalamud.Error( e, "Could not import data" );
+                    Standalone.Notices.NotRead( e, res );
                 }
             } );
         }
 
         private void ImportDialog() {
             FileBrowserManager.OpenFileDialog( "Select a File", "GLTF{.gltf,.glb},.*", ( ok, res ) => {
-                if( !ok ) return;
-                try {
-                    if( GltfModel.ImportModel( res, out var newVertexes, out var newIndexes ) ) {
-                        CommandManager.Add( new AvfxModelImportCommand( this, newIndexes, newVertexes ) );
-                    }
-                }
-                catch( Exception e ) {
-                    Dalamud.Error( e, "Could not import data" );
-                }
+                if( ok ) Standalone.Editor.ModelImport.Ask( this, res ); // standalone: which texture coordinates it has
             } );
         }
 

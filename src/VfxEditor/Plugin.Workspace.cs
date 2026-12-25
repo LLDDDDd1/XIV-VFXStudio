@@ -154,7 +154,7 @@ namespace VfxEditor {
                     }
                 }
                 catch( Exception e ) {
-                    Dalamud.Error( e, "Could not load workspace" );
+                    Standalone.Notices.NotRead( e, res ); // standalone
                 }
             } );
         }
@@ -273,7 +273,7 @@ namespace VfxEditor {
 
                     if( File.Exists( workspaceLocation ) ) File.Delete( workspaceLocation );
                     ZipFile.CreateFromDirectory( saveLocation, workspaceLocation );
-                    Dalamud.Log( $"Saved to {workspaceLocation}" );
+                    Standalone.Notices.Exported( workspaceLocation ); // standalone
                     Directory.Delete( saveLocation, true );
 
                     if( updateLocation ) {
@@ -282,7 +282,7 @@ namespace VfxEditor {
                     }
                 }
                 catch( Exception ex ) {
-                    Dalamud.Error( ex, "Error saving workspace" );
+                    Standalone.Notices.NotWritten( ex, string.IsNullOrEmpty( location ) ? CurrentWorkspaceLocation : location ); // standalone
                 }
 
                 SavingLock.Release(); // Make sure to release!

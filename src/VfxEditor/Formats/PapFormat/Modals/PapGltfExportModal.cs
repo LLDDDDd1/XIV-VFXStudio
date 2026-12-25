@@ -25,14 +25,17 @@ namespace VfxEditor.PapFormat {
         protected override void OnCancel() { }
 
         protected override void OnOk() {
-            GltfAnimation.ExportAnimation(
-                Motion.File.MotionData.Skeleton,
-                new List<string>( [AnimationName] ),
-                new List<PapMotion>( [Motion] ),
-                SkipUnanimated,
-                ExportPath
-            );
-            Dalamud.OkNotification( "Havok data exported" );
+            try {
+                GltfAnimation.ExportAnimation(
+                    Motion.File.MotionData.Skeleton,
+                    new List<string>( [AnimationName] ),
+                    new List<PapMotion>( [Motion] ),
+                    SkipUnanimated,
+                    ExportPath
+                );
+                Standalone.Notices.Exported( ExportPath );
+            }
+            catch( System.Exception e ) { Standalone.Notices.NotWritten( e, ExportPath ); }
         }
     }
 }

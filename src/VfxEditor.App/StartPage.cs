@@ -261,6 +261,13 @@ Third-Party Attribution:
             ImGui.PushStyleColor( ImGuiCol.ButtonHovered, new Vector4( 0.22f, 0.22f, 0.24f, 1f ) );
             ImGui.PushStyleColor( ImGuiCol.ButtonActive, new Vector4( 0.25f, 0.25f, 0.28f, 1f ) );
 
+            if( ImGui.Button( $"{FontAwesomeIcon.Infinity.ToIconString()}  {Gui.T( "新建常驻特效（装备用）¦New Lasting Effect (for Gear)" )}##StartLasting", new Vector2( innerW, btnH ) ) ) {
+                ui.NewLastingEffect();
+                Dismiss();
+            }
+            if( ImGui.IsItemHovered() ) Gui.SetTooltip( "一直显示，跟着角色移动和转身。适合武器、衣服和饰品上的特效¦Always shown, moving and turning with the character: for weapons, clothes and jewellery" );
+
+            ImGui.Dummy( new Vector2( 0, 3 * scale ) );
             if( ImGui.Button( $"{FontAwesomeIcon.Magic.ToIconString()}  {Gui.T( "从特效模板开始…¦Start From a Template…" )}##StartTemplate", new Vector2( innerW, btnH ) ) ) ui.OpenTemplates();
             if( ImGui.IsItemHovered() ) Gui.SetTooltip( "刀光、法阵、落雷、护盾、火焰、羽翼等现成效果：选好颜色和大小直接生成¦Slashes, circles, lightning, shields, flames, wings and more: choose colours and size" );
 
@@ -898,11 +905,14 @@ Third-Party Attribution:
         var tall = new Vector2( half, ImGui.GetFrameHeight() * 1.6f );
         if( ImGui.Button( Gui.T( "新建空白特效¦New blank effect" ), tall ) ) ui.NewEffect();
         ImGui.SameLine();
+        if( ImGui.Button( Gui.T( "新建常驻特效（装备用）¦New lasting effect (for gear)" ), tall ) ) ui.NewLastingEffect();
+        if( ImGui.IsItemHovered() ) Gui.SetTooltip( "一直显示，跟着角色移动和转身。适合武器、衣服和饰品上的特效¦Always shown, moving and turning with the character: for weapons, clothes and jewellery" );
         if( ImGui.Button( Gui.T( "打开文件或工程…（Ctrl+O）¦Open file/project… (Ctrl+O)" ), tall ) ) ui.OpenLocalFileDialog();
-        if( ImGui.Button( Gui.T( "打开游戏里的特效…（Ctrl+G）¦Open a game effect… (Ctrl+G)" ), tall ) ) ui.OpenGameDialog = true;
         ImGui.SameLine();
+        if( ImGui.Button( Gui.T( "打开游戏里的特效…（Ctrl+G）¦Open a game effect… (Ctrl+G)" ), tall ) ) ui.OpenGameDialog = true;
         if( ImGui.Button( Gui.T( "从技能开始…¦Start from a skill…" ), tall ) ) ui.OpenReplace();
-        if( ImGui.Button( Gui.T( "替换装备、宠物、坐骑的模型…¦Replace the model of gear, a minion or a mount…" ), new Vector2( width, tall.Y ) ) ) { ui.UseWorkspace( 3 ); ui.OpenSwap( front: true ); }
+        ImGui.SameLine();
+        if( ImGui.Button( Gui.T( "替换装备、宠物、坐骑的模型…¦Replace a gear, minion or mount model…" ), tall ) ) { ui.UseWorkspace( 3 ); ui.OpenSwap( front: true ); }
         ImGui.Spacing();
 
         Gui.TextDisabled( "最近打开¦Opened recently" );

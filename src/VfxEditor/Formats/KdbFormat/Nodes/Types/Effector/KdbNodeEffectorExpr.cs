@@ -58,7 +58,7 @@ namespace VfxEditor.Formats.KdbFormat.Nodes.Types.Effector {
             var savePos = writer.BaseStream.Position;
             writer.BaseStream.Position = placeHolderPos;
             writer.Write( Values.Count );
-            writer.Write( ( uint )( valuePosition - writer.BaseStream.Position ) );
+            writer.Write( Values.Count == 0 ? 0 : ( uint )( valuePosition - writer.BaseStream.Position ) ); // standalone: none has no place
             writer.Write( expression.Length + 1 );
             writer.Write( ( uint )( expressionPosition - writer.BaseStream.Position ) );
             writer.BaseStream.Position = savePos;

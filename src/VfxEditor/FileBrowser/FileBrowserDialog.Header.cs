@@ -109,7 +109,7 @@ namespace VfxEditor.FileBrowser {
             }
             else {
                 ImGui.SetNextItemWidth( ImGui.GetContentRegionAvail().X );
-                if( ImGui.InputTextWithHint( UiText.Label( "##Search" ), "Search", ref SearchInput, 255 ) ) UpdateSearchedFiles();
+                if( ImGui.InputTextWithHint( UiText.Label( "##Search" ), UiText.Text( "Search" ), ref SearchInput, 255 ) ) UpdateSearchedFiles();
             }
         }
 

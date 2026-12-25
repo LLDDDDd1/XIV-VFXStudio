@@ -50,6 +50,7 @@ namespace VfxEditor.Ui.Tools {
                     if( !ok ) return;
                     var texFile = TextureDataFile.LoadFromLocal( res );
                     texFile.SaveAsPng( res + ".png" );
+                    Standalone.Notices.Exported( res + ".png" );
                 } );
             }
 
@@ -59,6 +60,7 @@ namespace VfxEditor.Ui.Tools {
                     if( !ok ) return;
                     var texFile = TextureDataFile.LoadFromLocal( res );
                     texFile.SaveAsDds( res + ".dds" );
+                    Standalone.Notices.Exported( res + ".dds" );
                 } );
             }
         }

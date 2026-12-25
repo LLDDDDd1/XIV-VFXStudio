@@ -133,7 +133,7 @@ namespace VfxEditor.Standalone.Core {
             if( !GltfModel.ImportModel( glb, out var vertexes, out var indexes ) ) throw new ArgumentException( "模型是空的 / empty mesh" );
             if( vertexes.Count > ushort.MaxValue || indexes.Count > 21845 ) throw new ArgumentException( $"模型太大：{vertexes.Count} 顶点、{indexes.Count} 面，上限 65535 和 21845 / mesh too large" );
             // The game measures texture coordinates from the texture's centre.
-            foreach( var v in vertexes ) (v.Uv1, v.Uv2, v.Uv3, v.Uv4) = (v.Uv1 - new Vector2( 0.5f ), v.Uv2 - new Vector2( 0.5f ), v.Uv3 - new Vector2( 0.5f ), v.Uv4 - new Vector2( 0.5f ));
+            GltfModel.CentreUvs( vertexes );
             var model = into();
             file.Command.AddAndExecute( new AvfxModelImportCommand( model, indexes, vertexes ) );
             parts[glb] = model;

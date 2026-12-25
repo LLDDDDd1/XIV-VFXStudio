@@ -31,7 +31,7 @@ namespace VfxEditor.Ui.NodeGraphViewer.Nodes {
             IsInput = isInput;
         }
 
-        public void Connect( Slot slot ) {
+        public virtual void Connect( Slot slot ) {
             if( AcceptMultiple ) {
                 if( !MultiConnections.Contains( slot ) ) MultiConnections.Add( slot );
                 return;
@@ -60,6 +60,11 @@ namespace VfxEditor.Ui.NodeGraphViewer.Nodes {
             }
             SingleConnection = slots.Count == 0 ? null : slots[0];
         }
+
+        /// <summary>standalone: what else a slot knows of its connections, for undo.</summary>
+        public virtual object Remember() => null;
+
+        public virtual void Recall( object state ) { }
 
         public bool IsConnectedTo( Node node ) => GetConnections().Any( x => x.Node == node );
 

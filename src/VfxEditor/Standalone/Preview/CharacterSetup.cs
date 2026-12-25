@@ -457,11 +457,15 @@ namespace VfxEditor.Standalone.Preview {
         /// <summary>Partial skeletons open in the skeleton editor (not a race's base one).</summary>
         public static Func<IEnumerable<HavokSkeleton>> Opened = () => [];
 
+        /// <summary>A skeleton file as it is in the editor, when it is open there: it stands in for the game's and the mod's. Null when not.</summary>
+        public static Func<string, byte[]> OpenedSkeleton = _ => null;
+
         /// <summary>Base skeleton of a race, following the body ancestor chain when a race has none of its own.</summary>
         public static HavokSkeleton LoadSkeleton( string race, bool vanilla = false ) {
             if( !Creature.IsHuman( race ) ) return Creature.LoadSkeleton( race );
             for( var r = race; r != null; r = Deformer?.Parent( r ) ) {
                 var path = $"chara/human/{r}/skeleton/base/b0001/skl_{r}b0001.sklb";
+                if( !vanilla && OpenedSkeleton( path ) is { } open ) return HavokSkeleton.FromSklb( open, path );
                 if( vanilla ? Dalamud.GameFileExists( path ) : Exists( path ) )
                     return HavokSkeleton.FromSklb( vanilla ? Dalamud.DataManager.GetFile( path ).Data : ReadGame( path ), Overlay.ContainsKey( path ) && !vanilla ? path + " (mod)" : path );
             }
@@ -509,7 +513,7 @@ namespace VfxEditor.Standalone.Preview {
             try {
                 var mod = part.Kind != "mod" ? null : EffectMod.Current is { } open && open.Source == part.Mod ? open : closed = ModPackage.Open( part.Mod );
                 var number = Core.ExtraBones.Given( ( mod?.Manipulations ?? [] ).Concat( ModelSwap.Swaps.AsEnumerable().Reverse().SelectMany( s => s.Settings ) ).Concat( OverlaySettings ), at.Place, race ) ?? Core.ExtraBones.Game( at.Place, race );
-                return Core.ExtraBones.Skeleton( at.Place.Slot, race, number, path => mod?.Find( path ) is { } entry ? mod.Read( entry ) : Changed( path ) ? ReadGame( path ) : null );
+                return Core.ExtraBones.Skeleton( at.Place.Slot, race, number, path => OpenedSkeleton( path ) is { } edited ? edited : mod?.Find( path ) is { } entry ? mod.Read( entry ) : Changed( path ) ? ReadGame( path ) : null );
             }
             finally { closed?.Dispose(); }
         }

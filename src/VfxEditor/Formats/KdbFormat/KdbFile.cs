@@ -171,7 +171,7 @@ namespace VfxEditor.Formats.KdbFormat {
                             connectionMissing = true;
                             Dalamud.Error( $"{connection.TargetType} for {targetNode.Type} should accept multiple inputs" );
                         }
-                        targetSlot.Connect( sourceSlot, node.NameHash, connection.Coeff, connection.Unknown );
+                        targetSlot.Connect( sourceSlot, node.NameHash, connection.Coeff, connection.Unknown, connection.ConnectionIdx );
                     }
 
                     NodeGraph.Canvas.Organize();
@@ -260,12 +260,12 @@ namespace VfxEditor.Formats.KdbFormat {
 
             foreach( var node in Nodes ) {
                 foreach( var slot in node.Inputs ) {
-                    foreach( var (_connectedSlot, idx) in slot.GetConnections().WithIndex() ) {
+                    foreach( var _connectedSlot in slot.GetConnections().OrderBy( slot.NumberOf ) ) {
                         var connectedSlot = ( KdbSlot )_connectedSlot;
                         var data = slot.Data.TryGetValue( connectedSlot, out var _data ) ? _data : new();
                         var connection = new KdbConnection(
                             data.Name, ( KdbNode )connectedSlot.Node, ( KdbNode )slot.Node,
-                            idx, connectedSlot.Type, slot.Type, data.Coeff.Value, data.Unknown.Value );
+                            slot.NumberOf( connectedSlot ), connectedSlot.Type, slot.Type, data.Coeff.Value, data.Unknown.Value );
                         allNodes.Add( connection );
                         connections.Add( connection );
                     }
@@ -282,7 +282,8 @@ namespace VfxEditor.Formats.KdbFormat {
                 node.Write( writer, nodePositions );
             }
 
-            FileUtils.PadTo( writer, 8 );
+            // standalone: only what has doubles in it starts at a multiple of 8
+            if( allNodes.FirstOrDefault() is not KdbNodeEffectorExpr { Values.Count: 0 } ) FileUtils.PadTo( writer, 8 );
 
             foreach( var node in allNodes ) {
                 UpdatePlaceholder( nodePositions[node], writer.BaseStream.Position, writer );

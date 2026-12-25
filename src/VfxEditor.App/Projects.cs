@@ -32,6 +32,7 @@ internal sealed class Projects( EditorSession session, nint owner, Action<string
         var path = !ask && Current.Length > 0 ? Current : NativeDialogs.SaveFile( owner, "特效工程¦VFX project", "vfxproj", Current.Length > 0 ? Path.GetFileNameWithoutExtension( Current ) : "我的特效" );
         if( path != null && Do( session.SaveProject( path, true ), $"工程已保存: {path}¦Saved: {path}" ) ) {
             Current = path;
+            session.MarkSaved();
             onUsed?.Invoke( path );
         }
     }

@@ -57,6 +57,7 @@ namespace VfxEditor.Parsing {
             // https://github.com/ocornut/imgui/blob/master/imgui_widgets.cpp#L1134
             if( Value != null ) return;
             var color = ImGui.GetColorU32( ImGuiCol.CheckMark );
+            if( Standalone.Gui.Modern && ImGui.IsItemHovered() ) Standalone.Gui.SetTooltip( "还没有设置，游戏会用默认值\n点一下打开，再点关闭，第三下回到不设置¦Not set: the game uses its own default\nClick for on, again for off, a third time for not set" ); // standalone
             var rounding = ImGui.GetStyle().FrameRounding;
             var size = ImGui.GetFrameHeight();
             var pad = new Vector2( ( float )Math.Floor( size / 6f ), size / 2.5f );

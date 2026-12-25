@@ -94,8 +94,11 @@ internal sealed unsafe class TextureLibraryWindow( nint owner, Device device, Ef
         ImGui.EndDisabled();
         if( selection.File == null ) Gui.TextDisabled( "先打开一个特效¦Open an effect first" );
         if( Gui.Button( "保存为 PNG…¦Save as PNG…" ) && NativeDialogs.SaveFile( owner, "PNG", "png", generator.Id ) is { } path ) {
-            File.WriteAllBytes( path, Maker.Png( Recipe ) );
-            Note = $"已保存: {path}¦Saved: {path}";
+            try {
+                File.WriteAllBytes( path, Maker.Png( Recipe ) );
+                Notices.Exported( path );
+            }
+            catch( Exception e ) { Notices.NotWritten( e, path ); }
         }
         if( Gui.Button( "恢复默认¦Reset" ) ) Recipe = TextureMaker.Start( generator );
         ImGui.SetNextItemWidth( 100 * scale );

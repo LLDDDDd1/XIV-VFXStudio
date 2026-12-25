@@ -40,6 +40,8 @@ internal sealed unsafe class InspectorWindow( EffectSelection selection ) {
 
     // ===== Changes: one drag is one step to undo =====
 
+    /// <summary>What to say about a change once it is over.</summary>
+    private string Later = "";
     private object Gesture = new();
     private uint GestureItem;
 
@@ -64,6 +66,7 @@ internal sealed unsafe class InspectorWindow( EffectSelection selection ) {
         }
         var active = ImGuiP.GetActiveID();
         if( active == 0 || active != GestureItem ) (Gesture, GestureItem) = (new(), active);
+        if( active == 0 && Later.Length > 0 ) { Toasts.Edited( Later, file.Command ); Later = ""; }
         DrawHeader( file );
         switch( selection.Active ) {
             case AvfxTexture texture: DrawTexture( file, texture ); break;
@@ -159,6 +162,7 @@ internal sealed unsafe class InspectorWindow( EffectSelection selection ) {
             Modern.Flow( ImGui.CalcTextSize( name ).X + 16 * S );
             if( Modern.ChipButton( $"##{user.GetWorkspaceId()}", name, Modern.Grey ) ) Jump( user );
         }
+        if( model.Indexes.Indexes.Count == 0 && model.AllEmitVertexes.Count == 0 ) Modern.Hint( "还是空的。点下面的“替换”，选 Blender 导出的 .glb¦Still empty. Choose Replace below, and a .glb from Blender" );
         Upstream( model.Draw );
     }
 
@@ -192,6 +196,7 @@ internal sealed unsafe class InspectorWindow( EffectSelection selection ) {
         ImGui.Separator();
 
         if( ImGui.BeginChild( "fields" ) ) {
+            if( parts[0] is AvfxMain && Query.Length == 0 && Filter != Show.Changed ) DrawTarget( file );
             LabelWidth = Math.Clamp( ImGui.GetContentRegionAvail().X * 0.34f, 96 * S, 190 * S );
             var words = Query.Trim().ToLowerInvariant().Split( ' ', StringSplitOptions.RemoveEmptyEntries );
             var none = !DrawEntries( words );
@@ -210,6 +215,16 @@ internal sealed unsafe class InspectorWindow( EffectSelection selection ) {
         }
         ImGui.EndChild();
         ImGui.PopID();
+    }
+
+    /// <summary>The game file it takes the place of, to type or to find.</summary>
+    private static void DrawTarget( AvfxFile file ) {
+        if( Plugin.AvfxManager?.Managers.SelectMany( m => m.Documents ).FirstOrDefault( d => d.File == file ) is not { } doc ) return;
+        Gui.TextUnformatted( "被替换的特效¦The effect it replaces" );
+        ImGui.SameLine();
+        Gui.TextDisabled( doc.HasReplace ? "游戏播放它时，会换成这个特效¦When the game plays it, this one shows instead" : "填游戏路径后按回车¦Type a game path and press Enter" );
+        doc.DrawReplace( ImGui.GetContentRegionAvail().X );
+        ImGui.Dummy( new Vector2( 0, 4 * S ) );
     }
 
     /// <summary>Whether it is part of something switched off, where a change would not be written.</summary>
@@ -326,9 +341,9 @@ internal sealed unsafe class InspectorWindow( EffectSelection selection ) {
         }
         var under = ImGui.GetCursorPosY();
         if( field.Kind is Kind.Curve or Kind.Colour ) {
-            if( field.Same.Any( f => CurvesOf( f ).Any( Keyed ) ) ) { ImGui.SetCursorPos( new Vector2( end, line ) ); KeyButton( field ); }
+            if( field.Same.Any( f => CurvesOf( f ).Any( Keyed ) ) || RestKnown( field ) ) { ImGui.SetCursorPos( new Vector2( end, line ) ); KeyButton( field ); }
         }
-        else if( field.Kind is Kind.Numbers or Kind.Choice or Kind.Switch && field.Same.Any( Changed ) ) {
+        else if( field.Kind is Kind.Numbers or Kind.Choice or Kind.Switch or Kind.Named && field.Same.Any( Changed ) ) {
             ImGui.SetCursorPos( new Vector2( end, line ) );
             if( Modern.Icon( FontAwesomeIcon.Undo, "恢复通常的默认值¦Back to its usual value", "reset", Modern.Grey ) ) Reset( field );
         }
@@ -355,6 +370,11 @@ internal sealed unsafe class InspectorWindow( EffectSelection selection ) {
             ImGui.EndTooltip();
         }
         if( ImGui.BeginPopupContextItem( "more" ) ) { Menu( field ); ImGui.EndPopup(); }
+        if( Asked.Path == field.Path ) { ImGui.OpenPopup( Asked.What ); Asked = default; }
+        ImGui.SetNextWindowSizeConstraints( new Vector2( 340 * S, 0 ), new Vector2( 600, 700 ) * S ); // room for the names beside the lists
+        if( ImGui.BeginPopup( "loop" ) ) { Looping( field ); ImGui.EndPopup(); }
+        ImGui.SetNextWindowSizeConstraints( new Vector2( 200 * S, 0 ), new Vector2( 600, 700 ) * S );
+        if( ImGui.BeginPopup( "shift" ) ) { Shift( field ); ImGui.EndPopup(); }
         var draw = ImGui.GetWindowDrawList();
         var changed = field.Same.Any( Changed );
         if( changed ) draw.AddCircleFilled( at + new Vector2( 4 * S, size.Y / 2 ), 2.5f * S, ImGui.GetColorU32( Modern.Blue ) );
@@ -368,25 +388,51 @@ internal sealed unsafe class InspectorWindow( EffectSelection selection ) {
         return text + "…";
     }
 
+    /// <summary>A small window asked for in the menu, opened once the menu is gone: lists do not open inside a menu.</summary>
+    private (string Path, string What) Asked;
+    private Vector3 Shifted;
+
+    private void Looping( Field field ) => Upstream( () => {
+        Stopwatches.Options( field.Items[0] is AvfxCurveColor && field.Items.Length > 1 ? ( AvfxCurveBase )field.Items[1] : ( AvfxCurveBase )field.Items[0] );
+        if( field.Items[0] is not (AvfxCurve3Axis or AvfxCurve2Axis) ) return;
+        ImGui.SeparatorText( Gui.T( "轴联动¦Joined axes" ) );
+        ImGui.PushItemWidth( 160 * S );
+        if( field.Items[0] is AvfxCurve3Axis three ) { three.AxisConnectType.Draw(); three.AxisConnectRandomType.Draw(); }
+        if( field.Items[0] is AvfxCurve2Axis two ) { two.AxisConnectType.Draw(); two.AxisConnectRandomType.Draw(); }
+        ImGui.PopItemWidth();
+    } );
+
+    /// <summary>Adds the same to every key.</summary>
+    private void Shift( Field field ) {
+        Gui.TextUnformatted( $"{field.Name}：所有关键帧一起加减¦{field.English}: added to every key" );
+        var values = ValuesOf( field );
+        for( var axis = 0; axis < values.Length; axis++ ) {
+            if( DriverOf( field.Items[0], axis ) != axis || !Keyed( values[axis] ) ) continue;
+            var turn = values[axis].Type == CurveType.Angle ? 180 / MathF.PI : 1;
+            var shown = Shifted[axis] * turn;
+            var part = axis;
+            ImGui.PushID( axis );
+            if( values.Length > 1 ) { ImGui.AlignTextToFramePadding(); ImGui.TextDisabled( "XYZ"[axis].ToString() ); ImGui.SameLine( 24 * S ); }
+            ImGui.SetNextItemWidth( 150 * S );
+            if( Scrub.Float( "##by", ref shown, turn != 1 ? "%+.1f°" : "%+.3f" ) && shown / turn - Shifted[axis] is var by && by != 0 ) {
+                Edit( () => new EffectBatch( selection.File, [] ).AddToCurves( field.Same.Select( ( f, i ) => (Node( i ), f.Items[0] is AvfxCurveData ? ( AvfxBase )ValuesOf( f )[part] : f.Items[0], ValuesOf( f )[part], RestOf( f, ValuesOf( f )[part] )) ).ToList(), by, whole: true ), batch: true );
+                Shifted[axis] = shown / turn;
+            }
+            ImGui.PopID();
+        }
+    }
+
     private void Menu( Field field ) {
         var curves = CurvesOf( field ).Where( Keyed ).ToList();
         if( field.Kind is Kind.Curve or Kind.Colour ) {
             if( Gui.MenuItem( "在时间轴里看关键帧¦See the keys in the timeline", "", false, curves.Count > 0 ) ) ToTimeline( field );
-            if( curves.Count > 0 && Gui.BeginMenu( "循环和随机方式¦Looping and random type" ) ) {
-                CommandManager.Push( selection.File.Command );
-                try {
-                    Stopwatches.Options( field.Items[0] is AvfxCurveColor && field.Items.Length > 1 ? ( AvfxCurveBase )field.Items[1] : ( AvfxCurveBase )field.Items[0] );
-                    if( field.Items[0] is AvfxCurve3Axis three ) { ImGui.SeparatorText( Gui.T( "轴联动¦Joined axes" ) ); three.AxisConnectType.Draw(); three.AxisConnectRandomType.Draw(); }
-                    if( field.Items[0] is AvfxCurve2Axis two ) { ImGui.SeparatorText( Gui.T( "轴联动¦Joined axes" ) ); two.AxisConnectType.Draw(); two.AxisConnectRandomType.Draw(); }
-                }
-                finally { CommandManager.Pop(); }
-                ImGui.EndMenu();
-            }
+            if( Gui.MenuItem( "循环和随机方式…¦Looping and random type…", "", false, curves.Count > 0 ) ) Asked = (field.Path, "loop");
+            if( field.Kind == Kind.Curve && Gui.MenuItem( "整条曲线一起改…¦Change the whole curve…", "", false, curves.Count > 0 ) ) (Asked, Shifted) = ((field.Path, "shift"), Vector3.Zero);
             if( Gui.MenuItem( "删除曲线，回到默认¦Remove the curve", "", false, curves.Count > 0 ) ) Reset( field );
         }
         else {
-            if( Gui.MenuItem( "恢复通常的默认值¦Back to its usual value", "", false, field.Kind is Kind.Numbers or Kind.Choice or Kind.Switch && field.Same.Any( Changed ) ) ) Reset( field );
-            if( Gui.MenuItem( "从文件里去掉这一项¦Take it out of the file", "", false, field.Kind is Kind.Numbers or Kind.Choice or Kind.Switch && field.Path != "PrVT" && field.Items.All( i => i.IsAssigned() ) ) )
+            if( Gui.MenuItem( "恢复通常的默认值¦Back to its usual value", "", false, field.Kind is Kind.Numbers or Kind.Choice or Kind.Switch or Kind.Named && field.Same.Any( Changed ) ) ) Reset( field );
+            if( Gui.MenuItem( "从文件里去掉这一项¦Take it out of the file", "", false, field.Kind is Kind.Numbers or Kind.Choice or Kind.Switch or Kind.Named && field.Path != "PrVT" && field.Items.All( i => i.IsAssigned() ) ) )
                 Edit( () => { foreach( var item in field.Same.SelectMany( f => f.Items ) ) if( item.IsAssigned() ) CommandManager.Add( new AvfxAssignCommand( item, false ) ); } );
         }
         ImGui.Separator();
@@ -408,12 +454,6 @@ internal sealed unsafe class InspectorWindow( EffectSelection selection ) {
     } );
 
     private static bool IsRandom( Field field, AvfxCurveData curve ) => ReferenceEquals( curve, field.Random ) || RandomAxes( field.Items[0] ).Contains( curve );
-
-    private static void Set( AvfxBase item, double value ) {
-        var type = item.HeldType;
-        object next = type.IsEnum ? Enum.ToObject( type, ( int )value ) : type == typeof( bool? ) ? value != 0 : type == typeof( int ) ? ( int )Math.Round( value ) : ( float )value;
-        if( !Equals( item.Held, next ) || !item.IsAssigned() ) item.Hold( next );
-    }
 
     private static bool Mixed( Field field, int part ) => field.Same.Count > 1 && field.Same.Any( f => part < f.Items.Length && !Equals( f.Items[part].Held, field.Items[part].Held ) );
 
@@ -491,6 +531,7 @@ internal sealed unsafe class InspectorWindow( EffectSelection selection ) {
             }
         } );
         if( mixed ) { ImGui.PopItemFlag(); MixedTip(); }
+        else if( field.Items[0].Held is null && ImGui.IsItemHovered() ) Gui.SetTooltip( UnsetTip( field.Items[0] ) );
     }
 
     private void Block( Field field ) {
@@ -550,6 +591,16 @@ internal sealed unsafe class InspectorWindow( EffectSelection selection ) {
         var value = ( int )field.Items[0].Held;
         var mixed = Mixed( field, 0 );
         void Change( int to ) => Edit( () => { foreach( var f in field.Same ) Set( f.Items[0], to ); } );
+        if( Choices.TryGetValue( field.Items[0].GetAvfxName(), out var few ) ) {
+            ImGui.SetNextItemWidth( MathF.Min( width, 260 * S ) );
+            var now = few.FirstOrDefault( c => c.Value == value ).Name;
+            if( ImGui.BeginCombo( "##v", mixed ? Many : now != null ? Gui.T( now ) : $"{Gui.T( "未知¦Unknown" )} {value}" ) ) {
+                foreach( var (to, meaning) in few ) if( ImGui.Selectable( $"{Gui.T( meaning )}##{to}", !mixed && to == value ) && ( mixed || to != value ) ) Change( to );
+                ImGui.EndCombo();
+            }
+            if( mixed ) MixedTip();
+            return;
+        }
         ImGui.SetNextItemWidth( 56 * S );
         if( ImGui.DragInt( "##v", ref value, 0.1f, 0, 0, mixed ? Many : "%d" ) ) Change( value );
         ImGui.SameLine( 0, 4 * S );
@@ -753,7 +804,7 @@ internal sealed unsafe class InspectorWindow( EffectSelection selection ) {
         for( var i = 0; i < randoms.Length; i++ ) { if( i > 0 ) ImGui.SameLine( 0, gap ); Value( field, i, each, true ); }
     }
 
-    /// <summary>One number of a curve. Changing it moves the whole curve, or with auto key on sets a key at the frame shown.</summary>
+    /// <summary>One number of a curve. A change is for the key at the frame shown; where there is none the whole curve moves, and it says so.</summary>
     private void Value( Field field, int axis, float width, bool random ) {
         AvfxCurveData Of( Field f ) => ( random ? RandomsOf( f ) : ValuesOf( f ) )[random ? axis : DriverOf( f.Items[0], axis )];
         var curve = Of( field );
@@ -769,13 +820,18 @@ internal sealed unsafe class InspectorWindow( EffectSelection selection ) {
         var dim = driven || !Keyed( curve );
         if( dim ) ImGui.PushStyleVar( ImGuiStyleVar.Alpha, 0.6f );
         var at = ImGui.GetCursorScreenPos();
-        if( Scrub.Float( "##v", ref shown, mixed ? Many : turn != 1 ? "%.1f°" : "%.3f" ) && shown / turn - now is var by && by != 0 )
-            Edit( () => new EffectBatch( selection.File, [] ).AddToCurves( field.Same.Select( ( f, i ) => (Node( i ), f.Items[0] is AvfxCurveData ? ( AvfxBase )Of( f ) : f.Items[0], Of( f ), rest) ).ToList(), by ), batch: true );
+        if( Scrub.Float( "##v", ref shown, mixed ? Many : turn != 1 ? "%.1f°" : "%.3f" ) && shown / turn - now is var by && by != 0 ) {
+            if( !Playback.AutoKey && curve.Keys.Count > 1 && curve.IsAssigned() && KeyFrame( Node( 0 ), curve ) == null )
+                Later = $"这里没有关键帧，“{field.Name}”的整条曲线一起移动了。只想改一帧，先点右边的秒表¦There is no key here, so the whole curve of {field.English} moved. To change one frame, click its stopwatch first";
+            Edit( () => new EffectBatch( selection.File, [] ).AddToCurves( field.Same.Select( ( f, i ) => (Node( i ), f.Items[0] is AvfxCurveData ? ( AvfxBase )Of( f ) : f.Items[0], Of( f ), rest) ).ToList(), by, KeyFrame ), batch: true );
+        }
         if( dim ) ImGui.PopStyleVar();
         if( ( random ? RandomsOf( field ) : ValuesOf( field ) ).Length > 1 ) ImGui.GetWindowDrawList().AddRectFilled( at + new Vector2( 0, 3 * S ), at + new Vector2( 2.5f * S, ImGui.GetFrameHeight() - 3 * S ), AxisColours[axis], 1 );
         if( ImGui.IsItemHovered() && !ImGui.IsItemActive() ) {
             if( mixed ) Gui.SetTooltip( "选中的粒子在这里的值不同，拖动会一起增减¦The selected particles differ here; dragging moves them all by the same amount" );
-            else if( curve.Keys.Count > 1 && curve.IsAssigned() ) Gui.SetTooltip( Playback.AutoKey ? "自动关键帧已打开：改的是当前帧¦Auto key is on: this changes the frame shown" : $"当前帧的值。有 {curve.Keys.Count} 个关键帧，改它会整体移动曲线¦The value at the frame shown. It has {curve.Keys.Count} keys; a change moves the whole curve" );
+            else if( curve.IsAssigned() && ( curve.Keys.Count > 1 || Keying.Contains( curve ) ) ) Gui.SetTooltip( Playback.AutoKey ? "自动关键帧已打开：改的是当前帧¦Auto key is on: this changes the frame shown"
+                : KeyFrame( Node( 0 ), curve ) is { } frame ? $"改的是第 {frame} 帧的关键帧。要整条一起改，右键名称¦This changes the key at frame {frame}. To change the whole curve, right-click the name"
+                : $"当前帧的值。这里没有关键帧，改它会整条曲线一起移动；只想改一帧，先点右边的秒表¦The value at the frame shown. There is no key here: a change moves the whole curve. To change one frame, click the stopwatch first" );
         }
         ImGui.PopID();
     }
@@ -796,15 +852,27 @@ internal sealed unsafe class InspectorWindow( EffectSelection selection ) {
 
     private void KeyButton( Field field ) {
         var count = CurvesOf( field ).Where( Keyed ).Select( c => c.Keys.Count ).DefaultIfEmpty( 0 ).Max();
-        var moving = count > 1;
-        var tip = moving ? $"{count} 个关键帧。点一下在当前帧再加一个，右键名称可在时间轴里看¦{count} keys. Click to add one at the frame shown; right-click the name to see them in the timeline"
-            : "现在固定不变。点一下在当前帧加关键帧，让它动起来¦It stays the same. Click to add a key at the frame shown and make it move";
+        var moving = count > 1 || CurvesOf( field ).Any( Keying.Contains );
+        var tip = count > 1 ? $"{count} 个关键帧。点一下在当前帧再加一个，右键名称可在时间轴里看¦{count} keys. Click to add one at the frame shown; right-click the name to see them in the timeline"
+            : moving ? "正在 K 帧：把时间移到别处再改数值，那里就会多一个关键帧¦Being keyed: move the time, change the value, and a key is made there"
+            : "现在固定不变。点一下在当前帧加关键帧；之后换个时间改数值，它就会动起来¦It stays the same. Click to add a key at the frame shown; then change the value at another time and it moves";
         if( !Modern.Icon( FontAwesomeIcon.Stopwatch, tip, "key", moving ? Modern.Amber : Modern.Grey ) ) return;
-        if( Playback.LocalFrame( Node( 0 ) ) is not { } frame ) { selection.Say( "把时间移到粒子出现的时候再加关键帧¦Move the time to when the particle is there first" ); return; }
-        var added = false;
-        Edit( () => added = new EffectBatch( selection.File, [] ).AddKeys( field.Same.SelectMany( f => ( f.Kind == Kind.Colour ? CurvesOf( f ) : ValuesOf( f ) ).Where( Keyed ).Select( c => (Node( 0 ), f.Items[0] is AvfxCurveData ? c : f.Items[0], c, RestOf( f, c )) ) ).ToList(), frame ), batch: true );
+        if( Playback.LocalFrame( Node( 0 ) ) is not { } frame ) { Toasts.Show( "把时间移到它出现的时候，再加关键帧¦Move the time to when it is there first" ); return; }
+        // Those with values; what is not in the file yet starts with the value shown
+        AvfxCurveData[] Wanted( Field f ) => ( field.Kind == Kind.Colour ? CurvesOf( f ) : ValuesOf( f ) ) is var all && all.Any( Keyed ) ? [.. all.Where( Keyed )] : all;
+        Edit( () => new EffectBatch( selection.File, [] ).AddKeys( field.Same.SelectMany( f => Wanted( f ).Select( c => (Node( 0 ), f.Items[0] is AvfxCurveData ? c : f.Items[0], c, RestOf( f, c )) ) ).ToList(), frame ), batch: true );
+        foreach( var curve in field.Same.SelectMany( Wanted ) ) Keying.Add( curve );
         selection.Say( $"“{field.Name}”在第 {frame} 帧有关键帧了，在时间轴里可以拖动¦{field.English} has a key at frame {frame}; drag it in the timeline" );
         ToTimeline( field );
+    }
+
+    /// <summary>The curves whose stopwatch was used: a change of theirs makes a key at the frame shown.</summary>
+    private readonly HashSet<AvfxCurveData> Keying = new( ReferenceEqualityComparer.Instance );
+
+    /// <summary>The frame a change is for: one with a key, or any while the property is being keyed. Null for the whole curve.</summary>
+    private int? KeyFrame( AvfxNode node, AvfxCurveData curve ) {
+        if( !Keyed( curve ) || Playback.Host?.Playing == true || Playback.LocalFrame( node ) is not { } frame ) return null;
+        return Keying.Contains( curve ) || curve.Keys.Count > 1 && curve.Keys.Any( k => ( int )k.Time.Value == frame ) ? frame : null;
     }
 
     private void ToTimeline( Field field ) {
@@ -997,25 +1065,32 @@ internal sealed unsafe class InspectorWindow( EffectSelection selection ) {
     private void Models( Field field, float width ) {
         static AvfxNodeSelect Select( AvfxParticle p ) => p.GetData() switch { AvfxParticleDataModel m => m.ModelSelect, AvfxParticleDataLightModel m => m.ModelSelect, _ => null };
         var groups = selection.File.Main.Models;
+        var fresh = false;
+        // Made inside the change that chooses it, so it is one step to undo
+        AvfxModel Chosen( AvfxModel next ) { if( !fresh ) return next; selection.File.Import( selection.File.ModelView.GetDefaultPath() ); return groups[^1]; }
         bool Combo( string id, AvfxModel now, out AvfxModel next ) {
             next = now;
             var hit = false;
             ImGui.SetNextItemWidth( MathF.Min( width - ImGui.GetFrameHeight() - 6 * S, 260 * S ) );
             if( !ImGui.BeginCombo( id, now == null ? Gui.T( "没有选模型¦No model" ) : EffectSelection.NameOf( now ) ) ) return false;
             if( ImGui.Selectable( Gui.T( "不用¦None" ), now == null ) ) { next = null; hit = now != null; }
+            if( ImGui.Selectable( Gui.T( "＋ 新建空模型，再导入 .glb¦+ A new empty model, to import a .glb into" ) ) ) { fresh = true; hit = true; }
             foreach( var model in groups ) if( ImGui.Selectable( $"{EffectSelection.NameOf( model )}   {model.Indexes.Indexes.Count} {Gui.T( "面¦tris" )}##{model.GetIdx()}", model == now ) && model != now ) { next = model; hit = true; }
             ImGui.EndCombo();
             return hit;
         }
         var select = Select( Particles[0] );
         if( select is AvfxNodeSelect<AvfxModel> one ) {
-            if( Combo( "##m", one.Selected, out var next ) ) Edit( () => { foreach( var p in Particles ) if( Select( p ) is AvfxNodeSelect<AvfxModel> s ) { Assign( s.Literal ); CommandManager.Add( new AvfxNodeSelectCommand<AvfxModel>( s, next ) ); } } );
+            if( Combo( "##m", one.Selected, out var next ) ) { Edit( () => { next = Chosen( next ); foreach( var p in Particles ) if( Select( p ) is AvfxNodeSelect<AvfxModel> s ) { Assign( s.Literal ); CommandManager.Add( new AvfxNodeSelectCommand<AvfxModel>( s, next ) ); } } ); if( fresh ) { Jump( next ); return; } }
         }
         else if( select is AvfxNodeSelectList<AvfxModel> many ) {
             ImGui.BeginGroup();
             for( var i = 0; i < many.Selected.Count; i++ ) {
                 var index = i;
-                if( Combo( $"##m{i}", many.Selected[i], out var next ) ) Edit( () => { foreach( var p in Particles ) if( Select( p ) is AvfxNodeSelectList<AvfxModel> s && index < s.Selected.Count ) CommandManager.Add( new AvfxNodeSelectListCommand<AvfxModel>( s, next, index ) ); } );
+                if( Combo( $"##m{i}", many.Selected[i], out var next ) ) {
+                    Edit( () => { next = Chosen( next ); foreach( var p in Particles ) if( Select( p ) is AvfxNodeSelectList<AvfxModel> s && index < s.Selected.Count ) CommandManager.Add( new AvfxNodeSelectListCommand<AvfxModel>( s, next, index ) ); } );
+                    if( fresh ) { ImGui.EndGroup(); Jump( next ); return; }
+                }
                 if( many.Selected.Count > 1 && Particles.Count == 1 ) {
                     ImGui.SameLine( 0, 4 * S );
                     if( Modern.Icon( FontAwesomeIcon.Times, "去掉这一个¦Remove this one", $"gone{i}", Modern.Grey ) ) { Edit( () => CommandManager.Add( new AvfxNodeSelectListRemoveCommand<AvfxModel>( many, index ) ) ); break; }

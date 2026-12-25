@@ -1,11 +1,11 @@
 # Regression check: builds everything, round-trips the bundled game path lists through the parsers,
 # and runs the MCP end-to-end smoke test. Needs the game install (auto-detected from XIVLauncher/XIVLauncherCN).
 # Everything runs by default. -Only runs the named parts, so that they can run side by side after one build (-NoBuild):
-# common_vfx common_tmb common_shpk common_uld circle pose solo uv dye sound copy flat update ring template fields pack swap local shader testpack model bones mcp
+# common_vfx common_tmb common_shpk common_uld circle pose solo uv dye sound copy flat update ring template fields edit pack swap local shader testpack model bones mcp
 param([string[]]$Only = @(), [switch]$NoBuild)
 $ErrorActionPreference = 'Stop'
 $Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
-$parts = 'common_vfx', 'common_tmb', 'common_shpk', 'common_uld', 'circle', 'pose', 'solo', 'uv', 'dye', 'sound', 'copy', 'flat', 'update', 'ring', 'template', 'fields', 'pack', 'swap', 'local', 'shader', 'testpack', 'model', 'bones', 'mcp'
+$parts = 'common_vfx', 'common_tmb', 'common_shpk', 'common_uld', 'circle', 'pose', 'solo', 'uv', 'dye', 'sound', 'copy', 'flat', 'update', 'ring', 'template', 'fields', 'edit', 'files', 'pack', 'swap', 'local', 'shader', 'testpack', 'model', 'bones', 'mcp'
 foreach ($name in $Only) { if ($parts -notcontains $name) { throw "no such part: $name" } }
 function Test-Part([string]$name) { $Only.Count -eq 0 -or $Only -contains $name }
 $root = Split-Path $PSScriptRoot -Parent
@@ -129,8 +129,26 @@ if (Test-Part 'template') {
 }
 if (Test-Part 'fields') {
     Write-Host '== particle properties'
-    & $vfx fields-check --list "$bin\Files\common_vfx" | Select-Object -Last 5
-    if ($LASTEXITCODE -ne 0) { throw 'fields-check failed' }
+    # Four at once, each with every fourth effect of the list
+    $slices = 0..3 | ForEach-Object {
+        $slice = $_; $list = Join-Path ([IO.Path]::GetTempPath()) "vfx-fields-$PID-$slice.txt"; $n = 0
+        Get-Content "$bin\Files\common_vfx" | Where-Object { ($script:n++ % 4) -eq $slice } | Set-Content $list -Encoding ascii
+        $run = Start-Process $vfx "fields-check --list `"$list`"" -NoNewWindow -PassThru -RedirectStandardOutput "$list.log"
+        $null = $run.Handle # or its exit code is lost
+        [pscustomobject]@{ Run = $run; List = $list }
+    }
+    $slices | ForEach-Object { $_.Run.WaitForExit(); Get-Content "$($_.List).log" -Tail 5; Remove-Item $_.List, "$($_.List).log" }
+    if ($slices | Where-Object { $_.Run.ExitCode -ne 0 }) { throw 'fields-check failed' }
+}
+if (Test-Part 'edit') {
+    Write-Host '== making effects by hand'
+    & $vfx edit-check "$bin\Files\common_vfx"
+    if ($LASTEXITCODE -ne 0) { throw 'edit-check failed' }
+}
+if (Test-Part 'files') {
+    Write-Host '== files that cannot be saved or read'
+    & $vfx files-check
+    if ($LASTEXITCODE -ne 0) { throw 'files-check failed' }
 }
 if (Test-Part 'pack') {
     Write-Host '== mod packing'

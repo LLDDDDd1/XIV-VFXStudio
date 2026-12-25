@@ -196,8 +196,9 @@ namespace VfxEditor.TmbFormat {
         // ===============
 
         public static TmbFile FromPapEmbedded( string path, CommandManager manager ) {
-            if( !File.Exists( path ) ) return null;
-            using BinaryReader br = new( File.Open( path, FileMode.Open ) );
+            using BinaryReader br = new( new MemoryStream( File.ReadAllBytes( path ) ) ); // standalone: also one that is read-only
+            if( br.BaseStream.Length < 12 || br.ReadInt32() != 0x424C4D54 ) throw new InvalidDataException( Standalone.Gui.T( "这不是 .tmb 时间轴文件¦This is not a .tmb timeline" ) );
+            br.BaseStream.Position = 0;
             return new TmbFile( br, manager, true );
         }
 

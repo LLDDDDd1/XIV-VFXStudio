@@ -140,6 +140,9 @@ namespace VfxEditor.Standalone.Core {
             return Wire.Success( new JsonObject { ["written"] = path, ["documents"] = Documents.Values.Count( d => !d.Private ), ["bytes"] = data.Length } );
         } );
 
+        /// <summary>After the user's own save (not the automatic copies): nothing open is waiting for one any more.</summary>
+        public void MarkSaved() { foreach( var doc in Documents.Values.Where( d => !d.Private ) ) doc.File.Kept(); }
+
         /// <summary>Closes what is open and carries on with a project.</summary>
         public JsonObject OpenProject( string path ) => Run( () => {
             if( !File.Exists( path ) ) throw new FileNotFoundException( $"找不到工程 / no such project: {path}" );

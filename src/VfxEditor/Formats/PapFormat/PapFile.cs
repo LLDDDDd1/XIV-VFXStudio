@@ -162,7 +162,7 @@ namespace VfxEditor.PapFormat {
             Variant.Draw();
 
             if( ImGui.Button( UiText.Label( $"Export Havok" ) ) ) {
-                FileBrowserManager.SaveFileDialog( "Select a Save Location", ".hkx", "", "hkx", ( ok, res ) => {
+                FileBrowserManager.SaveFileDialog( "Select a Save Location", ".hkx", "animation", "hkx", ( ok, res ) => {
                     if( ok ) File.WriteAllBytes( res, Havok ); // standalone
                 } );
             }

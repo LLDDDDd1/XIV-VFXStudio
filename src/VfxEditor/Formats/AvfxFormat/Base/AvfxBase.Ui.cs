@@ -66,6 +66,11 @@ namespace VfxEditor.AvfxFormat {
         /// <summary>standalone: draws a field and, in the Chinese interface, gives its original English name on hover (what guides and the game files call it).</summary>
         private static void DrawNamed<T>( T item ) where T : IUiItem {
             item.Draw();
+            if( item is AvfxBool { Value: null } unset && Standalone.Gui.Modern && unset.IsAssigned() && ImGui.IsItemHovered() && !ImGui.IsAnyItemActive() ) {
+                // Added to what the box itself says
+                if( Standalone.Editor.EffectFields.UsualTip( unset ) is { } usual ) Standalone.Gui.SetTooltip( usual );
+                return;
+            }
             if( !Standalone.Gui.Modern || Standalone.Gui.Language != Standalone.Language.Chinese || Standalone.Gui.Original ) return;
             if( item is not AvfxBase field || field.DisplayName is not { Length: > 0 } name || name.StartsWith( "##" ) ) return;
             var english = name.Split( "##" )[0];

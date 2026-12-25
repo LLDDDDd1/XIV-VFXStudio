@@ -41,7 +41,7 @@ namespace VfxEditor.PapFormat {
                 container->Animations = HavokData.CreateArray( Motion.File.Handles, ( uint )container->Animations.Flags, anims, sizeof( nint ) );
                 container->Bindings = HavokData.CreateArray( Motion.File.Handles, ( uint )container->Bindings.Flags, bindings, sizeof( nint ) );
             } ) );
-            Dalamud.OkNotification( "Havok data replaced" );
+            Dalamud.OkNotification( "动作已替换¦Animation replaced" );
         }
     }
 }

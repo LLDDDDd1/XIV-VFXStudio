@@ -223,7 +223,7 @@ internal sealed class LayerView( EffectSelection selection ) {
     private void AddCurveItem( List<Row> rows, AvfxNode node, CurveGraph.Section section, AvfxCurveBase item, AvfxTimelineItem owner, float start, int depth ) {
         // Single-axis curve (AvfxCurve1Axis / AvfxCurveData)
         if( item is AvfxCurveData single ) {
-            AddLeafCurve( rows, node, single, UiText.Text( single.Name ), owner, start, depth, item );
+            AddLeafCurve( rows, node, single, EffectNames.Of( single, single.Name ), owner, start, depth, item );
             return;
         }
 
@@ -234,7 +234,7 @@ internal sealed class LayerView( EffectSelection selection ) {
         // Composite curves: AvfxCurveColor, AvfxCurve3Axis, AvfxCurve2Axis (#22)
         var itemKey = KeyOf( node, $"item:{section.Title}/{item.Name}" );
         if( OnlyAnimated ) Open.Add( itemKey );
-        rows.Add( new( depth, UiText.Text( item.Name ), node, owner, start, Opens: itemKey, Heading: true, Summary: GroupSummary( itemLit ), TargetItem: item ) );
+        rows.Add( new( depth, EffectNames.Of( item, item.Name ), node, owner, start, Opens: itemKey, Heading: true, Summary: GroupSummary( itemLit ), TargetItem: item ) );
         if( !Open.Contains( itemKey ) ) return;
 
         if( item is AvfxCurveColor col ) {
@@ -256,7 +256,7 @@ internal sealed class LayerView( EffectSelection selection ) {
         }
         else {
             foreach( var child in EffectBatch.Children( item ).OfType<AvfxCurveData>() ) {
-                AddLeafCurve( rows, node, child, UiText.Text( child.Name ), owner, start, depth + 1, item );
+                AddLeafCurve( rows, node, child, EffectNames.Of( child, child.Name ), owner, start, depth + 1, item );
             }
         }
     }
@@ -686,6 +686,7 @@ internal sealed class LayerView( EffectSelection selection ) {
         }
         DrawColourPicker( file );
         UpdateBox( rowsDraw );
+        ImGui.SetNextWindowSizeConstraints( new Vector2( 340, 0 ) * ImGuiHelpers.GlobalScale, new Vector2( 600, 700 ) * ImGuiHelpers.GlobalScale );
         if( ImGui.BeginPopup( "##curveoptions" ) ) {
             if( OptionsFor != null ) Stopwatches.Options( OptionsFor );
             ImGui.EndPopup();

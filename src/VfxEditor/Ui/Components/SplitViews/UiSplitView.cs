@@ -17,6 +17,7 @@ namespace VfxEditor.Ui.Components.SplitViews {
 
         protected override bool DrawLeftItem( T item, int idx ) {
             using( var _ = ImRaii.PushId( idx ) ) {
+                using var one = item is AvfxFormat.AvfxBase part ? Standalone.EffectNames.For( part, GetText( item, idx ) ) : default; // standalone
                 if( ImGui.Selectable( UiText.Label( GetText( item, idx ) ), item == Selected ) ) { Selected = item; Standalone.Reveal.Clicked( item ); } // standalone
             }
 

@@ -22,6 +22,9 @@ namespace VfxEditor.FileManager {
             Unsaved = false;
         }
 
+        /// <summary>standalone: what is open now is in a project on disk.</summary>
+        public void Kept() => Unsaved = false;
+
         public virtual List<string>? GetPapIds() => null;
 
         public virtual List<short>? GetPapTypes() => null;

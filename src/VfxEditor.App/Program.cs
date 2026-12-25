@@ -215,6 +215,7 @@ internal static unsafe class Program {
         InputScript.Drop = OpenDropped;
         var script = GetArg( args, "--input" ) is { } input ? new InputScript( input ) : null;
         Scripted = script != null;
+        if( script == null ) VfxEditor.FileBrowser.FileBrowserManager.SaveWindow = ( extension, name ) => NativeDialogs.SaveFile( Hwnd, $".{extension} 文件¦.{extension} files", extension, name );
         NodeClipboard.Private = Scripted;
         Ui.WatchMods();
         if( capturePath == null || Projects.Testing != null ) Ui.Projects.StartKeeping();

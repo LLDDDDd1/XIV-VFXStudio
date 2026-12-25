@@ -72,6 +72,9 @@ internal sealed class SelectionMenu( EffectSelection selection ) {
         if( Gui.MenuItem( NodeClipboard.Current is { } clip ? $"粘贴（{clip.Summary().Split( '¦' )[0]}）¦Paste ({clip.Summary().Split( '¦' )[1]})" : "粘贴¦Paste", "Ctrl+V", false, NodeClipboard.Current != null ) ) NodeClipboard.Paste( selection );
         if( selection.Other?.Invoke() is { File: { } beside } other && Gui.MenuItem( $"复制到 {NodeClipboard.NameOf( beside )}¦Copy into {NodeClipboard.NameOf( beside )}", "", false, any ) ) NodeClipboard.Send( selection, other );
         if( Gui.MenuItem( "原地复制一份¦Duplicate", "Shift+D", false, any ) ) selection.Duplicate();
+        if( selection.Nodes.Any( n => n is AvfxEmitter ) && Gui.MenuItem( "连粒子一起复制一份¦Duplicate with its particles", "Ctrl+Shift+D" ) ) selection.Duplicate( deep: true );
+        if( Gui.MenuItem( "改成常驻¦Make it lasting", "", false, selection.Nodes.Any( n => n is AvfxParticle or AvfxEmitter or AvfxTimeline or AvfxBinder ) ) ) selection.MakeLasting();
+        if( Gui.Modern && ImGui.IsItemHovered() ) Gui.SetTooltip( "一直显示，跟着角色移动和转身。放出它的发射器、时间轴里的条目和绑定点一起改¦Always shown, moving and turning with the character. The emitter, timeline entries and bind point it depends on change too" );
         if( Gui.MenuItem( "删除¦Delete", "X", false, any ) ) selection.Delete();
         ImGui.Separator();
         if( Gui.MenuItem( "隐藏 / 显示¦Hide or show", "H", false, any ) ) selection.ToggleShown();

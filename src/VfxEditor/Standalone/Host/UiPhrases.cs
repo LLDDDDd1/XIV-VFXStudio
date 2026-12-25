@@ -30,7 +30,7 @@ namespace VfxEditor.Standalone {
         }
 
         /// <summary>The kind after a node's name, "Particle 3 (Quad)".</summary>
-        public static string Kind( string name ) => ( All.GetValueOrDefault( "ParticleType." + name ) ?? All.GetValueOrDefault( "EmitterType." + name ) ) is { } kind ? " " + kind : null;
+        public static string Kind( string name ) => ( Enum.TryParse<AvfxFormat.Enums.ParticleType>( name, out var particle ) ? Option( particle ) : Enum.TryParse<AvfxFormat.Enums.EmitterType>( name, out var emitter ) ? Option( emitter ) : Enum.TryParse<AvfxFormat.Enums.EffectorType>( name, out var effector ) ? Option( effector ) : Enum.TryParse<AvfxFormat.Enums.BinderType>( name, out var binder ) ? Option( binder ) : null ) is { } kind ? " " + kind : null;
 
         private const string Catalog = """
             (null)=（无）
@@ -216,6 +216,13 @@ namespace VfxEditor.Standalone {
             Timeline=时间轴
             Select an item...=选择一项…
             Select a File=选择文件
+            Drives=磁盘
+            Quick Access=快速访问
+            Pinned=已固定
+            Desktop=桌面
+            Downloads=下载
+            Pictures=图片
+            Videos=视频
             Select a Save Location=选择保存位置
             Select=选择
             Show Bone Names=显示骨骼名称
@@ -311,6 +318,7 @@ namespace VfxEditor.Standalone {
             Create Life=生成寿命
             Create Probability=生成概率
             Create Time=生成时机
+            Input Number=输入编号
             Create Area=生成范围
             Create Line Type=线条生成方式
             Create New After Death=消失后重新生成

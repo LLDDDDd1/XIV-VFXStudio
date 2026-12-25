@@ -118,7 +118,7 @@ internal sealed class CurveGraph( EffectSelection selection ) {
             case AvfxBinder b:
                 Add( "数据¦Data", "数据¦Data", CurvesIn( Data( b.GetData() ) ) );
                 foreach( var prop in new[] { b.PropStart, b.Prop1, b.Prop2, b.PropGoal } )
-                    if( prop.IsAssigned() ) Add( $"{UiText.Text( prop.Name )}¦{prop.Name}", UiText.Text( prop.Name ), CurvesIn( prop ), category: "属性¦Properties" );
+                    if( prop.IsAssigned() ) Add( $"{EffectNames.Of( prop, prop.Name )}¦{prop.Name}", EffectNames.Of( prop, prop.Name ), CurvesIn( prop ), category: "属性¦Properties" );
                 break;
         }
         return list;
@@ -149,8 +149,8 @@ internal sealed class CurveGraph( EffectSelection selection ) {
             }
         }
         foreach( var item in section.Items ) {
-            if( item is AvfxCurveData data ) Add( UiText.Text( data.Name ), data, null );
-            else foreach( var part in EffectBatch.Children( item ).OfType<AvfxCurveData>() ) Add( $"{UiText.Text( item.Name )} {UiText.Text( part.Name )}", part, item );
+            if( item is AvfxCurveData data ) Add( EffectNames.Of( data, data.Name ), data, null );
+            else foreach( var part in EffectBatch.Children( item ).OfType<AvfxCurveData>() ) Add( $"{EffectNames.Of( item, item.Name )} {EffectNames.Of( part, part.Name )}", part, item );
         }
         colour = next;
         return list;

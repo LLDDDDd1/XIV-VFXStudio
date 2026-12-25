@@ -56,15 +56,17 @@ namespace VfxEditor.Formats.TextureFormat.Textures {
         }
 
         public void ImportFile( string importPath ) {
-            Preview = null;
-
+            // standalone: read whole before it takes the place of what is there; one that cannot be read is the caller's to tell
+            var was = Preview;
+            var place = WriteLocation;
+            WriteLocation = place + ".new" + Path.GetExtension( place );
             try {
                 var importFileExtension = Path.GetExtension( importPath ).ToLower();
 
                 if( importFileExtension == ".dds" ) {
-                    using var container = DDSFile.Read( importPath );
+                    using var container = DDSFile.Read( importPath ) ?? throw new InvalidDataException( Standalone.Gui.T( "这不是能读出的 .dds 贴图¦This is not a .dds that can be read" ) );
                     var format = TextureDataFile.DXGItoTextureFormat( container.Format );
-                    if( format == TextureFormat.Null ) return;
+                    if( format == TextureFormat.Null ) throw new InvalidDataException( Standalone.Gui.T( $"不支持这种 .dds：{container.Format}¦Unsupported kind of .dds: {container.Format}" ) );
 
                     using var writer = new BinaryWriter( File.Open( WriteLocation, FileMode.Create ) );
                     DdsToAtex( format, container, File.ReadAllBytes( importPath ), writer );
@@ -75,13 +77,13 @@ namespace VfxEditor.Formats.TextureFormat.Textures {
                 else if( importFileExtension == ".png" ) {
                     var pngFormat = Plugin.Configuration.PngFormat;
 
-                    using var surface = Surface.LoadFromFile( importPath );
+                    using var surface = Surface.LoadFromFile( importPath ) ?? throw new InvalidDataException( Standalone.Gui.T( "这不是能读出的 .png 图片¦This is not a .png that can be read" ) );
                     surface.FlipVertically();
 
                     using var compressor = new Compressor();
                     var compFormat = TextureDataFile.TextureToCompressionFormat( pngFormat );
                     // use ETC1 to signify "NULL" because I'm not going to be using it
-                    if( compFormat == CompressionFormat.ETC1 ) return;
+                    if( compFormat == CompressionFormat.ETC1 ) throw new InvalidDataException( $"{pngFormat}" );
 
                     // Ui elements are required to only have 1 mip level
                     var maxMips = ( ushort )( GamePath.StartsWith( "ui/" ) ? 1 : Plugin.Configuration.PngMips );
@@ -92,8 +94,7 @@ namespace VfxEditor.Formats.TextureFormat.Textures {
                     compressor.Process( out var container );
 
                     if( container == null ) {
-                        Dalamud.Error( $"Error compressing png to {compFormat}" );
-                        return;
+                        throw new InvalidDataException( $"Error compressing png to {compFormat}" );
                     }
 
                     using var ms = new MemoryStream();
@@ -119,11 +120,17 @@ namespace VfxEditor.Formats.TextureFormat.Textures {
                     throw new Exception( $"Invalid extension {importFileExtension}" );
                 }
 
-                Preview = new TexturePreview( TextureDataFile.LoadFromLocal( WriteLocation ), false, GamePath );
+                var data = TextureDataFile.LoadFromLocal( WriteLocation );
+                if( !data.ValidFormat ) throw new InvalidDataException( Standalone.Gui.T( "这不是能用的贴图¦This is not a usable texture" ) );
+                Preview = new TexturePreview( data, false, GamePath );
+                File.Move( WriteLocation, place, true );
             }
-            catch( Exception e ) {
-                Dalamud.Error( e, $"Error importing {importPath} into {GamePath}" );
+            catch {
+                Preview = was;
+                File.Delete( WriteLocation );
+                throw;
             }
+            finally { WriteLocation = place; }
         }
 
         public WorkspaceMetaTex WorkspaceExport( string rootPath, int idx ) {
@@ -279,9 +286,11 @@ namespace VfxEditor.Formats.TextureFormat.Textures {
         }
 
         protected override void OnReplace( string importPath ) { // since already replaced, need to refresh it
+            var was = WriteLocation;
             WriteLocation = Plugin.TextureManager.GetNewWriteLocation( GamePath );
+            try { ImportFile( importPath ); }
+            catch { WriteLocation = was; throw; } // standalone: what was there stays
             Plugin.AddCustomBackupLocation( GamePath, WriteLocation );
-            ImportFile( importPath );
         }
 
         // ===========================

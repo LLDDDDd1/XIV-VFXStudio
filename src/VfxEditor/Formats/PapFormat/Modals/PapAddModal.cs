@@ -65,7 +65,7 @@ namespace VfxEditor.PapFormat {
             };
             Command.AddAndExecute( new CompoundCommand( commands ) );
 
-            Dalamud.OkNotification( "Havok data added" );
+            Dalamud.OkNotification( "动作已加入¦Animation added" );
         }
     }
 }

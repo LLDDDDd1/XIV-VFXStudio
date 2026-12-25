@@ -10,6 +10,8 @@ namespace VfxEditor.Standalone.Preview {
     public static class PhysicsStage {
         private static readonly Regex FileName = new( @"phy_([cdmw]\d{4})([a-z])(\d{4})\.phyb$", RegexOptions.IgnoreCase );
 
+        private static readonly Regex Worn = new( @"(?:phy|skl)_([cdmw]\d{4})([a-z])(\d{4})\.(?:phyb|sklb)$", RegexOptions.IgnoreCase );
+
         public static bool Knows( string path ) => FileName.IsMatch( path ?? "" );
 
         /// <summary>What to try physics with: a label, the animation file and the clip's name in it.</summary>
@@ -37,11 +39,13 @@ namespace VfxEditor.Standalone.Preview {
             return found;
         }
 
-        /// <summary>Has the preview character wear what a physics file moves. The user's own character is kept for later.</summary>
+        /// <summary>Has the preview character wear what a physics file moves, or a skeleton of its own is for. The user's own character is kept for later.</summary>
         public static void Dress( string path ) {
-            if( FileName.Match( path ?? "" ) is not { Success: true } m || !Creature.IsHuman( m.Groups[1].Value.ToLowerInvariant() ) ) return;
+            if( Worn.Match( path ?? "" ) is not { Success: true } m || !Creature.IsHuman( m.Groups[1].Value.ToLowerInvariant() ) ) return;
             string race = m.Groups[1].Value.ToLowerInvariant(), kind = m.Groups[2].Value.ToLowerInvariant();
-            if( PreviewScene.ActorSkeleton?.Source.Contains( $"skl_{race}{kind}{m.Groups[3].Value}.sklb" ) == true && CharacterSetup.Current.Race == race ) return; // already does
+            var bones = $"skl_{race}{kind}{m.Groups[3].Value}.sklb";
+            if( PreviewScene.ActorSkeleton?.Source.Contains( bones ) == true && CharacterSetup.Current.Race == race
+                && !CharacterSetup.Opened().Any( s => s.Source.EndsWith( bones, System.StringComparison.OrdinalIgnoreCase ) ) ) return; // already does, and not only because the skeleton is open in the editor
             var own = CharacterSetup.Current;
             var shown = own.Race == race ? JsonConvert.DeserializeObject<CharacterSetup>( JsonConvert.SerializeObject( own ) ) : new CharacterSetup { Race = race, Preset = "" };
             if( PartFor( race, kind, int.Parse( m.Groups[3].Value ) ) is var (slot, model) && model != null ) shown.Parts[slot] = new CharacterSetup.PartSource { Path = model };

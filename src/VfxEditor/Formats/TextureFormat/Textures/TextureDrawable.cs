@@ -161,7 +161,7 @@ namespace VfxEditor.Formats.TextureFormat.Textures {
                     OnReplace( res );
                 }
                 catch( Exception e ) {
-                    Dalamud.Error( e, "Could not import data" );
+                    Standalone.Notices.NotRead( e, res );
                 }
             } );
         }

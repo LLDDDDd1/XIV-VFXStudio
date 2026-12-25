@@ -15,7 +15,7 @@ internal static class ShortcutWindow {
             ("1  3  7（Ctrl 为反面）", "正面 / 侧面 / 顶部¦Front, side, top"), (".", "对准选中¦Look at selection"), ("Home", "重置视角¦Reset view"),
             ("空格", "播放 / 暂停¦Play, pause"), ("← →", "前后一帧¦One frame"), ("Shift+← →", "开头 / 结尾¦Start, end")]),
         ("预览、大纲和节点图¦Preview, outliner, graph", [
-            ("A / Alt+A / Ctrl+I", "全选 / 取消 / 反选¦All, none, invert"), ("Ctrl+C / X / V", "复制 / 剪切 / 粘贴，连同贴图和模型，可贴到别的特效或别的窗口¦Copy, cut, paste with textures and models, also into other effects and windows"), ("Shift+D", "原地复制一份（预览里接着移动）¦Duplicate"), ("X 或 Delete", "删除¦Delete"),
+            ("A / Alt+A / Ctrl+I", "全选 / 取消 / 反选¦All, none, invert"), ("Ctrl+C / X / V", "复制 / 剪切 / 粘贴，连同贴图和模型，可贴到别的特效或别的窗口¦Copy, cut, paste with textures and models, also into other effects and windows"), ("Shift+D", "原地复制一份，发射器的粒子共用（预览里接着移动）¦Duplicate; emitters share their particles"), ("Ctrl+Shift+D", "连粒子一起复制¦Duplicate with its particles"), ("X 或 Delete", "删除¦Delete"),
             ("H / Shift+H / Alt+H", "隐藏 / 只留选中 / 全部显示¦Hide, isolate, show all"), ("Ctrl+Z / Ctrl+Shift+Z", "撤销 / 重做¦Undo, redo"), ("右键点击", "选择菜单¦Selection menu"), ("N", "打开或关闭大纲¦Toggle outliner"), ("F2（大纲）", "重命名¦Rename"), ("拖动选中的（大纲）", "换上级（Ctrl 保留原来的）¦New parent (Ctrl keeps the old)")]),
         ("节点图（预览里按 Tab 打开）¦Node graph (Tab in the preview)", [
             ("从右侧圆点拖到节点", "连接；拖到空白处可直接新建¦Connect, or add where dropped"), ("右键", "菜单：添加、连接、断开¦Menu: add, connect, cut"), ("Ctrl+右键拖动", "剪断连线¦Cut links"), ("Shift+A", "添加节点¦Add"), ("F", "连接选中的两个¦Join two"),

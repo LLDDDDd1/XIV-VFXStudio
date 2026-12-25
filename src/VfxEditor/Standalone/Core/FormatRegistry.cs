@@ -67,6 +67,26 @@ namespace VfxEditor.Standalone.Core {
             return Formats.FirstOrDefault( x => x.Extension == ext );
         }
 
+        /// <summary>What files of a kind begin with, as the game has them.</summary>
+        private static readonly Dictionary<string, string> Beginnings = new() {
+            ["avfx"] = "XFVA", ["tmb"] = "TMLB", ["eid"] = "die\0", ["scd"] = "SEDB", ["uld"] = "uldh", ["skp"] = "plks", ["shpk"] = "ShPk", ["shcd"] = "ShCd", ["pap"] = "pap ", ["sklb"] = "blks",
+        };
+
+        /// <summary>
+        /// Refuses a file that does not begin as its kind does: the parsers do not look, and make an empty or a senseless file of it.
+        /// The kinds without letters at the beginning have a version there, or how many entries there are, and then where things are: never nothing at all.
+        /// (A .phyb without physics has version 0.)
+        /// </summary>
+        public static void CheckBeginning( Stream data, string extension ) {
+            var first = new byte[12];
+            var got = data.ReadAtLeast( first, first.Length, false );
+            data.Seek( -got, SeekOrigin.Current );
+            if( got == 0 ) throw new InvalidDataException( "文件是空的¦the file is empty" );
+            var number = BitConverter.ToUInt32( first );
+            if( Beginnings.TryGetValue( extension, out var letters ) ? System.Text.Encoding.Latin1.GetString( first, 0, 4 ) != letters : first.All( b => b == 0 ) || extension == "pbd" && number > 10000 )
+                throw new InvalidDataException( $"内容不是 .{extension}，或文件已损坏¦it is not a .{extension} inside, or it is damaged" );
+        }
+
         /// <summary>Raw bytes of a local file, or of a game file read through Lumina when no local file exists.</summary>
         public static byte[] ReadBytes( string path, out string origin ) {
             if( File.Exists( path ) ) {
@@ -87,6 +107,7 @@ namespace VfxEditor.Standalone.Core {
         public static FileManagerFile Parse( byte[] data, string sourcePath, bool verify ) {
             var format = Get( sourcePath ) ?? throw new NotSupportedException( $"Unsupported file type: {Path.GetExtension( sourcePath )}" );
             using var ms = new MemoryStream( data );
+            CheckBeginning( ms, format.Extension );
             using var reader = new BinaryReader( ms );
             return format.Parse( reader, sourcePath, verify );
         }

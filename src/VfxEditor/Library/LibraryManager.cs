@@ -4,6 +4,7 @@ using Dalamud.Interface.Utility.Raii;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using VfxEditor.Library.Components;
 using VfxEditor.Library.Node;
@@ -152,11 +153,11 @@ namespace VfxEditor.Library {
         }
 
         public void ImportTextures( string localPath ) {
-            var lines = File.ReadAllLines( localPath );
-            foreach( var line in lines ) {
-                var parts = line.Split( ' ', 2 );
-                TextureRoot.AddTexture( parts[1], parts[0] );
-            }
+            // standalone: a path and a name on each line; all of it is read before any is added
+            var lines = File.ReadAllLines( localPath ).Where( l => l.Trim().Length > 0 ).Select( l => l.Trim().Split( ' ', 2 ) ).ToList();
+            if( lines.Count == 0 || lines.Exists( p => !p[0].Contains( '/' ) || !p[0].EndsWith( "tex", StringComparison.OrdinalIgnoreCase ) ) )
+                throw new InvalidDataException( Standalone.Gui.T( "这不是贴图列表：每行应是贴图的游戏路径和名字¦This is not a list of textures: each line has a game path and a name" ) );
+            foreach( var parts in lines ) TextureRoot.AddTexture( parts.Length > 1 ? parts[1] : Path.GetFileNameWithoutExtension( parts[0] ), parts[0] );
             Save();
         }
 

@@ -259,7 +259,7 @@ namespace VfxEditor.TmbFormat {
                     ImportEntry( System.IO.File.ReadAllBytes( res ) );
                 }
                 catch( Exception e ) {
-                    Dalamud.Error( e, "Could not import data" );
+                    Standalone.Notices.NotRead( e, res );
                 }
             } );
         }

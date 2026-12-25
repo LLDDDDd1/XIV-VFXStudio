@@ -93,6 +93,8 @@ namespace VfxEditor.Ui.Export {
             }
             catch( Exception e ) {
                 Dalamud.Error( e, "Could not export to TexTools" );
+                try { Directory.Delete( Path.Combine( Path.GetDirectoryName( saveFile ), "VFXEDITOR_TEXTOOLS_TEMP" ), true ); } catch( Exception ) { } // standalone: nothing half made stays behind
+                throw; // the file window says so
             }
         }
     }

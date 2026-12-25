@@ -171,15 +171,28 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
     // ===== Making and moving nodes =====
 
     /// <summary>A node of each kind made from the editor's default, the same as its "+" in the editor.</summary>
-    private static void New( AvfxFile file, string kind ) {
+    private static bool Offered;
+
+    private void New( AvfxFile file, string kind ) {
+        if( kind == "lasting" ) { selection.Set( [new EffectLinks( file ).CreateLasting()] ); selection.Clicks++; selection.Touch(); return; }
+        var before = EffectBatch.All( file ).ToHashSet();
         file.Import( kind switch {
             "emitter" => file.EmitterView.GetDefaultPath(),
             "particle" => file.ParticleView.GetDefaultPath(),
             "binder" => file.BinderView.GetDefaultPath(),
             "effector" => file.EffectorView.GetDefaultPath(),
             "timeline" => file.TimelineView.GetDefaultPath(),
+            "model" => file.ModelView.GetDefaultPath(),
             _ => file.TextureView.GetDefaultPath(),
         } );
+        if( EffectBatch.All( file ).LastOrDefault( n => !before.Contains( n ) ) is { } made ) {
+            selection.Set( [made] );
+            selection.Clicks++;
+            // Once is enough; it stays in the right-click menu
+            if( Offered || !Gui.Modern || kind is not ("emitter" or "particle" or "binder" or "timeline") ) return;
+            Offered = true;
+            Toasts.Offering( "新建的节点只显示 40 到 60 帧，绑定点绑在目标身上。做装备特效可以改成常驻，以后在右键菜单里也能改¦New nodes last 40 to 60 frames, and bind points are on the target. For gear make them lasting, here or later in the right-click menu", "改成常驻¦Make it lasting", () => { if( selection.File != file || !EffectBatch.All( file ).Contains( made ) ) return; selection.Set( [made] ); selection.MakeLasting(); } );
+        }
     }
 
     private static readonly (string Kind, FontAwesomeIcon Icon, string Label)[] Kinds = [
@@ -188,6 +201,8 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         ("emitter", FontAwesomeIcon.Bullseye, "新建发射器¦New emitter"),
         ("effector", FontAwesomeIcon.Lightbulb, "新建效果器（灯光等）¦New effector (light…)"),
         ("particle", FontAwesomeIcon.Star, "新建粒子¦New particle"),
+        ("model", FontAwesomeIcon.Cube, "新建空模型，再用“替换”导入 .glb¦New empty model, to import a .glb into"),
+        ("lasting", FontAwesomeIcon.Infinity, "新建一套常驻特效：一直显示，跟着角色移动和转身，适合装备¦New lasting set: always shown, moving and turning with the character, for gear"),
     ];
 
     /// <summary>The row of buttons over the tree.</summary>
@@ -209,7 +224,7 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         var any = selection.Nodes.Count > 0;
         Do( FontAwesomeIcon.Copy, "复制，连同用到的贴图和模型；可粘贴到别的特效、别的窗口（Ctrl+C）¦Copy with the textures and models it uses; pastes into other effects and other windows (Ctrl+C)", any, () => NodeClipboard.Copy( selection ) );
         Do( FontAwesomeIcon.Paste, NodeClipboard.Current is { } clip ? $"粘贴 {clip.Summary().Split( '¦' )[0]}，来自 {clip.From}（Ctrl+V）¦Paste {clip.Summary().Split( '¦' )[1]} from {clip.From} (Ctrl+V)" : "粘贴（Ctrl+V）¦Paste (Ctrl+V)", NodeClipboard.Current != null, () => NodeClipboard.Paste( selection ) );
-        Do( FontAwesomeIcon.Clone, "复制一份（Shift+D）¦Duplicate (Shift+D)", any, () => selection.Duplicate() );
+        Do( FontAwesomeIcon.Clone, "复制一份（Shift+D）\n复制发射器时，粒子和原来的共用；连粒子一起复制用 Ctrl+Shift+D¦Duplicate (Shift+D)\nA copied emitter shares its particles with the first; Ctrl+Shift+D copies them too", any, () => selection.Duplicate() );
         Do( FontAwesomeIcon.Trash, "删除（X）¦Delete (X)", any, selection.Delete );
         if( selection.Other?.Invoke() is { File: { } beside } other ) Do( Embedded ? FontAwesomeIcon.ArrowLeft : FontAwesomeIcon.ArrowRight, $"复制到旁边的 {NodeClipboard.NameOf( beside )}（也可以直接拖过去）¦Copy into {NodeClipboard.NameOf( beside )} beside it (or drag it there)", any, () => NodeClipboard.Send( selection, other ) );
         else if( Beside != null ) Do( FontAwesomeIcon.Columns, "并排打开另一个特效，互相拖动复制¦Another effect beside this one, to drag nodes between them", true, Beside );
@@ -471,7 +486,7 @@ internal sealed unsafe class OutlinerWindow( EffectSelection selection ) {
         Gui.TextUnformatted( selection.Nodes.Count == 1 ? "调整选中的节点¦Adjust the selected node" : $"一起调整 {selection.Nodes.Count} 个节点¦Adjust {selection.Nodes.Count} nodes together" );
         var icon = ImGui.CalcTextSize( FontAwesomeIcon.Clone.ToIconString() ).X + ImGui.GetStyle().FramePadding.X * 2;
         ImGui.SameLine( ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X - icon * 2 );
-        if( Modern.Icon( FontAwesomeIcon.Clone, "复制选中的节点¦Duplicate the selection", "copynodes" ) ) selection.Duplicate();
+        if( Modern.Icon( FontAwesomeIcon.Clone, "复制选中的节点（Shift+D）。发射器的粒子是共用的，连粒子一起复制用 Ctrl+Shift+D¦Duplicate the selection (Shift+D). A copied emitter shares its particles; Ctrl+Shift+D copies them too", "copynodes" ) ) selection.Duplicate();
         ImGui.SameLine( 0, 0 );
         if( Modern.Icon( FontAwesomeIcon.TrashAlt, "删除选中的节点¦Delete the selection", "deletenodes" ) ) { selection.Delete(); return; }
 

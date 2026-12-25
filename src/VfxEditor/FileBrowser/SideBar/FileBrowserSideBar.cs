@@ -140,7 +140,7 @@ namespace VfxEditor.FileBrowser.SideBar {
             ImGui.Text( UiText.Text( name ) );
             disabled.Dispose();
 
-            ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
+            ImGui.Dummy( new Vector2( 0, 1 ) );
 
             if( !tree ) return;
             if( items == null ) return;
@@ -153,7 +153,7 @@ namespace VfxEditor.FileBrowser.SideBar {
                 }
             }
 
-            ImGui.SetCursorPosY( ImGui.GetCursorPosY() + 5 );
+            ImGui.Dummy( new Vector2( 0, 1 ) );
         }
 
         private static bool GetPinnedFolders( out List<(string Name, string Path)> folders ) {

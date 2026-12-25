@@ -18,14 +18,18 @@ internal sealed class EffectSelection {
         var text = node.GetText();
         if( !Gui.Chinese || !string.IsNullOrEmpty( node.Renamed ) ) return text;
         var kind = Regex.Match( text, @" \((\w+)\)$" );
-        return global::VfxEditor.Localization.UiText.Text( kind.Success ? text[..kind.Index] : text ) + ( kind.Success ? " " + Kinds.GetValueOrDefault( kind.Groups[1].Value, kind.Groups[1].Value ) : "" );
+        return global::VfxEditor.Localization.UiText.Text( kind.Success ? text[..kind.Index] : text ) + ( kind.Success ? " " + KindOf( node, kind.Groups[1].Value ) : "" );
     }
 
-    private static readonly Dictionary<string, string> Kinds = new() {
-        ["Quad"] = "平面", ["Decal"] = "贴花", ["DecalRing"] = "贴花圆环", ["Powder"] = "火花", ["Windmill"] = "风车", ["Line"] = "线条", ["Laser"] = "激光", ["Polyline"] = "光带", ["Disc"] = "圆盘",
-        ["LightModel"] = "发光模型", ["Model"] = "模型", ["ModelSkin"] = "皮肤", ["Dissolve"] = "溶解", ["Parameter"] = "贴片", ["Polygon"] = "多边形",
-        ["Point"] = "点", ["Cone"] = "圆锥", ["ConeModel"] = "锥面", ["SphereModel"] = "球面", ["CylinderModel"] = "圆柱面",
-    };
+    /// <summary>The kind as the list of types calls it.</summary>
+    private static string KindOf( AvfxNode node, string kind ) =>
+        node switch {
+            AvfxEmitter => Name<AvfxFormat.Enums.EmitterType>( kind ),
+            AvfxBinder => Name<AvfxFormat.Enums.BinderType>( kind ),
+            AvfxEffector => Name<AvfxFormat.Enums.EffectorType>( kind ),
+            _ => Name<AvfxFormat.Enums.ParticleType>( kind ),
+        } ?? kind;
+    private static string? Name<T>( string kind ) where T : struct, Enum => Enum.TryParse<T>( kind, out var value ) ? Gui.Choice( value ) : null;
 
     public static string BlendOf( AvfxParticle particle ) => Gui.Choice( particle.DrawModeType.Value ) ?? $"{particle.DrawModeType.Value}";
 
@@ -220,6 +224,7 @@ internal sealed class EffectSelection {
         else if( Pressed( ImGuiKey.X, ctrl: true ) ) NodeClipboard.Cut( this );
         else if( Pressed( ImGuiKey.X ) || Pressed( ImGuiKey.Delete ) ) Delete();
         else if( Pressed( ImGuiKey.D, shift: true ) ) duplicated = Duplicate();
+        else if( Pressed( ImGuiKey.D, ctrl: true, shift: true ) ) duplicated = Duplicate( deep: true );
         else if( Pressed( ImGuiKey.H ) ) ToggleShown();
         else if( Pressed( ImGuiKey.H, shift: true ) ) Isolate();
         else return false;
@@ -234,6 +239,8 @@ internal sealed class EffectSelection {
         Touch();
     }
 
+    private static IEnumerable<AvfxNode> Made( AvfxEmitter emitter ) => emitter.Particles.Select( i => ( AvfxNode? )i.ParticleSelect.Selected ).Concat( emitter.Emitters.Select( i => ( AvfxNode? )i.EmitterSelect.Selected ) ).OfType<AvfxNode>();
+
     private IEnumerable<AvfxNode> Siblings() => EffectBatch.All( File! ).Where( n => Nodes.Any( s => s.GetType() == n.GetType() ) );
 
     public void Delete() {
@@ -242,11 +249,33 @@ internal sealed class EffectSelection {
         Nodes.Clear();
     }
 
-    public bool Duplicate() {
+    public void MakeLasting() {
+        if( File == null ) return;
+        var changed = new EffectLinks( File ).MakeLasting( Nodes );
+        Touch();
+        if( !changed ) { Say( "已经是常驻的了¦It is lasting already" ); return; }
+        const string text = "已改成常驻：一直显示，跟着角色移动和转身¦Lasting now: always shown, moving and turning with the character";
+        if( Gui.Modern ) Toasts.Edited( text, File.Command ); else Say( text );
+    }
+
+    /// <param name="deep">With copies of the particles (and emitters) that chosen emitters make, instead of sharing them.</param>
+    public bool Duplicate( bool deep = false ) {
+        var chosen = Nodes.ToList();
+        if( deep ) {
+            var more = new List<AvfxNode>( Nodes );
+            for( var i = 0; i < more.Count; i++ ) if( more[i] is AvfxEmitter e ) more.AddRange( Made( e ).Where( n => !more.Contains( n ) ).ToList() );
+            Set( more );
+        }
         var copies = Batch.Duplicate();
-        if( copies.Count == 0 ) return false;
+        if( copies.Count == 0 ) { Set( chosen ); return false; }
+        var sources = Nodes.ToList();
         Set( copies );
-        Say( $"已复制 {copies.Count} 个¦Duplicated {copies.Count}" );
+        var shared = sources.OfType<AvfxEmitter>().SelectMany( Made ).Distinct().Count( n => !sources.Contains( n ) );
+        if( shared == 0 ) Say( $"已复制 {copies.Count} 个¦Duplicated {copies.Count}" );
+        else {
+            var text = $"已复制。新旧发射器共用 {shared} 个粒子（或子发射器），改一个，另一个也变。想各用各的，请撤销后按 Ctrl+Shift+D¦Duplicated. Both emitters share {shared} particles or emitters: a change to one shows in both. For copies of their own, undo and press Ctrl+Shift+D";
+            if( Gui.Modern ) Toasts.Edited( text, File!.Command ); else Say( text );
+        }
         return true;
     }
 }

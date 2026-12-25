@@ -104,7 +104,7 @@ namespace VfxEditor.AvfxFormat {
 
             DrawParameters();
 
-            using( var tab = ImRaii.TabItem( UiText.Label( "Items" ) ) ) {
+            using( var tab = ImRaii.TabItem( Standalone.Gui.Language == Standalone.Language.English ? "Items" : Standalone.Gui.T( "播放的内容¦Items" ) + "###Items" ) ) {
                 if( tab ) ItemSplit.Draw();
             }
 

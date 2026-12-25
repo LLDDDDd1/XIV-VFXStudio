@@ -221,11 +221,14 @@ namespace VfxEditor.ScdFormat {
         public override void Dispose() => Audio.ForEach( x => x.Dispose() );
 
         public async void Import( string path, ScdAudioEntry entry ) {
-            await Task.Run( () => {
-                if( !entry.Data.GetImportActions().TryGetValue( Path.GetExtension( path ).Replace(".", ""), out var importFunc ) ) return;
-                var newEntry = importFunc( path, entry );
-                if( newEntry != null ) Replace( entry, newEntry );
-            } );
+            try { // standalone: a file that cannot be used is said, not the end of the program
+                await Task.Run( () => {
+                    if( !entry.Data.GetImportActions().TryGetValue( Path.GetExtension( path ).Replace( ".", "" ).ToLowerInvariant(), out var importFunc ) )
+                        throw new InvalidDataException( Standalone.Gui.T( $"这里只能用 {string.Join( " / ", entry.Data.GetImportActions().Keys )} 文件¦It has to be one of {string.Join( " / ", entry.Data.GetImportActions().Keys )}" ) );
+                    Replace( entry, importFunc( path, entry ) ?? throw new InvalidDataException( Standalone.Gui.T( "声音转换没有成功¦The sound could not be converted" ) ) );
+                } );
+            }
+            catch( Exception e ) { Standalone.Notices.NotRead( e, path ); }
         }
 
         private static int PopulateOffsetPlaceholders<T>( BinaryWriter writer, List<T> items, bool defaultZero ) {

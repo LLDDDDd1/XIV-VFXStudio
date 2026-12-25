@@ -71,7 +71,7 @@ namespace VfxEditor.Formats.TextureFormat {
                     ReplaceTexture( res, result.Path );
                 }
                 catch( Exception e ) {
-                    Dalamud.Error( e, "Could not import data" );
+                    Standalone.Notices.NotRead( e, res );
                 }
             } );
         }
@@ -193,7 +193,8 @@ namespace VfxEditor.Formats.TextureFormat {
             foreach( var item in items ) {
                 var fullPath = WorkspaceUtils.ResolveWorkspacePath( item.RelativeLocation, Path.Combine( loadLocation, WORKSPACE_KEY ) );
                 var newReplace = new TextureReplace( GetNewWriteLocation( item.ReplacePath ), item );
-                newReplace.ImportFile( fullPath );
+                try { newReplace.ImportFile( fullPath ); }
+                catch( Exception e ) { Dalamud.Error( e, $"Texture of the workspace: {fullPath}" ); continue; } // standalone
                 Textures.Add( newReplace );
             }
 

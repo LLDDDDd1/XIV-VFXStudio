@@ -200,7 +200,7 @@ namespace VfxEditor.Standalone.Editor {
             ImGui.DragInt( Gui.Label( "帧¦Frames" ), ref BlankFrames, 1, 2, 36000 );
             if( Gui.Button( "导出 glTF…¦Export glTF…" ) )
                 FileBrowserManager.SaveFileDialog( "Select a Save Location", ".glb", item.GetName(), "glb", ( ok, path ) => {
-                    if( ok ) Try( () => MotionGltf.Export( path, Race( file ), new PapEdit( file.ToBytes() ).Clips[index] ), "已导出¦Exported" );
+                    if( ok ) MotionGltf.Export( path, Race( file ), new PapEdit( file.ToBytes() ).Clips[index] );
                 } );
             ImGui.SameLine();
             if( Gui.Button( "导入 glTF…¦Import glTF…" ) )

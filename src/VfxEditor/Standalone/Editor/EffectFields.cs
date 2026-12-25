@@ -55,7 +55,7 @@ public static class EffectFields {
     // Usual values and what is common are counted from the 34918 particles in the game's own effects.
     // "Sub/" paths apply to every texture layer (TC1, TC2...); a missing group means the one its parent is in.
     private const string Table = """
-        PrVT|look|c||||粒子画成什么：平面、模型、光带、圆盘等。换类型会换掉“形状”里的参数¦What the particle is drawn as. Another type has other settings under Shape
+        PrVT|look|c||||粒子画成什么：四边形面片、模型、贴花、多段线（光带）等。换类型会换掉“形状”里的参数¦What the particle is drawn as. Another type has other settings under Shape
         RMT|look|c|0|||和背后画面怎么混合：“正常”适合普通贴图，“添加”会发亮，适合火焰和光效¦How it mixes with what is behind it: Blend for ordinary pictures, Add for fire and light
         Col|look|c||||粒子的颜色，和贴图相乘¦The particle's colour, multiplied with its texture
         Col/A|look|c||||0 完全透明，1 不透明¦0 is invisible, 1 is solid
@@ -220,7 +220,7 @@ public static class EffectFields {
         I:bEnb|item|c|||启用¦Enabled|
         I:CrCn|item|c|||数量¦Count|
         I:CrPr|item|c||%|概率¦Chance|100 每次都放出¦100 makes it every time
-        I:CrTm|item|c||帧¦frames|开始时间¦Start|
+        I:CrTm|item|c|||什么时候放出¦When|反复放出时用发射器的“每次数量”和“发射间隔”；只放一次时用这里的“数量”¦Again and again goes by the emitter's count and interval; once goes by the count here
         I:PICd|item|c|||跟随发射器¦Follows the emitter|放出后是否跟着发射器移动¦Whether it goes on moving with the emitter
         I:PICo|item||||颜色跟随¦Takes its colour|
         I:ICbS|item||||跟随缩放¦Follows scale|
@@ -404,7 +404,8 @@ public static class EffectFields {
                 Add( list, Children( data ), "Data/", "shape", "", letter, owner );
             }
             else if( letter.Length > 0 ) rest.Add( item ); // together, as some are one setting
-            else Add( list, [item], "", "more", "" );
+            else if( tag is "NeEd" or "FaEd" ) continue; // one setting with its start
+            else Add( list, tag is "NeSt" or "FaSt" ? [item, Children( p ).First( c => c.GetAvfxName() == ( tag == "NeSt" ? "NeEd" : "FaEd" ) )] : [item], "", "more", "" );
         }
         Add( list, rest, "", "more", "", letter, owner );
         if( p is AvfxMain main ) list.Add( Make( "RvS", "place", "", "Revised Scale (Combined)", Kind.Numbers, [main.RevisedValuesScaleX], NoteOf( "RvS", "place", null, letter ) ) with { Together = [main.RevisedValuesScaleY, main.RevisedValuesScaleZ] } );
@@ -459,6 +460,7 @@ public static class EffectFields {
             if( letter.Length > 0 && item is AvfxInt number ) {
                 if( owner?.Selectors.Find( s => ReferenceEquals( s.Target, item ) ) is { } link ) { One( Kind.Link, [item], number.DisplayName ); list[^1].Link = link; continue; }
                 if( letter == "L:" && tag == "ClNo" ) { One( Kind.Clip, [item], number.DisplayName ); continue; }
+                if( Choices.ContainsKey( tag ) ) { One( Kind.Named, [item], number.DisplayName ); continue; }
                 if( tag == "BPID" ) { One( Kind.Named, [item], number.DisplayName ); continue; }
             }
             switch( item ) {
@@ -468,7 +470,7 @@ public static class EffectFields {
                     foreach( var (part, random) in new[] { (colour.A, colour.RanA), (colour.Bri, colour.RBri), (colour.SclR, colour.RanR), (colour.SclG, colour.RanG), (colour.SclB, colour.RanB), (colour.SclA, null) } ) {
                         var at = $"{path}/{part.GetAvfxName()}";
                         var about = Notes.GetValueOrDefault( at ) ?? new Note( note.Group, false, false, null, "", "", "" );
-                        about = about with { Name = part.GetAvfxName() switch { "A" => "透明度¦Opacity", "Bri" => "亮度¦Brightness", "SclR" => "红色倍率¦Red scale", "SclG" => "绿色倍率¦Green scale", "SclB" => "蓝色倍率¦Blue scale", _ => "透明度倍率¦Opacity scale" } };
+                        about = about with { Name = PartName( part.GetAvfxName() ) };
                         list.Add( Make( at, note.Group, sub, part.Name, Kind.Curve, [colour, part], about, random, 0, prefix ) );
                     }
                     break;
@@ -555,6 +557,44 @@ public static class EffectFields {
 
     private static object DefaultOf( AvfxBase item ) => item.GetType().GetField( "Default" )?.GetValue( item );
 
+    /// <summary>What the page calls the entry with this tag, or null when it has no name of its own here, or parts call it differently.</summary>
+    public static string NameOf( string tag ) => ( Named ??= Notes.Select( n => (Tag: n.Key[( n.Key.LastIndexOfAny( ['/', ':'] ) + 1 )..], n.Value.Name) ).GroupBy( n => n.Tag )
+        // Not those that stand for several entries at once, nor one called two things
+        .Where( g => g.All( n => n.Name.Length > 0 ) && g.Select( n => n.Name ).Distinct().Count() == 1 && !Joined.ContainsKey( g.Key ) ).ToDictionary( g => g.Key, g => g.First().Name.Split( '¦' )[0] ) ).GetValueOrDefault( tag ?? "" );
+    private static Dictionary<string, string> Named;
+
+    /// <summary>Numbers that stand for one of a few things; shown by name only.</summary>
+    public static readonly Dictionary<string, (int Value, string Name)[]> Choices = new() {
+        ["CrTm"] = [(0, "按间隔反复放出¦Again and again, by the interval"), (1, "开始时放出一次¦Once, at the start"), (2, "结束时放出一次¦Once, at the end")],
+    };
+
+    /// <summary>What a colour is made of beside the colour itself.</summary>
+    public static string PartName( string tag ) => tag switch { "A" => "透明度¦Opacity", "Bri" => "亮度¦Brightness", "SclR" => "红色倍率¦Red scale", "SclG" => "绿色倍率¦Green scale", "SclB" => "蓝色倍率¦Blue scale", _ => "透明度倍率¦Opacity scale" };
+
+    /// <summary>What a tick box means that is neither on nor off.</summary>
+    public static string UnsetTip( AvfxBase item ) {
+        var usual = UsualTip( item )?.Split( '¦' );
+        return usual == null ? "还没有设置，游戏会用默认值¦Not set: the game uses its own default" : $"还没有设置，游戏会用默认值\n{usual[0]}¦Not set: the game uses its own default\n{usual[1]}";
+    }
+
+    /// <summary>Whether a switch is mostly on or off in the game's own effects; null when that is not known.</summary>
+    public static string UsualTip( AvfxBase item ) {
+        var usual = Notes.Where( n => n.Key[( n.Key.LastIndexOfAny( ['/', ':'] ) + 1 )..] == item.GetAvfxName() && n.Value.Usual != null ).Select( n => n.Value.Usual ).Distinct().ToList();
+        return usual.Count != 1 ? null : usual[0] != 0 ? "游戏自带的特效里，它通常是开的¦In the game's own effects it is usually on" : "游戏自带的特效里，它通常是关的¦In the game's own effects it is usually off";
+    }
+
+    /// <summary>Gives a plain setting a number, as the kind of value it holds; writes it when the file did not have it.</summary>
+    public static void Set( AvfxBase item, double value ) {
+        // Each on its own: in one "? :" a whole number would become a float
+        var type = item.HeldType;
+        object next;
+        if( type.IsEnum ) next = Enum.ToObject( type, ( int )Math.Round( value ) );
+        else if( type == typeof( bool? ) ) next = value != 0;
+        else if( type == typeof( int ) ) next = ( int )Math.Round( value );
+        else next = ( float )value;
+        if( !Equals( item.Held, next ) || !item.IsAssigned() ) item.Hold( next );
+    }
+
     public static double Number( object held ) => held switch { bool on => on ? 1 : 0, int i => i, float f => f, Enum e => Convert.ToInt32( e ), _ => 0 };
 
     /// <summary>Whether a texture layer does anything: switched on, or with a picture chosen.</summary>
@@ -605,13 +645,27 @@ public static class EffectFields {
             foreach( var at in left ) yield return $"{name}: {at} is not in the list";
 
             // Everything changed in one drag, then undone in one step
-            var plain = fields.Concat( entries ).Where( f => f.Kind is Kind.Numbers or Kind.Switch or Kind.Named or Kind.Rgb && f.Items.All( i => i.HeldType != null ) ).ToList();
+            var plain = fields.Concat( entries ).Where( f => f.Kind is Kind.Numbers or Kind.Switch or Kind.Named or Kind.Rgb or Kind.Clip && f.Items.All( i => i.HeldType != null ) ).ToList();
             var curves = p is AvfxNode ? fields.Where( f => f.Kind == Kind.Curve && f.Items.Length == 1 && ConnectOf( f.Items[0] ) == null ).ToList() : [];
+            var choices = fields.Concat( entries ).Where( f => f.Kind == Kind.Choice && f.Path is not ("PrVT" or "EVT" or "BnVr" or "EfVT") ).ToList(); // another type has other settings
+            var wrong = new List<string>();
             if( plain.Count + curves.Count == 0 ) continue;
             file.Command.Gesture = new();
             for( var round = 0; round < 2; round++ ) file.Command.ExecuteAutomation( () => {
-                foreach( var f in plain ) foreach( var item in f.Items ) item.Hold( item.Held switch { int i => i + 1, float x => x + 1, bool on => !on, _ => ( object )true } );
+                foreach( var f in plain ) for( var i = 0; i < f.Items.Length; i++ ) {
+                    var item = f.Items[i];
+                    var to = item.Held is null ? 1 : item.Held is bool on ? on ? 0 : 1 : Number( item.Held ) + 1;
+                    Set( item, to );
+                    if( Math.Abs( Number( item.Held ) - to ) > 0.01 * Math.Max( 1, Math.Abs( to ) ) ) wrong.Add( $"{f.Path}: {to} became {item.Held}" );
+                }
+                foreach( var f in choices ) foreach( var item in f.Items ) {
+                    var next = Enum.GetValues( item.HeldType ).Cast<object>().FirstOrDefault( v => !Equals( v, item.Held ) );
+                    if( next == null ) continue;
+                    Set( item, Number( next ) );
+                    if( !Equals( item.Held, next ) ) wrong.Add( $"{f.Path}: {next} became {item.Held}" );
+                }
             } );
+            foreach( var at in wrong.Distinct() ) yield return $"{name}: {at}";
             foreach( var f in curves ) new EffectBatch( file, [] ).AddToCurves( [(( AvfxNode )p, f.Items[0], ( AvfxCurveData )f.Items[0], 0)], 1 );
             file.Command.Gesture = null;
             if( file.ToBytes().AsSpan().SequenceEqual( before ) ) yield return $"{name}: the changes were not written";
@@ -620,7 +674,7 @@ public static class EffectFields {
         }
     }
 
-    private static IEnumerable<(object Entry, IReadOnlyList<AvfxBase> Settings)> Entries( AvfxBase part ) => part switch {
+    internal static IEnumerable<(object Entry, IReadOnlyList<AvfxBase> Settings)> Entries( AvfxBase part ) => part switch {
         AvfxEmitter e => e.Particles.Concat( e.Emitters ).Select( i => (( object )i, i.Settings) ),
         AvfxTimeline t => t.Items.Select( i => (( object )i, i.Settings) ),
         AvfxScheduler s => s.Items.Concat( s.Triggers ).Select( i => (( object )i, i.Settings) ),

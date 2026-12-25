@@ -396,8 +396,8 @@ namespace VfxEditor.SklbFormat.Bones {
         // ======= IMPORT EXPORT ==========
 
         private void ExportHavok() {
-            FileBrowserManager.SaveFileDialog( "Select a Save Location", ".hkx", "", "hkx", ( ok, res ) => {
-                if( ok ) System.IO.File.Copy( Path, res, true );
+            FileBrowserManager.SaveFileDialog( "Select a Save Location", ".hkx", "skeleton", "hkx", ( ok, res ) => {
+                if( ok ) System.IO.File.WriteAllBytes( res, HavokBytes() ); // standalone: the bones as they are now, not as they were opened
             } );
         }
 
@@ -410,19 +410,21 @@ namespace VfxEditor.SklbFormat.Bones {
         private void ImportDialog() {
             FileBrowserManager.OpenFileDialog( "Select a File", "Skeleton{.hkx,.gltf,.glb},.*", ( ok, res ) => {
                 if( !ok ) return;
-                if( res.Contains( ".hkx" ) ) {
+                if( res.EndsWith( ".hkx", StringComparison.OrdinalIgnoreCase ) ) {
                     var importHavok = new HavokBones( res, true );
                     var newBones = importHavok.Bones;
                     importHavok.RemoveReference();
+                    if( newBones.Count == 0 ) throw new System.IO.InvalidDataException( Standalone.Gui.T( "里面没有能读出的骨架¦It has no skeleton that can be read" ) ); // standalone
                     CommandManager.Add( new SklbBonesImportCommand( this, newBones ) );
                 }
                 else {
                     try {
                         var newBones = GltfSkeleton.ImportSkeleton( res, Bones );
+                        if( newBones.Count == 0 ) throw new System.IO.InvalidDataException( Standalone.Gui.T( "里面没有骨骼¦It has no bones" ) ); // standalone
                         CommandManager.Add( new SklbBonesImportCommand( this, newBones ) );
                     }
                     catch( Exception e ) {
-                        Dalamud.Error( e, "Could not import data" );
+                        Standalone.Notices.NotRead( e, res );
                     }
                 }
             } );

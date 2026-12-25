@@ -105,7 +105,7 @@ namespace VfxEditor.AvfxFormat {
             var kindName = Standalone.Gui.T( kind );
             using( ImRaii.PushColor( ImGuiCol.Text, 0xFF80C8FF ) ) ImGui.TextUnformatted( Standalone.Gui.T( "当前选中：¦Selected: " ) + kindName );
             ImGui.SameLine();
-            ImGui.TextUnformatted( Focus.GetText() );
+            ImGui.TextUnformatted( string.IsNullOrEmpty( Focus.Renamed ) ? UiText.Text( Focus.GetText() ) : Focus.GetText() );
             ImGui.SameLine();
             if( ImGui.SmallButton( Standalone.Gui.T( "定位到该标签¦Jump to tab" ) ) ) SelectItem( Focus );
         }
@@ -146,7 +146,7 @@ namespace VfxEditor.AvfxFormat {
                 CleanupInternalView( TextureView, commands, removedNodes );
                 CleanupInternalView( ModelView, commands, removedNodes );
             }
-            Dalamud.OkNotification( $"Removed {removedNodes.Count} nodes" );
+            Dalamud.OkNotification( $"已删除 {removedNodes.Count} 个节点¦Removed {removedNodes.Count} nodes" );
             Command.AddAndExecute( new CompoundCommand( commands ) );
         }
 
@@ -206,7 +206,7 @@ namespace VfxEditor.AvfxFormat {
                     Import( res );
                 }
                 catch( Exception e ) {
-                    Dalamud.Error( e, "Could not import data" );
+                    Standalone.Notices.NotRead( e, res );
                 }
             } );
         }

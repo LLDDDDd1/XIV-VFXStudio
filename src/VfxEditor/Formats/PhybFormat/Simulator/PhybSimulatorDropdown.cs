@@ -57,7 +57,7 @@ namespace VfxEditor.Formats.PhybFormat.Simulator {
                     Standalone.Core.PhybEdit.Edit( File, () => CommandManager.Add( new ListAddCommand<PhybSimulator>( Items, simulator, OnChangeAction ) ) );
                 }
                 catch( Exception e ) {
-                    Dalamud.Error( e, "Could not import data" );
+                    Standalone.Notices.NotRead( e, res );
                 }
             } );
         }

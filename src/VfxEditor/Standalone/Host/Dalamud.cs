@@ -42,10 +42,10 @@ namespace VfxEditor {
             OnLog?.Invoke( level, message );
         }
 
-        public static void OkNotification( string content, string title = "VFXEditor" ) => Emit( "info", content );
-        public static void InfoNotification( string content, string title = "VFXEditor" ) => Emit( "info", content );
-        public static void ErrorNotification( string content, string title = "VFXEditor" ) => Emit( "error", content );
-        public static void WarningNotification( string content, string title = "VFXEditor" ) => Emit( "warning", content );
+        public static void OkNotification( string content, string title = "VFXEditor" ) { Emit( "info", content ); Standalone.Notices.Tell( new( content, false ) ); }
+        public static void InfoNotification( string content, string title = "VFXEditor" ) { Emit( "info", content ); Standalone.Notices.Tell( new( content, false ) ); }
+        public static void ErrorNotification( string content, string title = "VFXEditor" ) { Emit( "error", content ); Standalone.Notices.Tell( new( content, true ) ); }
+        public static void WarningNotification( string content, string title = "VFXEditor" ) { Emit( "warning", content ); Standalone.Notices.Tell( new( content, true ) ); }
 
         public static bool GameFileExists( string path ) {
             try {

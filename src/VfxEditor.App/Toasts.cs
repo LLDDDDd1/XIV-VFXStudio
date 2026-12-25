@@ -17,6 +17,7 @@ internal static class Toasts {
         public CommandManager? Commands;
         public int Changes;
         public int Count = 1;
+        public (string Name, Action Do)? Offer;
     }
 
     private const double Lasts = 6, Fades = 1.5;
@@ -27,10 +28,13 @@ internal static class Toasts {
     /// <summary>A note about the edit just made in this command manager, with its undo.</summary>
     public static void Edited( string text, CommandManager commands ) => Add( new Note { Text = text, Commands = commands, Changes = commands.Changes } );
 
+    /// <summary>A note with one thing to do about it.</summary>
+    public static void Offering( string text, string button, Action action, bool error = false ) => Add( new Note { Text = text, Offer = (button, action), Error = error } );
+
     private static void Add( Note note ) {
         note.Shown = ImGui.GetTime();
         // The same note again just counts up
-        if( Notes.Count > 0 && Notes[^1].Text == note.Text && note.Commands == null ) { Notes[^1].Shown = note.Shown; Notes[^1].Count++; return; }
+        if( Notes.Count > 0 && Notes[^1].Text == note.Text && note.Commands == null ) { Notes[^1].Shown = note.Shown; Notes[^1].Count++; Notes[^1].Offer = note.Offer; return; }
         Notes.Add( note );
         if( Notes.Count > 5 ) Notes.RemoveAt( 0 );
     }
@@ -49,7 +53,7 @@ internal static class Toasts {
             var text = Gui.T( note.Text ) + ( note.Count > 1 ? $"  ×{note.Count}" : "" );
             var undo = note.Commands != null && note.Commands.Changes == note.Changes && note.Commands.CanUndo;
             var textSize = ImGui.CalcTextSize( text, wrapWidth: width - 70 * scale );
-            var height = textSize.Y + 18 * scale + ( undo ? ImGui.GetFrameHeight() + 4 * scale : 0 );
+            var height = textSize.Y + 18 * scale + ( undo || note.Offer != null ? ImGui.GetFrameHeight() + 4 * scale : 0 );
             var corner = new Vector2( right - width, bottom - height );
             var hovered = mouse.X >= corner.X && mouse.X <= right && mouse.Y >= corner.Y && mouse.Y <= bottom;
             if( hovered ) note.Shown = now; // stays while the mouse is on it
@@ -77,6 +81,10 @@ internal static class Toasts {
             if( undo && ImGui.Button( Gui.T( "撤销¦Undo" ) + "##undo" ) ) {
                 note.Commands!.TryUndo();
                 Notes.RemoveAt( i );
+            }
+            if( note.Offer is { } offer && ImGui.Button( Gui.T( offer.Name ) + "##offer" ) ) {
+                Notes.RemoveAt( i );
+                offer.Do();
             }
             ImGui.SetCursorPos( new Vector2( width - 28 * scale, 6 * scale ) );
             ImGui.PushStyleColor( ImGuiCol.Button, 0 );

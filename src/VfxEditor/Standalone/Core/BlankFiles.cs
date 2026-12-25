@@ -127,10 +127,7 @@ namespace VfxEditor.Standalone.Core {
         private static byte[] EmptyEid() {
             using var ms = new MemoryStream();
             using var w = new BinaryWriter( ms );
-            w.Write( ( byte )'e' );
-            w.Write( ( byte )'i' );
-            w.Write( ( byte )'d' );
-            w.Write( ( byte )0 );
+            VfxEditor.Utils.FileUtils.WriteMagic( w, "eid" ); // as the game has it: "die"
             w.Write( ( short )0x3132 ); // "21" (NewData format)
             w.Write( ( short )0x3031 ); // "10"
             w.Write( 0 );               // 0 bind points

@@ -106,10 +106,14 @@ internal sealed partial class PoseWindow {
         }
         Modern.Flow( "导入 .pose 到库…¦Import .pose into it…", true );
         if( Modern.Secondary( FontAwesomeIcon.FileImport, "导入 .pose 到库…¦Import .pose into it…" ) && NativeDialogs.OpenFile( owner, "Brio / Anamnesis / Ktisis 姿势¦Brio, Anamnesis or Ktisis pose", "*.pose" ) is { Length: > 0 } file ) {
-            Directory.CreateDirectory( LibraryFolder );
-            var to = Unused( Path.GetFileNameWithoutExtension( file ) );
-            File.Copy( file, to );
-            ReadLibrary( true );
+            var to = "";
+            try {
+                Directory.CreateDirectory( LibraryFolder );
+                to = Unused( Path.GetFileNameWithoutExtension( file ) );
+                File.Copy( file, to );
+                ReadLibrary( true );
+            }
+            catch( Exception e ) { Notices.NotRead( e, file ); return; }
             Say( $"已加入姿势库：{Path.GetFileNameWithoutExtension( to )}（套用后右键它可以拍缩略图）¦Added {Path.GetFileNameWithoutExtension( to )} (put it on, then right click it to take its picture)" );
         }
     }

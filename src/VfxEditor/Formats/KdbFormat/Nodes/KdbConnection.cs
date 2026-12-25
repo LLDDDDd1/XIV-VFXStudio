@@ -58,7 +58,7 @@ namespace VfxEditor.Formats.KdbFormat.Nodes {
         // jank stuff for writing stuff
         private readonly KdbNode SourceNode;
         private readonly KdbNode TargetNode;
-        private readonly int ConnectionIdx;
+        public int ConnectionIdx { get; private set; } // which input of the target it is
 
         public KdbConnection(
             ParsedFnvHash name, KdbNode sourceNode, KdbNode targetNode,
@@ -97,7 +97,7 @@ namespace VfxEditor.Formats.KdbFormat.Nodes {
             TargetIdx = reader.ReadInt32();
             TargetType = ( ConnectionType )reader.ReadUInt32();
 
-            reader.ReadUInt32(); // index of connection to input, if there are multiple
+            ConnectionIdx = reader.ReadInt32(); // index of connection to input, if there are multiple
 
             reader.ReadUInt32(); // 0
             reader.ReadUInt32(); // 0

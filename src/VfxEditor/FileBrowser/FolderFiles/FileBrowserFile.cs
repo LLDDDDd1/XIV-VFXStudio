@@ -73,7 +73,6 @@ namespace VfxEditor.FileBrowser.FolderFiles {
             }
             if( ImGui.TableNextColumn() ) {
                 ImGui.Text( UiText.Text( FileModifiedDate + "  " ) );
-                ImGui.SetCursorPosX( ImGui.GetCursorPosX() + 5 );
             }
 
             return ret;

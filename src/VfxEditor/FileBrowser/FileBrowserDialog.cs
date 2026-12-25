@@ -112,7 +112,7 @@ namespace VfxEditor.FileBrowser {
             if( record ) PathHistory.Add( (prevPath, CurrentPath) );
 
             SearchInput = "";
-            Selected = null;
+            Selected = Folder = null;
             if( FolderDialog ) FileNameInput = DefaultFileName;
             SideBar.Clear();
             Preview.Clear();

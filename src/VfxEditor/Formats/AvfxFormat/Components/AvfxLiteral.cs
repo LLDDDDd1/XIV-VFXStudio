@@ -42,6 +42,7 @@ namespace VfxEditor.Formats.AvfxFormat.Components {
         }
 
         public override void Draw() {
+            using var one = Standalone.EffectNames.For( this, Parsed.Name ); // standalone: named as on the Properties page
             // Unassigned
             AssignedCopyPaste( Parsed.Name );
             if( DrawAssignButton( Parsed.Name ) ) return;

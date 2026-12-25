@@ -44,6 +44,8 @@ namespace VfxEditor.Standalone {
         public static bool AutoKey { get; set; }
         /// <summary>The host's message line.</summary>
         public static Action<string> Say { get; set; } = _ => { };
+        /// <summary>Saves everything open as a project; null where there is no window to do it from.</summary>
+        public static Action SaveProject { get; set; }
 
         /// <summary>The frame on a node's own curves that the preview shows now, or null when it is not there.</summary>
         public static int? LocalFrame( AvfxNode node ) => Host?.AgeOf( node ) is { } age ? Math.Max( 0, ( int )MathF.Round( age ) ) : null;

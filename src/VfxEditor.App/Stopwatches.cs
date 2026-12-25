@@ -84,7 +84,9 @@ internal static class Stopwatches {
     /// each curve, here for a property keyed in the timeline. A property of several axes has them for each axis.
     /// </summary>
     internal static void Options( AvfxCurveBase item ) {
+        // Only the axes with keys: the others have nothing to loop
         var parts = Parts( item ).ToList();
+        if( parts.Any( CurveEval.Has ) ) parts.RemoveAll( p => !CurveEval.Has( p ) );
         foreach( var part in parts ) {
             ImGui.PushID( part.Name );
             if( parts.Count > 1 || part != item ) { ImGui.SeparatorText( UiText.Text( part.Name ) ); }

@@ -1877,6 +1877,26 @@ switch( command ) {
         Console.WriteLine( $"{layer.Kind} on {( layer.Bone.Length > 0 ? layer.Bone : "every bone" )}: {layerFrames} frames written to {layerOut}; swing {swingBefore:F1}° -> {Swing( reread ):F1}°" + ( layerSkipped.Count > 0 ? $"; no track for {string.Join( ", ", layerSkipped )}" : "" ) );
         return 0;
     }
+    case "edit-check": {
+        // vfx edit-check <list> [--every N] [--blender <blender.exe>]: making effects by hand: sets for gear, changes of type, keys, models from Blender, names
+        var stepEdit = int.TryParse( rest.SkipWhile( a => a != "--every" ).Skip( 1 ).FirstOrDefault(), out var everyEdit ) ? everyEdit : 60;
+        var editEffects = File.ReadAllLines( rest[0] ).Where( l => l.EndsWith( ".avfx" ) ).Where( ( _, i ) => i % stepEdit == 0 );
+        VfxEditor.AvfxFormat.AvfxFile ReadOne( string path ) {
+            try { return ( VfxEditor.AvfxFormat.AvfxFile )FormatRegistry.Parse( FormatRegistry.ReadBytes( path, out _ ), path, verify: false ); }
+            catch( FileNotFoundException ) { return null; }
+        }
+        VfxEditor.Standalone.Gui.Language = VfxEditor.Standalone.Language.Chinese;
+        var editFolder = Path.Combine( Path.GetTempPath(), $"vfx-edit-check-{Environment.ProcessId}" );
+        try { return VfxEditor.Standalone.Checks.EditCheck.Run( Path.Combine( AppContext.BaseDirectory, "Files", "default_vfx.avfx" ), ReadOne, editEffects, editFolder, Console.WriteLine, rest.SkipWhile( a => a != "--blender" ).Skip( 1 ).FirstOrDefault() ) == 0 ? 0 : 1; }
+        finally { if( Directory.Exists( editFolder ) ) Directory.Delete( editFolder, true ); }
+    }
+    case "files-check": {
+        // vfx files-check: saving where it cannot be saved, importing what cannot be read, and exporting what was edited
+        VfxEditor.Standalone.Gui.Language = VfxEditor.Standalone.Language.Chinese;
+        var filesFolder = Path.Combine( Path.GetTempPath(), $"vfx-files-check-{Environment.ProcessId}" );
+        try { return VfxEditor.Standalone.Checks.FilesCheck.Run( Path.Combine( AppContext.BaseDirectory, "Files", "default_vfx.avfx" ), filesFolder, Console.WriteLine ) == 0 ? 0 : 1; }
+        finally { if( Directory.Exists( filesFolder ) ) Directory.Delete( filesFolder, true ); }
+    }
     case "fields-check": {
         // vfx fields-check <effect>… | --list <file>: the particle panel shows every setting a particle has, once, and changing them undoes to the same file
         var effects = listFile != null ? File.ReadAllLines( listFile ).Select( x => x.Trim() ).Where( x => x.EndsWith( ".avfx" ) ).ToList() : rest;

@@ -320,8 +320,11 @@ internal sealed partial class PoseWindow {
             FollowButtons();
             ImGui.Separator();
             if( Gui.MenuItem( "保存关键帧 (.json)…¦Save keys (.json)…" ) && NativeDialogs.SaveFile( owner, "姿势关键帧¦Pose keys", "json", "pose.json" ) is { } save ) {
-                PoseLayer.Save( save );
-                Say( $"已保存 {Path.GetFileName( save )}¦Saved {Path.GetFileName( save )}" );
+                try {
+                    PoseLayer.Save( save );
+                    Notices.Exported( save );
+                }
+                catch( Exception e ) { Notices.NotWritten( e, save ); }
             }
             if( Gui.MenuItem( "镜像：左 → 右¦Mirror: Left → Right" ) ) { PoseLayer.Remember(); PoseTools.MirrorPose( "_l" ); Changed(); }
             if( Gui.MenuItem( "镜像：右 → 左¦Mirror: Right → Left" ) ) { PoseLayer.Remember(); PoseTools.MirrorPose( "_r" ); Changed(); }

@@ -39,8 +39,7 @@ namespace VfxEditor.SklbFormat {
                 Data = new SklbOldData( reader );
             }
             else {
-                Dalamud.Error( $"Invalid SKLB version: {Version1:X4} {Version2:X4}" );
-                return;
+                throw new InvalidDataException( $"不认识这个骨架版本（{Version2:X4}）¦unknown skeleton version ({Version2:X4})" ); // standalone: not a skeleton, so it is not opened as an empty one
             }
 
             Layers = new( this, reader );

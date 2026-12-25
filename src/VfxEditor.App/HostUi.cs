@@ -50,6 +50,7 @@ internal sealed unsafe class HostUi {
         };
         global::VfxEditor.Standalone.Core.SkillIndex.Start();
         global::VfxEditor.Standalone.Preview.CharacterSetup.Opened = OpenSkeletons;
+        global::VfxEditor.Standalone.Preview.CharacterSetup.OpenedSkeleton = EditingSkeleton;
         global::VfxEditor.Standalone.Preview.PhysicsSway.Opened = () => [.. ( Plugin.PhybManager?.Managers ?? [] ).SelectMany( m => m.Documents ).Where( d => d.File != null )
             .Select( d => (d.AutomationSummary()["source"]?.ToString() ?? "", d.File) )];
         Shared = new SharedSession( this );
@@ -77,6 +78,8 @@ internal sealed unsafe class HostUi {
         if( Preview != null ) Preview.ReplaceSound = ReplaceSound;
         ScdQuick.PickAudio = () => NativeDialogs.OpenFile( Hwnd, "音频¦Audio", "*.wav;*.ogg;*.mp3;*.flac;*.m4a" );
         Playback.Say = Notify;
+        Playback.SaveProject = () => Projects.Save( false );
+        Notices.Told += Told.Enqueue;
         ScdQuick.Say = ( text, problem ) => { if( Gui.Modern ) Toasts.Show( text, problem ); else Notify( text ); };
         if( preview != null ) (preview.ToggleOutliner, preview.OpenGraph) = (ToggleOutliner, OpenGraph);
         GamePath = gamePath;
@@ -370,6 +373,7 @@ internal sealed unsafe class HostUi {
             Safely.Draw( "Preview", () => {
                 StandIn();
                 FrameProfile.Time( "  preview: simulate", () => Preview.Update( ImGui.GetIO().DeltaTime ) );
+                if( LastingMade is { } made && Preview.Selection.File == made.File ) { Preview.Selection.Set( [made.Node] ); Preview.Selection.Clicks++; LastingMade = null; }
                 FrameProfile.Time( "  preview: draw", Preview.Draw );
             } );
         }
@@ -590,6 +594,17 @@ internal sealed unsafe class HostUi {
     internal void NewEffect() {
         OpenLocalFile( Path.Combine( Plugin.RootLocation, "Files", "default_vfx.avfx" ) );
     }
+
+    /// <summary>One for gear, with a first particle that stays and follows its wearer.</summary>
+    internal void NewLastingEffect() {
+        NewEffect();
+        if( FirstManager( Plugin.AvfxManager ) is not { } manager || ( ( dynamic )manager ).ActiveFile is not global::VfxEditor.AvfxFormat.AvfxFile file || EffectBatch.All( file ).Any( n => n is global::VfxEditor.AvfxFormat.AvfxParticle ) ) return;
+        LastingMade = (file, new EffectLinks( file ).CreateLasting());
+        Notify( "已建好常驻特效：一直显示，跟着角色移动和转身。右边可以换贴图、颜色和位置¦Made a lasting effect: always shown, moving and turning with the character. Change its picture, colour and place on the right" );
+    }
+
+    /// <summary>Chosen once the preview shows its effect.</summary>
+    private (global::VfxEditor.AvfxFormat.AvfxFile File, global::VfxEditor.AvfxFormat.AvfxNode Node)? LastingMade;
 
     private FileManagerBase? CurrentEditor() =>
         Gui.ShownEditor as FileManagerBase ?? FirstManager( Plugin.AvfxManager );
@@ -873,6 +888,20 @@ internal sealed unsafe class HostUi {
     /// <summary>Messages from work done off the editor's thread.</summary>
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> Toasted = new();
 
+    /// <summary>What the editor pages have to say: files written, files that could not be read or written.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentQueue<Notices.Notice> Told = new();
+
+    private void Tell( Notices.Notice notice ) {
+        (Message, MessageTime) = (notice.Text, DateTime.Now);
+        if( !Gui.Modern ) return;
+        if( notice.Written is { } file ) Toasts.Offering( notice.Text, "打开文件夹¦Open the folder", () => {
+            try { System.Diagnostics.Process.Start( "explorer.exe", $"/select,\"{Path.GetFullPath( file )}\"" )?.Dispose(); }
+            catch( Exception e ) { Notify( e.Message ); }
+        } );
+        else if( notice.Again is { } again ) Toasts.Offering( notice.Text, "换个位置…¦Another place…", again, true );
+        else Toasts.Show( notice.Text, notice.Problem );
+    }
+
     public void StopInGame() {
         if( GameWork is { IsCompleted: false } ) return;
         GameWork = Task.Run( () => {
@@ -884,6 +913,7 @@ internal sealed unsafe class HostUi {
     /// <summary>Once a frame: with live sync on, edits go to the game 0.6 s after the last one.</summary>
     private void SyncGame() {
         while( Toasted.TryDequeue( out var message ) ) Notify( message );
+        while( Told.TryDequeue( out var notice ) ) Tell( notice );
         if( !LiveGame || DateTime.UtcNow < GameQuietUntil ) return;
         var now = VfxEditor.CommandManager.AllChanges;
         if( now != SeenChanges ) { SeenChanges = now; ChangesSeenAt = DateTime.UtcNow; return; }
@@ -955,6 +985,16 @@ internal sealed unsafe class HostUi {
             catch( Exception e ) { Dalamud.Error( $"skeleton {source}: {e.Message}" ); }
         }
         return found;
+    }
+
+    /// <summary>The same skeleton open in the editor, by the path it came from or replaces, or its file's name.</summary>
+    private static byte[] EditingSkeleton( string path ) {
+        foreach( var doc in ( Plugin.SklbManager?.Managers ?? [] ).SelectMany( m => m.Documents ) ) {
+            if( doc.File is not { Bones.Bones.Count: > 0 } file ) continue;
+            var source = doc.AutomationSummary()["source"]?.ToString() ?? "";
+            if( Names( doc, path ) || Path.IsPathRooted( source ) && Path.GetFileName( source ).Equals( Path.GetFileName( path ), StringComparison.OrdinalIgnoreCase ) ) return file.ToBytes();
+        }
+        return null;
     }
 
     /// <summary>A .pap open in the editor for this game path (what it replaces, or where it came from), as it is now.</summary>
@@ -1044,6 +1084,7 @@ internal sealed unsafe class HostUi {
             if( Gui.MenuItem( "启动页 / 工程中心…¦Start Page / Hub…" ) ) Start.Open();
             ImGui.Separator();
             if( Preview != null && Gui.MenuItem( "新建特效¦New effect" ) ) { NewEffect(); Start.Dismiss(); }
+            if( Preview != null && Gui.MenuItem( "新建常驻特效（装备用）¦New lasting effect (for gear)" ) ) { NewLastingEffect(); Start.Dismiss(); }
             if( Preview != null && Gui.MenuItem( "从模板新建特效…¦New effect from a template…" ) ) OpenTemplates();
             if( Gui.BeginMenu( "新建文件¦New file" ) ) {
                 if( Gui.MenuItem( "特效 (.avfx)¦Effect (.avfx)" ) ) { CreateBlankFor( Plugin.AvfxManager ); Start.Dismiss(); }
@@ -1490,7 +1531,9 @@ internal sealed unsafe class HostUi {
         if( Gui.Modern ) Gui.ToFront( manager.WindowName ); // after whatever was asked to the front before it
         else manager.BringToFront();
         if( ( ( dynamic )manager ).ActiveDocument == null || newTab && ( ( dynamic )manager ).ActiveFile != null ) ( ( dynamic )manager ).AddDocument();
+        var had = ( object )( ( dynamic )manager ).ActiveFile;
         manager.SetSource( result );
+        if( ReferenceEquals( had, ( object )( ( dynamic )manager ).ActiveFile ) ) return manager; // could not be read, which has been said
         if( !quiet ) {
             var shown = !string.IsNullOrEmpty( result.DisplayString ) ? result.DisplayString : Path.GetFileName( path );
             Notify( $"已打开 {shown}¦Opened {shown}" );

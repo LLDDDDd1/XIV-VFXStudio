@@ -71,7 +71,9 @@ internal sealed unsafe partial class PreviewWindow : IDisposable {
     private readonly CharacterPanel Characters;
     public readonly EffectSelection Selection = new();
     internal readonly ViewportTools Tools;
-    private int SeenVersion;
+    private int SeenVersion, SeenChanges = -1;
+    private bool Catching;
+    private const float FarthestAgain = 3000;
     public Action ToggleOutliner, OpenGraph;
 
     private readonly nint Hwnd;
@@ -237,16 +239,35 @@ internal sealed unsafe partial class PreviewWindow : IDisposable {
 
     /// <summary>Advances the simulation by real time and renders the frame (called once per UI frame).</summary>
     private string SeenSkeletons = "";
+    private (string What, double Since) SkeletonsAsked, ClipAsked, TimelineAsked;
+
+    /// <summary>True once something has stayed the same for a moment with no drag going on: what is typed or dragged is taken when it is done.</summary>
+    private static bool Settled( ref (string What, double Since) asked, string what ) {
+        if( asked.What != what || ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) asked = (what, ImGui.GetTime());
+        return ImGui.GetTime() - asked.Since > 0.25;
+    }
+
+    /// <summary>The skill or animation as it is now, from the same moment, playing or not as it was.</summary>
+    private void PlayAgain() {
+        var (time, playing, endless) = (Skill.Time, Playing, Skill.Endless);
+        Again();
+        if( Skill == null ) return;
+        (Playing, Skill.Endless) = (playing, endless);
+        SeekTarget = ( int )Math.Min( time, Skill.Skill.Length );
+    }
 
     public void Update( float deltaSeconds ) {
         Camera.Update( deltaSeconds );
         Selection.Follow( ActiveFile() );
         // A skeleton opened or closed in its editor: the character takes its bones, or drops them
-        var skeletons = string.Join( "|", Plugin.SklbManager?.Managers.SelectMany( m => m.Documents ).Where( d => d.File != null ).Select( d => d.AutomationSummary()["source"]?.ToString() ) ?? [] );
-        if( skeletons != SeenSkeletons ) {
+        var skeletons = string.Join( "|", Plugin.SklbManager?.Managers.SelectMany( m => m.Documents ).Where( d => d.File != null ).Select( d => $"{d.AutomationSummary()["source"]}*{d.File.Command.Changes}" ) ?? [] );
+        if( skeletons != SeenSkeletons && Settled( ref SkeletonsAsked, skeletons ) ) {
             var first = SeenSkeletons.Length == 0 && skeletons.Length == 0;
             SeenSkeletons = skeletons;
-            if( !first ) CharacterSetup.Current.Apply();
+            if( !first ) {
+                CharacterSetup.Current.Apply();
+                if( Skill != null && Physics.Path.Length == 0 ) PlayAgain(); // who plays it was made with the bones as they were
+            }
         }
         // A physics file that is opened on its own is shown at work, as an effect is.
         var physics = PhysicsView.Open();
@@ -265,6 +286,7 @@ internal sealed unsafe partial class PreviewWindow : IDisposable {
         if( file != CurrentFile ) {
             CurrentFile = file;
             Runtime = file == null ? null : new AvfxRuntime( file ) { Heard = Hear };
+            (SeenChanges, Catching) = (-1, false);
             Sound.Refresh();
             Accumulator = 0;
         }
@@ -274,6 +296,13 @@ internal sealed unsafe partial class PreviewWindow : IDisposable {
         // Edits made with the tools show in a paused preview too.
         if( SeenVersion != Selection.Version && !Playing && SeekTarget < 0 ) SeekTarget = ( int )Runtime.Time;
         SeenVersion = Selection.Version;
+        // What was already made does not know of a change: play up to now again, once a drag is over (a paused preview at once)
+        var changes = CurrentFile.Command.Changes;
+        if( changes != SeenChanges ) (SeenChanges, Catching) = (changes, SeenChanges >= 0);
+        if( Catching && SeekTarget < 0 && ( !Playing || !ImGui.IsMouseDown( ImGuiMouseButton.Left ) ) ) {
+            Catching = false;
+            SeekTarget = Runtime.Time <= FarthestAgain ? ( int )Runtime.Time : 0; // too long ago to play again: from the start
+        }
 
         if( SeekTarget >= 0 ) {
             Runtime.Reset();
@@ -799,7 +828,7 @@ internal sealed unsafe partial class PreviewWindow : IDisposable {
     // ===== The preview follows the editor in front =====
 
     private object? FrontWas;
-    private string SkeletonShown = "";
+    private string SkeletonShown = "", SkeletonDressed = "";
     private (string Source, HashSet<string> Names) SkeletonBones = ("", []);
 
     /// <summary>
@@ -810,6 +839,10 @@ internal sealed unsafe partial class PreviewWindow : IDisposable {
         if( !Gui.Modern || Gui.ShownEditor?.Group is not { } front ) return;
         var came = front != FrontWas;
         FrontWas = front;
+        if( SkeletonDressed.Length > 0 && front != ( object? )Plugin.SklbManager ) { // out of the gear the skeleton was for
+            SkeletonDressed = "";
+            if( Physics.Path.Length == 0 ) CharacterSetup.GiveBack(); // or it is dressed for its physics by now
+        }
         if( front == ( object? )Plugin.PhybManager ) {
             if( physics is { } open && open.Path != Physics.Path ) PlayPhysics( open.Path );
             if( came ) Renderer.ShowCharacters = true;
@@ -818,6 +851,14 @@ internal sealed unsafe partial class PreviewWindow : IDisposable {
             var doc = Plugin.SklbManager.Managers.Select( m => m.ActiveDocument ).FirstOrDefault( d => d?.File != null );
             var source = doc?.AutomationSummary()["source"]?.ToString() ?? "";
             if( came ) Renderer.ShowCharacters = true;
+            if( source != SkeletonDressed ) { // the hat or cape it is for is worn, as with its physics
+                if( Physics.Path.Length > 0 ) CloseSkill();
+                CharacterSetup.GiveBack();
+                SkeletonDressed = source;
+                global::VfxEditor.Standalone.Preview.PhysicsStage.Dress( source );
+                if( System.Text.RegularExpressions.Regex.IsMatch( source, @"skl_c\d{4}[mhf]\d{4}\.sklb$" ) ) Camera.GoTo( new( "", new Vector3( 0, 1.55f, 0 ), 0.5f, 0.12f, 1.6f, false ) ); // these bones are all at the head
+                SkeletonShown = "";
+            }
             if( doc != null && source != SkeletonBones.Source ) {
                 try { SkeletonBones = (source, [.. global::VfxEditor.Standalone.Core.HavokSkeleton.FromSklb( doc.File.ToBytes(), source ).Names]); }
                 catch { SkeletonBones = (source, []); }
@@ -833,9 +874,14 @@ internal sealed unsafe partial class PreviewWindow : IDisposable {
                 global::VfxEditor.Standalone.Editor.PapMotionPanel.Choose( pap );
                 if( !global::VfxEditor.Standalone.Editor.PapMotionPanel.Front( pap ) && ( pap.AnimationsDropdown.GetSelected() ?? pap.Animations.FirstOrDefault() ) is { } item ) {
                     var key = (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( pap ), item.GetName());
-                    if( key != ClipShown ) {
-                        ClipShown = key;
-                        try { PlayClip( pap.ToBytes(), pap.Animations.IndexOf( item ), item.GetName() ); }
+                    var edited = key == ClipShown && pap.Command.Changes != ClipChanges;
+                    if( key != ClipShown || edited && Settled( ref ClipAsked, $"{key} {pap.Command.Changes}" ) ) {
+                        (ClipShown, ClipChanges) = (key, pap.Command.Changes);
+                        if( !edited || SkillPath == item.GetName() ) try {
+                            var (time, playing) = (Skill?.Time ?? 0, Playing);
+                            PlayClip( pap.ToBytes(), pap.Animations.IndexOf( item ), item.GetName() );
+                            if( edited && Skill != null ) (Playing, SeekTarget) = (playing, ( int )Math.Min( time, Skill.Skill.Length )); // goes on from where it was
+                        }
                         catch( Exception e ) { Dalamud.Error( e, "Animation preview" ); }
                     }
                 }
@@ -845,10 +891,17 @@ internal sealed unsafe partial class PreviewWindow : IDisposable {
             // A skill's timeline plays by itself, with the edits made to it
             var doc = Plugin.TmbManager.Managers.Select( m => m.ActiveDocument ).FirstOrDefault( d => d?.File != null );
             var source = doc?.AutomationSummary()["source"]?.ToString() ?? "";
-            if( source.EndsWith( ".tmb", StringComparison.OrdinalIgnoreCase ) && !System.IO.Path.IsPathRooted( source ) && source != TimelineShown ) {
-                TimelineShown = source;
-                try { PlaySkill( source ); }
-                catch( Exception e ) { Dalamud.Error( e, "Timeline preview" ); }
+            if( source.EndsWith( ".tmb", StringComparison.OrdinalIgnoreCase ) && !System.IO.Path.IsPathRooted( source ) ) {
+                var changes = doc!.File.Command.Changes;
+                if( source != TimelineShown ) {
+                    (TimelineShown, TimelineChanges) = (source, changes);
+                    try { PlaySkill( source ); }
+                    catch( Exception e ) { Dalamud.Error( e, "Timeline preview" ); }
+                }
+                else if( changes != TimelineChanges && Settled( ref TimelineAsked, $"{source} {changes}" ) ) {
+                    TimelineChanges = changes;
+                    if( Skill != null && SkillPath == source ) PlayAgain();
+                }
             }
         }
         else if( front == ( object? )Plugin.MdlManager ) ShowModelFile();
@@ -869,6 +922,8 @@ internal sealed unsafe partial class PreviewWindow : IDisposable {
     private double LastMtrlProbe;
     private int MtrlStamp;
     private int LastMtrlCmdHash;
+    private string ModelChanges = "";
+    private (string What, double Since) ModelAsked;
 
     /// <summary>Detects edits to open .mtrl files (throttled ~4Hz) so 3D equipment models hot-reload their material colors.</summary>
     private void PollMtrlEdits() {
@@ -907,9 +962,10 @@ internal sealed unsafe partial class PreviewWindow : IDisposable {
         var view = MeshView.Of( file );
         view.Path = source;
         (WornModels, MaterialShown) = ([], "");
-        // Another material or attribute typed in shows too
-        var pieces = MdlGeometry.Pieces( file, view.Lod );
-        var stamp = pieces.Aggregate( view.Lod, ( h, p ) => HashCode.Combine( h, p.Material, p.Attributes.Count ) );
+        // Whatever is edited shows too, once it is done
+        var changed = $"{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( file )} {file.Command.Changes}";
+        if( changed != ModelChanges && ( ModelShown == null || !changed.StartsWith( ModelChanges.Split( ' ' )[0] + " " ) || Settled( ref ModelAsked, changed ) ) ) ModelChanges = changed;
+        var stamp = $"{view.Lod} {ModelChanges}";
         var mod = $"{EffectMod.Current?.Source}|{PackLayer.Version}|{stamp}";
         var key = (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode( file ), source, mod, MtrlStamp + DyePreview.Version);
         if( key == ModelKey && ModelShown != null ) return;
@@ -988,6 +1044,7 @@ internal sealed unsafe partial class PreviewWindow : IDisposable {
 
     /// <summary>The animation (file and name) and the skill timeline last shown by themselves, so they start once.</summary>
     private (int File, string Clip) ClipShown;
+    private int ClipChanges, TimelineChanges;
     private string TimelineShown = "";
 
     // ===== Something being replaced =====

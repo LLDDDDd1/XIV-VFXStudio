@@ -29,7 +29,7 @@ namespace VfxEditor.Formats.AvfxFormat.Texture {
                                 Paths.Remove( path );
                             }
                             catch( Exception e ) {
-                                Dalamud.Error( e, "Could not import data" );
+                                Standalone.Notices.NotRead( e, res );
                             }
                         } );
                     }

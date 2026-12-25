@@ -7,7 +7,7 @@ using VfxEditor.FileBrowser.FolderFiles;
 namespace VfxEditor.FileBrowser {
     public partial class FileBrowserDialog {
         private void DrawBody() {
-            var size = ImGui.GetContentRegionAvail() - new Vector2( 0, ImGui.GetFrameHeightWithSpacing() );
+            var size = ImGui.GetContentRegionAvail() - new Vector2( 0, ImGui.GetFrameHeightWithSpacing() + ( SelectOnly || FolderDialog ? 0 : ImGui.GetTextLineHeightWithSpacing() ) );
 
             using var style = ImRaii.PushStyle( ImGuiStyleVar.WindowPadding, new Vector2( 0, 0 ) );
             style.Push( ImGuiStyleVar.ItemSpacing, new Vector2( 0, 0 ) );
@@ -86,7 +86,7 @@ namespace VfxEditor.FileBrowser {
                     var file = SearchedFiles[idx];
                     using var __ = ImRaii.PushId( idx );
 
-                    if( file.Draw( file == Selected, out var doubleClicked ) ) {
+                    if( file.Draw( file == ( Folder ?? Selected ), out var doubleClicked ) ) {
                         if( file.Type == FilePickerFileType.Directory ) {
                             if( doubleClicked ) {
                                 if( NavigateTo( file ) ) break;
@@ -95,8 +95,10 @@ namespace VfxEditor.FileBrowser {
                                 Selected = file;
                                 FileNameInput = file.FileName;
                             }
+                            else Folder = file; // standalone: OK goes into it
                         }
                         else {
+                            Folder = null;
                             Selected = file;
                             FileNameInput = file.FileName;
                             if( doubleClicked ) {
@@ -112,6 +114,8 @@ namespace VfxEditor.FileBrowser {
 
             clipper.End();
         }
+
+        private FileBrowserFile Folder; // standalone: clicked once
 
         private bool NavigateTo( FileBrowserFile file ) {
             if( file.FileName == ".." ) {

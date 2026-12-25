@@ -82,25 +82,34 @@ namespace VfxEditor.FileManager {
 
         protected abstract R FileFromReader( BinaryReader reader, bool verify );
 
+        private bool Unread; // standalone: the last one asked for could not be opened
+
+        private void NotOpened( string path, string why ) {
+            Unread = true;
+            Dalamud.ErrorNotification( $"打不开 {Path.GetFileName( path )}：{Standalone.Gui.T( why )}¦Could not open {Path.GetFileName( path )}: {Standalone.Gui.T( why )}" );
+        }
+
         protected void LoadLocal( string path, bool verify ) {
             if( !System.IO.File.Exists( path ) ) {
-                Dalamud.Error( $"Local file: [{path}] does not exist" );
+                NotOpened( path, "文件不存在¦the file does not exist" );
                 return;
             }
 
-            if( !path.EndsWith( $".{Extension}" ) ) {
-                Dalamud.Error( $"{path} is the wrong file type" );
+            if( !path.EndsWith( $".{Extension}", StringComparison.OrdinalIgnoreCase ) ) {
+                NotOpened( path, $"这里只能打开 .{Extension}¦only .{Extension} can be opened here" );
                 return;
             }
 
             try {
-                using var reader = new BinaryReader( System.IO.File.Open( path, FileMode.Open ) );
+                using var reader = new BinaryReader( System.IO.File.OpenRead( path ) );
+                Standalone.Core.FormatRegistry.CheckBeginning( reader.BaseStream, Extension );
+                var fresh = FileFromReader( reader, verify ); // standalone: a file that cannot be read leaves the open one alone
                 File?.Dispose();
-                File = FileFromReader( reader, verify );
+                File = fresh;
             }
             catch( Exception e ) {
                 Dalamud.Error( e, $"Error reading file: {path}" );
-                Dalamud.ErrorNotification( "Error reading file" );
+                NotOpened( path, Standalone.Notices.Why( e, false ) );
             }
         }
 
@@ -129,12 +138,12 @@ namespace VfxEditor.FileManager {
 
         protected void LoadGame( string path, bool verify ) {
             if( !Dalamud.DataManager.FileExists( path ) ) {
-                Dalamud.Error( $"Game file: [{path}] does not exist" );
+                NotOpened( path, "游戏里没有这个文件¦the game has no such file" );
                 return;
             }
 
             if( !path.EndsWith( $".{Extension}" ) ) {
-                Dalamud.Error( $"{path} is the wrong file type" );
+                NotOpened( path, $"这里只能打开 .{Extension}¦only .{Extension} can be opened here" );
                 return;
             }
 
@@ -142,12 +151,13 @@ namespace VfxEditor.FileManager {
                 var file = Dalamud.DataManager.GetFile( path );
                 using var ms = new MemoryStream( file.Data );
                 using var reader = new BinaryReader( ms );
+                var fresh = FileFromReader( reader, verify ); // standalone: a file that cannot be read leaves the open one alone
                 File?.Dispose();
-                File = FileFromReader( reader, verify );
+                File = fresh;
             }
             catch( Exception e ) {
                 Dalamud.Error( e, $"Error Reading File at {path}");
-                Dalamud.ErrorNotification( $"Error Reading File at {path}");
+                NotOpened( path, Standalone.Notices.Why( e, false ) );
             }
         }
 
@@ -155,11 +165,17 @@ namespace VfxEditor.FileManager {
 
         public void SetSource( SelectResult result ) {
             if( result == null ) return;
+            var before = Source;
+            Unread = false;
             Source = result;
             SourceTextInput = "";
 
             if( result.Type == SelectResultType.Local ) LoadLocal( result.Path, true );
             else LoadGame( result.Path, true );
+            if( Unread ) { // standalone: the open file is still the one from before, and must not be written back over another
+                Source = before;
+                return;
+            }
 
             if( File != null ) {
                 WriteFile( WriteLocation );
@@ -211,9 +227,7 @@ namespace VfxEditor.FileManager {
             if( string.IsNullOrWhiteSpace( raw ) ) raw = $"exported_{Extension}";
             var bytes = File.ToBytes();
             FileBrowser.FileBrowserManager.SaveFileDialog( "Select a Save Location", $".{Extension}", raw, Extension, ( ok, res ) => {
-                if( !ok ) return;
-                System.IO.File.WriteAllBytes( res, bytes );
-                Dalamud.OkNotification( $"已导出 {Path.GetFileName( res )} / Exported {Path.GetFileName( res )}" );
+                if( ok ) System.IO.File.WriteAllBytes( res, bytes );
             } );
         }
 
@@ -230,7 +244,7 @@ namespace VfxEditor.FileManager {
                 Source = new SelectResult( SelectResultType.GameMisc, name, $"[NEW] {name}", name );
                 SourceTextInput = "";
                 WriteFile( WriteLocation );
-                Dalamud.OkNotification( Standalone.Core.BlankFiles.IsTemplate( Extension ) ? $"已从游戏模板新建 {name} / Created {name} from a game template" : $"已新建空白文件 {name} / Created blank {name}" );
+                Dalamud.OkNotification( Standalone.Core.BlankFiles.IsTemplate( Extension ) ? $"已从游戏模板新建 {name}¦Created {name} from a game template" : $"已新建空白文件 {name}¦Created blank {name}" );
                 return true;
             }
             catch( Exception e ) {
@@ -356,7 +370,7 @@ namespace VfxEditor.FileManager {
         /// <summary>standalone: what is open and what it replaces, in one line.</summary>
         private void DrawSourceLine() {
             var open = Standalone.Editor.Pages.SourceOpen;
-            var replace = Replace == null ? Standalone.Gui.T( "未设置替换目标¦Replaces nothing yet" ) : Standalone.Gui.T( $"替换 {ReplaceDisplay}¦Replaces {ReplaceDisplay}" );
+            var replace = Replace == null ? Standalone.Gui.T( "未设置替换目标，点这里填¦Replaces nothing yet; click to set" ) : Standalone.Gui.T( $"替换 {ReplaceDisplay}¦Replaces {ReplaceDisplay}" );
             if( Disabled ) replace += Standalone.Gui.T( "（已停用）¦ (off)" );
             var at = ImGui.GetCursorScreenPos();
             var size = new Vector2( ImGui.GetContentRegionAvail().X, ImGui.GetFrameHeight() );
@@ -483,12 +497,15 @@ namespace VfxEditor.FileManager {
                 ImGui.SameLine();
                 if( ImGui.Button( UiText.Label( FontAwesomeIcon.Sync.ToIconString() ) ) ) {
                     Manager.SetSource( Source );
-                    Dalamud.OkNotification( "Reloaded " + Source.Path );
+                    Dalamud.OkNotification( $"已重新读取 {Source.Path}¦Read {Source.Path} again" );
                 }
                 ImGui.SameLine();
                 if( ImGui.Button( UiText.Label( FontAwesomeIcon.Upload.ToIconString() ) ) ) {
-                    System.IO.File.WriteAllBytes( Source.Path, File.ToBytes() );
-                    Dalamud.OkNotification( "Exported to " + Source.Path );
+                    try {
+                        System.IO.File.WriteAllBytes( Source.Path, File.ToBytes() );
+                        Standalone.Notices.Exported( Source.Path );
+                    }
+                    catch( Exception e ) { Standalone.Notices.NotWritten( e, Source.Path, ExportStandalone ); }
                 }
             }
 
@@ -498,6 +515,10 @@ namespace VfxEditor.FileManager {
                 if( ImGui.Button( UiText.Label( FontAwesomeIcon.Search.ToIconString() ) ) ) Manager.ShowSource();
             }
         }
+
+        /// <summary>standalone: for the effect's own page.</summary>
+        public bool HasReplace => Replace != null;
+        public void DrawReplace( float width ) => DisplayReplaceBar( width - UiUtils.GetPaddedIconSize( FontAwesomeIcon.Times ) - UiUtils.GetPaddedIconSize( FontAwesomeIcon.Search ) - 8 );
 
         protected void DisplayReplaceBar( float inputSize ) {
             using var _ = ImRaii.PushId( "Replace" );
@@ -528,7 +549,7 @@ namespace VfxEditor.FileManager {
             ImGui.SameLine();
             ImGui.SetNextItemWidth( inputSize );
             using( var color = ImRaii.PushColor( ImGuiCol.TextDisabled, UiUtils.DALAMUD_YELLOW, selectResult != null ) ) {
-                if( ImGui.InputTextWithHint( UiText.Label( "" ), display, ref inputText, 255, ImGuiInputTextFlags.EnterReturnsTrue ) ) {
+                if( ImGui.InputTextWithHint( UiText.Label( "" ), display == "[NONE]" ? Standalone.Gui.T( "还没有，可以直接填路径¦[NONE]" ) : display, ref inputText, 255, ImGuiInputTextFlags.EnterReturnsTrue ) ) {
                     var cleanedPath = inputText.Trim().Replace( "\\", "/" );
                     result = new SelectResult( SelectResultType.GamePath, cleanedPath, $"[GAME] {cleanedPath}", cleanedPath );
                     edited = true;
@@ -567,7 +588,14 @@ namespace VfxEditor.FileManager {
             }
 
             ImGui.SameLine( 0, 4 );
-            if( UiUtils.OkButton( "UPDATE" ) ) Update();
+            // standalone: "Update" only wrote the editor's own temporary file, and looked like saving
+            if( Standalone.Playback.SaveProject is { } save ) {
+                using( ImRaii.PushColor( ImGuiCol.Button, UiUtils.GREEN_COLOR, Unsaved ) )
+                    if( ImGui.Button( Standalone.Gui.T( "保存工程¦Save project" ) + "##DocSave" ) ) { Update(); save(); }
+                UiUtils.Tooltip( Standalone.Gui.T( ( Unsaved ? "这个文件有还没保存的改动。\n¦This file has changes that are not saved.\n" : "" ) )
+                    + Standalone.Gui.T( "把打开的所有文件存进一个工程（Ctrl+S），以后从工程接着改。\n要给游戏或别的软件用，点旁边的“导出”。¦Saves everything that is open as a project (Ctrl+S), to carry on from later.\nTo use the file in the game or another program, export it." ) );
+            }
+            else if( UiUtils.OkButton( "UPDATE" ) ) Update();
 
             using( var spacing = ImRaii.PushStyle( ImGuiStyleVar.ItemSpacing, ImGui.GetStyle().ItemInnerSpacing ) ) {
                 ImGui.SameLine();

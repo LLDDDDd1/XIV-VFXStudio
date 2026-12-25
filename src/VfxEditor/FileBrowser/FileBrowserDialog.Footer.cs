@@ -21,9 +21,10 @@ namespace VfxEditor.FileBrowser {
 
             var res = false;
 
-            using( var disabled = ImRaii.Disabled( string.IsNullOrEmpty( FileNameInput ) || ( SelectOnly && Selected == null ) ) ) {
+            using( var disabled = ImRaii.Disabled( Folder == null && ( string.IsNullOrEmpty( FileNameInput ) || ( SelectOnly && Selected == null ) ) ) ) {
                 ImGui.SameLine();
                 if( ImGui.Button( UiText.Label( "OK" ) ) ) {
+                    if( Folder is { } into ) { NavigateTo( into ); return false; } // standalone: into the folder that was clicked, not beside it
                     IsOk = true;
                     res = true;
                 }
@@ -34,6 +35,11 @@ namespace VfxEditor.FileBrowser {
             if( UiUtils.RemoveButton( "Cancel" ) ) {
                 IsOk = false;
                 res = true;
+            }
+
+            if( !SelectOnly && !FolderDialog && !string.IsNullOrEmpty( FileNameInput ) ) { // standalone: where it will be
+                var place = Folder is { } to && to.FileName != ".." ? System.IO.Path.Combine( CurrentPath, to.FileName, GetCurrentFileName() ) : GetFullFilePath();
+                ImGui.TextDisabled( Standalone.Editor.Pages.Fit( Standalone.Gui.T( $"存到 {place}¦To {place}" ), ImGui.GetContentRegionAvail().X ) );
             }
 
             if( WantsToQuit && IsOk ) return true;

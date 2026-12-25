@@ -17,6 +17,7 @@ namespace VfxEditor.Localization {
         public static string Text(string english) {
             if(string.IsNullOrEmpty(english)) return english;
             if(ReferenceEquals(english, Standalone.Editor.Pages.Muted)) return ""; // standalone: written on the left already
+            if(Standalone.EffectNames.Find(english) is { } one) return one; // standalone: as the Properties page calls it
             if(Chinese.IsMatch(english) || english.StartsWith("##", StringComparison.Ordinal)) return english;
             if(Cache.TryGetValue(english, out var cached)) return Standalone.Gui.Upstream(cached, english); // standalone: one language at a time
             var trimmed = english.Trim();

@@ -171,11 +171,13 @@ namespace VfxEditor.Standalone.Core {
 
         /// <summary>Adds the same to every key of single curves, or gives them a first key; with auto key on, at the frame shown.</summary>
         /// <param name="curves">Each with its node, the property it is part of (or itself) and what it is worth without keys.</param>
-        public bool AddToCurves( IEnumerable<(AvfxNode Node, AvfxBase Property, AvfxCurveData Curve, float Unkeyed)> curves, float by ) => Run( () => {
+        /// <param name="at">The frame a curve is to change at, or null for all of it.</param>
+        /// <param name="whole">All frames alike, auto key or not.</param>
+        public bool AddToCurves( IEnumerable<(AvfxNode Node, AvfxBase Property, AvfxCurveData Curve, float Unkeyed)> curves, float by, Func<AvfxNode, AvfxCurveData, int?> at = null, bool whole = false ) => Run( () => {
             foreach( var (node, property, curve, rest) in curves ) {
                 Assign( property );
                 Keyed( node, () => {
-                    if( KeyTime is { } time ) KeyAt( curve, time, rest, v => v + by );
+                    if( ( whole ? null : KeyTime ?? at?.Invoke( node, curve ) ) is { } time ) KeyAt( curve, time, rest, v => v + by );
                     else if( curve.IsAssigned() && curve.Keys.Count > 0 ) Map( curve, k => k with { Z = k.Z + by } );
                     else Replace( curve, [(KeyType.Linear, 0, new Vector3( 1, 1, rest + by ))] );
                 } );
@@ -189,6 +191,7 @@ namespace VfxEditor.Standalone.Core {
                 if( !curve.IsColor ) { KeyAt( curve, time, rest, v => v ); continue; }
                 var keys = curve.IsAssigned() ? curve.Keys.Select( k => (Type: k.Type.Value, Time: ( int )k.Time.Value, Data: k.Data.Value) ).ToList() : [];
                 if( keys.Any( k => k.Time == time ) ) continue;
+                if( keys.Count == 0 && time > 0 ) keys.Add( (KeyType.Linear, 0, Vector3.One) );
                 keys.Add( (KeyType.Linear, time, keys.Count == 0 ? Vector3.One : Preview.CurveEval.EvalColor( curve, time, Vector3.One )) );
                 Replace( curve, keys.OrderBy( k => k.Time ) );
             }

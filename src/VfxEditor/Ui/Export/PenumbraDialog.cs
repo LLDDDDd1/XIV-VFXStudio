@@ -263,6 +263,8 @@ namespace VfxEditor.Ui.Export {
             }
             catch( Exception e ) {
                 Dalamud.Error( e, "Could not export to Penumbra" );
+                try { Directory.Delete( Path.Combine( Path.GetDirectoryName( saveFile ), "VFXEDITOR_PENUMBRA_TEMP" ), true ); } catch( Exception ) { } // standalone: nothing half made stays behind
+                throw; // the file window says so
             }
         }
 

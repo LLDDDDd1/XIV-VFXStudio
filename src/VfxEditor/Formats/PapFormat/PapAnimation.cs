@@ -153,7 +153,7 @@ namespace VfxEditor.PapFormat {
                     FileBrowserManager.OpenFileDialog( "Select a File", ".tmb,.*", ( ok, res ) => {
                         if( ok ) {
                             CommandManager.Add( new PapReplaceTmbCommand( this, TmbFile.FromPapEmbedded( res, File.Command ) ) );
-                            Dalamud.OkNotification( "Tmb data imported" );
+                            Dalamud.OkNotification( "时间轴已替换¦Timeline replaced" );
                         }
                     } );
                 }

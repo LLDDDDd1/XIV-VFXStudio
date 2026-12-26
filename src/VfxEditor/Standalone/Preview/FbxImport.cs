@@ -11,7 +11,7 @@ namespace VfxEditor.Standalone.Preview {
     /// </summary>
     public static class FbxImport {
         private const string Script = """
-import bpy, sys
+import bpy, math, sys
 argv = sys.argv[sys.argv.index("--") + 1:]
 source, target = argv[0], argv[1]
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -27,11 +27,10 @@ for o in bpy.context.selected_objects:
     o.select_set(False)
 armature.select_set(True)
 bpy.context.view_layer.objects.active = armature
-start, end = action.frame_range
-scene = bpy.context.scene
-start, end = min(start, scene.frame_start), max(end, scene.frame_end)
-bpy.ops.export_anim.bvh(filepath=target, frame_start=int(start), frame_end=int(end), rotate_mode='NATIVE', root_transform_only=False)
-print("VFXSTUDIO: done", int(start), int(end))
+# The motion's own length: an empty scene is 250 frames long, which the FBX does not change
+start, end = math.floor(action.frame_range[0]), math.ceil(action.frame_range[1])
+bpy.ops.export_anim.bvh(filepath=target, frame_start=start, frame_end=end, rotate_mode='NATIVE', root_transform_only=False)
+print("VFXSTUDIO: done", start, end)
 """;
 
         /// <summary>Blender's program: the one given, the one Windows opens .blend files with, or one in Program Files.</summary>

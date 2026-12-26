@@ -106,6 +106,10 @@ namespace VfxEditor.Standalone.Core {
         private const string SkinLook = "vfx/monster/c0101/eff/c0101_show_sp002_c0x.avfx#5";
 
         private void AddElement( string id, string donor, Dictionary<string, string> looks, JsonObject e, int index, string folder, string custom, Dictionary<string, string> textures, Dictionary<string, AvfxNode> parts ) {
+            // What is written another way would be left out without a word
+            foreach( var key in new[] { "skin", "morph", "uv", "maskUv", "fresnel", "palette", "distortion", "normal", "carry", "bind" } ) if( e[key] is { } part and not JsonObject ) throw new ArgumentException( $"{key} 应是 {{ … }} / an object expected: {part.ToJsonString()}" );
+            if( e["layers"] is { } listed && ( listed is not JsonArray each || each.Any( l => l is not JsonObject ) ) ) throw new ArgumentException( $"layers 应是 [{{ \"texture\": \"b.png\" }}, …] / a list of objects expected: {listed.ToJsonString()}" );
+
             var file = Effect( id );
             float Number( string key, float fallback ) => e[key] is JsonValue v ? ( float )v.GetValue<double>() : fallback;
             int start = ( int )Number( "start", 0 ), end = ( int )Number( "end", 30 );
@@ -605,6 +609,7 @@ namespace VfxEditor.Standalone.Core {
         private static JsonArray Fits( JsonArray keys, string what ) => keys.Count <= MostKeys ? keys : throw new ArgumentException( $"{what}: {keys.Count} 个关键帧，最多 {MostKeys} / too many keys" );
 
         private static JsonArray Reduce( List<(int Time, Vector4 Value)> keys, int axis, float limit ) {
+            if( keys.Any( k => !float.IsFinite( k.Value[axis] ) ) ) throw new ArgumentException( "曲线里有无效数值 / a curve holds a value that is no number" ); // no limit would ever fit these
             for( ; ; limit = MathF.Max( limit, 1e-4f ) * 1.25f ) if( ReduceTo( keys, axis, limit ) is { Count: <= MostKeys } fits ) return fits;
         }
 
@@ -625,6 +630,7 @@ namespace VfxEditor.Standalone.Core {
             var result = new List<(int, Vector4)>();
             Vector3 last = default;
             foreach( var (time, q) in rotations ) {
+                if( q.LengthSquared() < 1e-12f ) throw new ArgumentException( $"quaternion: 第 {time} 帧全是 0，不是旋转；不转是 [0, 0, 0, 1] / all zeros at frame {time} is no rotation; none is [0, 0, 0, 1]" );
                 var m = Matrix4x4.CreateFromQuaternion( Quaternion.Normalize( new( q.X, q.Y, q.Z, q.W ) ) );
                 var x = MathF.Asin( Math.Clamp( -m.M32, -1, 1 ) );
                 var angles = MathF.Abs( m.M32 ) > 0.9999f ? new Vector3( x, MathF.Atan2( -m.M13, m.M11 ), 0 ) : new Vector3( x, MathF.Atan2( m.M31, m.M33 ), MathF.Atan2( m.M12, m.M22 ) );

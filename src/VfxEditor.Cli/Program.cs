@@ -1556,6 +1556,9 @@ switch( command ) {
                 var rise = down[hips].Translation.Y - tpose[hips].Translation.Y;
                 Console.WriteLine( $"{Ok( rise > 0.05f && rise < 0.15f )}  the hips rise with the file's, scaled to the character ({rise:F3} m)" );
                 VfxEditor.Standalone.Preview.PoseLayer.Clear();
+                var refused = false;
+                try { VfxEditor.Standalone.Preview.BvhImport.Parse( System.Text.RegularExpressions.Regex.Replace( bvh, @"Time: \S+", "Time: 0" ) ); } catch( InvalidDataException ) { refused = true; }
+                Console.WriteLine( $"{Ok( refused )}  a BVH that does not say how long a frame lasts is refused" );
                 // FBX through Blender (only when asked: it runs Blender): the same motion made into an FBX by Blender, then read back
                 if( Option( "--blender" ) is { } blenderAsked ) {
                     var blenderExe = VfxEditor.Standalone.Preview.FbxImport.FindBlender( blenderAsked == "auto" ? null : blenderAsked );
@@ -1575,7 +1578,7 @@ switch( command ) {
                     var (fbxFrames, fbxBones) = VfxEditor.Standalone.Preview.BvhImport.Apply( fromFbx, skeleton );
                     var fbxDown = VfxEditor.Standalone.Preview.PoseTools.PoseAt( skeleton, null, fbxFrames - 1 );
                     var fbxArm = System.Numerics.Vector3.Normalize( fbxDown[ub].Translation - fbxDown[ua].Translation );
-                    Console.WriteLine( $"{Ok( fbxBones.Count >= 18 && MathF.Abs( fbxArm.Y + MathF.Sin( MathF.PI / 3 ) ) < 0.05f )}  an FBX read through Blender ({Path.GetFileName( blenderExe )}) finds {fbxBones.Count} bones, and its left arm goes 60° down ({fbxArm.Y:F2})" );
+                    Console.WriteLine( $"{Ok( fbxFrames == 2 && fbxBones.Count >= 18 && MathF.Abs( fbxArm.Y + MathF.Sin( MathF.PI / 3 ) ) < 0.05f )}  an FBX read through Blender ({Path.GetFileName( blenderExe )}) has {fbxFrames} frames (wanted 2) and finds {fbxBones.Count} bones, and its left arm goes 60° down ({fbxArm.Y:F2})" );
                     VfxEditor.Standalone.Preview.PoseLayer.Clear();
                     if( MathF.Abs( fbxArm.Y + MathF.Sin( MathF.PI / 3 ) ) < 0.05f ) Directory.Delete( work, true ); else Console.WriteLine( $"      (files kept in {work})" );
                 }
@@ -1942,6 +1945,21 @@ switch( command ) {
             if( !fine ) wrong++;
             Console.WriteLine( $"{( fine ? "ok  " : "FAIL" )} {what}: at most {most} particles, {runtime.Particles.Count} left at the end, {file.Verified}{( jumps ? ", textures jump at random" : "" )}{( warnings.Count > 0 ? " " + warnings.ToJsonString() : "" )}" );
             checker.Close( made["data"]!["document"]!["id"]!.GetValue<string>() );
+        }
+        // Descriptions with a mistake are refused, with what is wrong, and do not keep the program busy for ever
+        var mistakes = Directory.CreateDirectory( Path.Combine( StudioPaths.WorkTempDir, "spec-mistakes" ) ).FullName;
+        File.Copy( Path.Combine( EffectTemplates.Folder, "parts", "quad.glb" ), Path.Combine( mistakes, "quad.glb" ), true );
+        string Many( string value ) => $"[{string.Join( ",", Enumerable.Range( 0, 100 ).Select( i => $"{{\"time\":{i},\"value\":{value}}}" ) )}]";
+        foreach( var (said, with) in new[] { ("", "\"quaternion\":[0,0,0,1]"), ("quaternion", $"\"quaternion\":{Many( "[0,0,0,0]" )}"), ("quaternion", "\"quaternion\":[0,0,0,0]"), ("layers", "\"layers\":[\"b.png\"]"), ("layers", "\"layers\":\"b.png\""), ("palette", "\"palette\":\"b.png\"") } ) {
+            var described = Path.Combine( mistakes, "mistake.json" );
+            File.WriteAllText( described, $"{{\"format\":\"ffxiv-vfx-spec\",\"version\":1,\"name\":\"mistake\",\"elements\":[{{\"model\":\"quad.glb\",\"start\":0,\"end\":60,{with}}}]}}" );
+            var asked = Task.Run( () => checker.ImportSpec( described ) );
+            var ended = asked.Wait( 30000 );
+            var problem = ended ? asked.Result["error"]?["message"]?.ToString() ?? "" : "does not end";
+            var right = ended && ( said.Length == 0 ? problem.Length == 0 : problem.Contains( said ) );
+            if( !right ) wrong++;
+            Console.WriteLine( $"{( right ? "ok  " : "FAIL" )} {with[..Math.Min( 40, with.Length )]}: {( problem.Length == 0 ? "made" : problem )}" );
+            if( !ended ) break; // it is still at work on the same session
         }
         return wrong == 0 && EffectTemplates.All().Count >= 6 ? 0 : 1;
     }

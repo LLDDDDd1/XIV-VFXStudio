@@ -82,6 +82,7 @@ namespace VfxEditor.Standalone.Preview {
                 }
             }
             if( motion.Joints.Count == 0 || motion.Frames.Count == 0 ) throw new InvalidDataException( "不是 BVH 动作文件，或者里面没有帧 / not a BVH motion, or it has no frames" );
+            if( motion.Frames.Count > 1 && !( motion.FrameTime > 0 && float.IsFinite( motion.FrameTime ) ) ) throw new InvalidDataException( $"BVH 的帧间隔 (Frame Time) 是 {motion.FrameTime}，不知道动作有多长；每秒 30 帧应写 0.0333333 / the BVH's Frame Time is {motion.FrameTime}: how long the motion is cannot be told; 30 frames a second are 0.0333333" );
             return motion;
         }
 

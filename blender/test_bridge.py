@@ -20,6 +20,22 @@ def spy(request):
 bridge._state["on_import"] = spy
 end = time.time() + float(sys.argv[sys.argv.index("--") + 3])
 sent = False
+def _fcurves(anim):
+    action = anim.action if anim else None
+    if not action:
+        return []
+    if hasattr(action, "fcurves"):
+        return action.fcurves
+    slot = getattr(anim, "action_slot", None)
+    return [
+        fc
+        for layer in getattr(action, "layers", ())
+        for strip in getattr(layer, "strips", ())
+        for bag in getattr(strip, "channelbags", ())
+        if slot is None or bag.slot_handle == slot.handle
+        for fc in bag.fcurves
+    ]
+
 while time.time() < end:
     bridge.pump()
     if seen and not sent:
@@ -27,7 +43,7 @@ while time.time() < end:
         request = seen[-1]
         if request["kind"] == "effect":
             for obj in [o for o in bpy.data.objects if o.ffxiv.enabled][:1]:
-                for fc in obj.animation_data.action.fcurves:
+                for fc in _fcurves(obj.animation_data):
                     if fc.data_path == "location":
                         for k in fc.keyframe_points: k.co.y += 0.5 if fc.array_index == 2 else 0
         elif request["kind"] == "model":

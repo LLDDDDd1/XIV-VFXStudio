@@ -244,7 +244,8 @@ def to_blender(element, start):
 def glow(name, image):
     """A material to work by, everything as light; the export does not read it."""
     material = bpy.data.materials.new(name)
-    material.use_nodes = True
+    if hasattr(material, "use_nodes") and not material.use_nodes:
+        material.use_nodes = True
     nodes, links = material.node_tree.nodes, material.node_tree.links
     nodes.clear()
     output, emission, clear, add = (nodes.new(n) for n in ("ShaderNodeOutputMaterial", "ShaderNodeEmission", "ShaderNodeBsdfTransparent", "ShaderNodeAddShader"))

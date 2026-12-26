@@ -73,15 +73,22 @@ jobs:
           echo "version=$v" >> $env:GITHUB_OUTPUT
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
 
+      # One for each client. The package carries the Chinese client's; the other is published beside it, where in-game testers are sent
       - name: Build the game plugin
         shell: pwsh
         run: |
-          $env:DALAMUD_HOME = ./tools/get-dalamud.ps1 -Build cn -OutDir (Join-Path $env:RUNNER_TEMP "dalamud")
-          dotnet build bridge/VfxStudio -c Release --nologo
-          if ($LASTEXITCODE -ne 0) { throw "Plugin build failed" }
-          $zip = @(Get-ChildItem bridge/VfxStudio/bin -Recurse -Filter latest.zip)
-          if ($zip.Count -ne 1) { throw "Expected one plugin package, found $($zip.Count)" }
-          Copy-Item $zip[0].FullName dist/VfxStudio.zip -Force
+          New-Item -ItemType Directory -Path out -Force | Out-Null
+          $builds = [ordered]@{ global = 'out/VfxStudio-plugin-global.zip'; cn = 'dist/VfxStudio.zip' }
+          foreach ($client in $builds.Keys) {
+            # Nothing of the build before may be taken for this one's
+            foreach ($dir in 'bridge/VfxStudio/bin', 'bridge/VfxStudio/obj') { if (Test-Path $dir) { Remove-Item $dir -Recurse -Force } }
+            $env:DALAMUD_HOME = ./tools/get-dalamud.ps1 -Build $client -OutDir (Join-Path $env:RUNNER_TEMP "dalamud-$client")
+            dotnet build bridge/VfxStudio -c Release --nologo
+            if ($LASTEXITCODE -ne 0) { throw "Plugin build failed ($client)" }
+            $zip = @(Get-ChildItem bridge/VfxStudio/bin -Recurse -Filter latest.zip)
+            if ($zip.Count -ne 1) { throw "Expected one plugin package ($client), found $($zip.Count)" }
+            Copy-Item $zip[0].FullName $builds[$client] -Force
+          }
 
       - name: Package unified GUI + CLI releases (Full + NoRuntime)
         shell: powershell
@@ -107,12 +114,15 @@ jobs:
           $out = & "$root\vfx.exe" --game "$env:RUNNER_TEMP\no-game" doctor 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0 -or -not $out.Contains($env:VERSION)) { throw "vfx.exe does not start: $out" }
           if (-not (Test-Path "$root\data")) { throw "data\ is not in the package's folder" }
-          # The plugin in the package is the one built from this source
-          Expand-Archive "$root\plugins\VfxStudio.zip" -DestinationPath "$env:RUNNER_TEMP\try plugin"
-          $plugin = (Get-Content "$env:RUNNER_TEMP\try plugin\VfxStudio.json" -Raw | ConvertFrom-Json).AssemblyVersion
+          # The plugin in the package and the one beside it are built from this source
           $source = ([xml](Get-Content bridge/VfxStudio/VfxStudio.csproj)).SelectSingleNode("//Version").InnerText
-          if ($plugin -ne $source) { throw "The package has plugin $plugin, the source is $source" }
-          Write-Host "Game plugin $plugin"
+          $plugins = @{ cn = "$root\plugins\VfxStudio.zip"; global = "out/VfxStudio-plugin-global.zip" }
+          foreach ($client in $plugins.Keys) {
+            Expand-Archive $plugins[$client] -DestinationPath "$env:RUNNER_TEMP\try plugin $client"
+            $plugin = (Get-Content "$env:RUNNER_TEMP\try plugin $client\VfxStudio.json" -Raw | ConvertFrom-Json).AssemblyVersion
+            if ($plugin -ne $source) { throw "The $client plugin is $plugin, the source is $source" }
+            Write-Host "Game plugin $plugin ($client)"
+          }
           Write-Host $out
 
       # Without the game nothing can be made, but the way there runs: the .cmd, Windows PowerShell, the bundled .NET, the command
@@ -174,10 +184,12 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           SHA: ${{ github.sha }}
         run: |
-          $files = foreach ($variant in '', '-no-runtime') {
+          $files = @(foreach ($variant in '', '-no-runtime') {
             $zip = "out/XIV-VFXStudio-v$env:VERSION-win-x64$variant.zip"
             $zip, "$zip.sha256"
-          }
+          })
+          # "plugin" in its name keeps the updater from taking it for the program; GameTestCommand.cs links to it by this name
+          $files += 'out/VfxStudio-plugin-global.zip'
           foreach ($file in $files) { if (-not (Test-Path $file)) { throw "Missing: $file" } }
 
           gh release view $env:TAG *> $null

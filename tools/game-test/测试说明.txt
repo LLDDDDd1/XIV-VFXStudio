@@ -8,7 +8,7 @@ XIV-VFXStudio 是一个做最终幻想14 特效、动作和外观模组的 Windo
 一、需要什么
 ------------
 * Windows 10 或 11（64 位）的电脑，装了国服最终幻想14，能正常登录。
-  国际服也能测，但插件要另外下载，请先问找你测试的人。
+  国际服也能测，但插件要另外下载，见第三步。
 * 平时就在用 Dalamud 和 Penumbra。没装过的话，这次不建议为了测试去装。
 * 一件上衣、一条裤子、一双鞋，要分开的，不要连体的；一把武器；一只宠物。
 * 有 Glamourer 更好，没有也行。
@@ -35,6 +35,8 @@ Dalamud、Penumbra 这类第三方工具不受游戏官方支持，用它们的�
 1. 把 XIV-VFXStudio-v…-win-x64.zip 整个解压到一个新文件夹，不要在压缩包里直接双击。
    这份说明就在里面的 game-test 文件夹里。
 2. 把 plugins 文件夹里的 VfxStudio.zip 也解压到一个固定的文件夹。
+   国际服不用这个文件，改用 VfxStudio-plugin-global.zip，在下载测试包的同一个页面里：
+   https://github.com/LLDDDDd1/XIV-VFXStudio/releases
    装过旧版的，先在 /xlplugins 里停用，再覆盖旧文件。
 3. 进游戏，输入 /xlsettings，打开“实验性”，在“开发版插件位置”里填 VfxStudio.dll 的
    完整路径，点加号，再保存。

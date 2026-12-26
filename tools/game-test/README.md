@@ -10,7 +10,7 @@
 
 1. 解压测试包 `XIV-VFXStudio-v…-win-x64.zip`。里面的 `game-test` 就是这个文件夹（源码里是 `tools/game-test`）。没有测试包时，装 .NET 10 SDK，脚本会从源码编译。
 2. 装好 Penumbra 和游戏端插件 VFX Studio 1.2.1.0：
-   1. 国服用测试包里的 `plugins\VfxStudio.zip`。国际服登录 GitHub，在[插件的编译页面](https://github.com/sparkbarry/XIV-VFXStudio/actions/runs/51131513839)最下面的 Artifacts 里下载 `VfxStudio-global`（2027-03-22 过期）。从源码运行的，国服也在那里下载 `VfxStudio-cn`。
+   1. 国服用测试包里的 `plugins\VfxStudio.zip`。国际服在[发布页](https://github.com/LLDDDDd1/XIV-VFXStudio/releases)里，从和测试包同一个版本的下面下载 `VfxStudio-plugin-global.zip`。从源码运行的，国服用源码里的 `dist\VfxStudio.zip`。
    2. 解压到一个固定的文件夹。装过旧版的，先在 `/xlplugins` 里停用，再覆盖旧文件。
    3. 游戏里输入 `/xlsettings`，在“实验性”的“开发版插件位置”里填 `VfxStudio.dll` 的完整路径，点加号，再保存。
    4. 输入 `/xlplugins`，在开发版插件里启用 VFX Studio。

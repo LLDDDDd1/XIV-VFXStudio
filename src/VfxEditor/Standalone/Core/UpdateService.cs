@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -456,18 +457,21 @@ namespace VfxEditor.Standalone.Core {
             if( string.IsNullOrEmpty( cParts.Pre ) != string.IsNullOrEmpty( curParts.Pre ) ) {
                 return string.IsNullOrEmpty( cParts.Pre );
             }
-            return ComparePre( cParts.Pre, curParts.Pre ) > 0;
+            return ComparePrerelease( cParts.Pre, curParts.Pre ) > 0;
         }
 
-        /// <summary>Part by part, numbers as numbers: beta.10 comes after beta.2, and rc.1.1 after rc.1.</summary>
-        private static int ComparePre( string one, string two ) {
-            string[] a = one.Split( '.' ), b = two.Split( '.' );
-            for( var i = 0; i < Math.Min( a.Length, b.Length ); i++ ) {
-                var (first, second) = (ulong.TryParse( a[i], out var m ), ulong.TryParse( b[i], out var n ));
-                var order = first && second ? m.CompareTo( n ) : first != second ? ( first ? -1 : 1 ) : string.Compare( a[i], b[i], StringComparison.OrdinalIgnoreCase );
+        /// <summary>As semantic versioning orders them: part by part, numbers by value (beta.10 is after beta.2) and before words.</summary>
+        private static int ComparePrerelease( string a, string b ) {
+            var (left, right) = (a.Split( '.' ), b.Split( '.' ));
+            for( var i = 0; i < Math.Min( left.Length, right.Length ); i++ ) {
+                var leftIsNumber = ulong.TryParse( left[i], NumberStyles.None, CultureInfo.InvariantCulture, out var x );
+                var rightIsNumber = ulong.TryParse( right[i], NumberStyles.None, CultureInfo.InvariantCulture, out var y );
+                var order = leftIsNumber && rightIsNumber ? x.CompareTo( y )
+                    : leftIsNumber != rightIsNumber ? ( leftIsNumber ? -1 : 1 )
+                    : string.Compare( left[i], right[i], StringComparison.OrdinalIgnoreCase );
                 if( order != 0 ) return order;
             }
-            return a.Length.CompareTo( b.Length );
+            return left.Length.CompareTo( right.Length );
         }
 
         public static string NormalizeVersionString( string? raw ) {
@@ -485,7 +489,7 @@ namespace VfxEditor.Standalone.Core {
         }
 
         private static (int[] Main, string Pre) ParseVersionParts( string raw ) {
-            var norm = NormalizeVersionString( raw ).Split( '+' )[0]; // what follows a + does not order versions
+            var norm = NormalizeVersionString( raw ).Split( '+' )[0]; // build metadata does not count
             var dash = norm.IndexOf( '-' );
             var mainStr = dash >= 0 ? norm[..dash] : norm;
             var pre = dash >= 0 ? norm[( dash + 1 )..] : "";
@@ -583,9 +587,28 @@ namespace VfxEditor.Standalone.Core {
 
                 function Write-Log([string]$msg) {
                     $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
-                    Add-Content -Path $logPath -Value "[$ts] $msg" -Encoding UTF8
+                    Add-Content -LiteralPath $logPath -Value "[$ts] $msg" -Encoding UTF8
                 }
 
+                # A rename on the same drive; virus scanners can hold a file for a moment, so try for a few seconds
+                function Move-Entry([string]$from, [string]$to) {
+                    for ($try = 1; ; $try++) {
+                        try {
+                            if (Test-Path -LiteralPath $from -PathType Container) { [System.IO.Directory]::Move($from, $to) }
+                            else { [System.IO.File]::Move($from, $to) }
+                            return
+                        } catch {
+                            if ($try -ge 10) { throw }
+                            Start-Sleep -Milliseconds 500
+                        }
+                    }
+                }
+
+                $newDir = Join-Path $target 'update.new'
+                $oldDir = Join-Path $target 'update.old'
+                $swapped = @()
+                $keepOld = $false
+                $exited = $false
                 try {
                     Write-Log "Starting unified update from '$payload' to '$target' (caller PID $callerPid)"
 
@@ -618,73 +641,87 @@ namespace VfxEditor.Standalone.Core {
                         throw "Still running after 120 s, update not applied: $names"
                     }
 
+                    $exited = $true
                     Start-Sleep -Milliseconds 400
 
-                    # The program, its runtime and the launchers belong together: each is set aside before it is replaced,
-                    # and if one cannot be replaced all of them go back
-                    $aside = Join-Path $target 'update.old'
-                    if (Test-Path $aside) { Remove-Item $aside -Recurse -Force }
-                    New-Item -ItemType Directory -Path $aside -Force | Out-Null
-                    $done = New-Object System.Collections.ArrayList
-                    try {
-                        foreach ($item in @(Get-ChildItem -LiteralPath $payload -Force)) {
-                            $dest = Join-Path $target $item.Name
-                            $kept = Join-Path $aside $item.Name
-                            $whole = $item.Name -ieq 'app' -or $item.Name -ieq 'runtime'
-                            $had = Test-Path -LiteralPath $dest
-                            Write-Log "Updating $($item.Name)..."
-                            if ($had) {
-                                # app/ and runtime/ are replaced whole, so that no old DLL stays; in other folders the user's own files stay
-                                if ($whole) { Move-Item -LiteralPath $dest -Destination $kept -Force }
-                                else { Copy-Item -LiteralPath $dest -Destination $kept -Recurse -Force }
+                    # 1. Copy everything new next to the install first. Running out of space or a bad package ends here, with nothing replaced.
+                    foreach ($dir in @($newDir, $oldDir, (Join-Path $target 'app.old'), (Join-Path $target 'runtime.old'))) {
+                        if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+                    }
+                    Write-Log "Copying the new version..."
+                    Copy-Item -LiteralPath $payload -Destination $newDir -Recurse -Force
+                    New-Item -ItemType Directory -Path $oldDir -Force | Out-Null
+
+                    # app/ and runtime/ are replaced whole, so no old DLLs stay behind; other folders (plugins/) keep files the user added
+                    $items = @()
+                    foreach ($name in @('app', 'runtime')) {
+                        if (Test-Path -LiteralPath (Join-Path $newDir $name)) { $items += $name }
+                    }
+                    foreach ($entry in Get-ChildItem -LiteralPath $newDir -Force) {
+                        if ($entry.Name -in @('app', 'runtime', 'data')) { continue }
+                        if ($entry.PSIsContainer) {
+                            foreach ($file in Get-ChildItem -LiteralPath $entry.FullName -Recurse -Force -File) {
+                                $items += $file.FullName.Substring($newDir.Length + 1)
                             }
-                            [void]$done.Add(@{ Source = $item.FullName; Dest = $dest; Kept = $kept; Had = $had; Whole = $whole })
-                            if ($item.PSIsContainer -and $had -and -not $whole) { Copy-Item -Path (Join-Path $item.FullName '*') -Destination $dest -Recurse -Force }
-                            else { Copy-Item -LiteralPath $item.FullName -Destination $dest -Recurse -Force }
+                        } else { $items += $entry.Name }
+                    }
+
+                    # 2. Swap by renaming. app/, runtime/ and the launchers only work together: when one fails, all of them go back.
+                    try {
+                        foreach ($item in $items) {
+                            $dest = Join-Path $target $item
+                            $kept = Join-Path $oldDir $item
+                            foreach ($file in @($dest, $kept)) {
+                                $parent = Split-Path -Parent $file
+                                if (-not (Test-Path -LiteralPath $parent -PathType Container)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+                            }
+                            if (Test-Path -LiteralPath $dest) {
+                                Move-Entry $dest $kept
+                                $swapped = @([pscustomobject]@{ Dest = $dest; Kept = $kept }) + $swapped
+                            } else {
+                                $swapped = @([pscustomobject]@{ Dest = $dest; Kept = '' }) + $swapped
+                            }
+                            Move-Entry (Join-Path $newDir $item) $dest
                         }
                     } catch {
-                        $why = $_
-                        Write-Log "Failed, putting everything back: $why"
-                        $left = @()
-                        for ($i = $done.Count - 1; $i -ge 0; $i--) {
-                            $step = $done[$i]
+                        $reason = "$_"
+                        Write-Log "Replacing files failed, putting the old version back: $reason"
+                        $stuck = @()
+                        foreach ($entry in $swapped) {
                             try {
-                                if ($step.Whole -or -not $step.Had) {
-                                    if (Test-Path -LiteralPath $step.Dest) { Remove-Item -LiteralPath $step.Dest -Recurse -Force }
-                                    if ($step.Had) { Move-Item -LiteralPath $step.Kept -Destination $step.Dest -Force }
-                                    continue
-                                }
-                                # File by file, only what did change: the one in use did not
-                                foreach ($file in @(Get-ChildItem -LiteralPath $step.Source -Recurse -Force | Where-Object { -not $_.PSIsContainer }) + @(Get-Item -LiteralPath $step.Source -Force | Where-Object { -not $_.PSIsContainer })) {
-                                    $rest = $file.FullName.Substring($step.Source.Length)
-                                    $now = $step.Dest + $rest
-                                    $was = $step.Kept + $rest
-                                    if (-not (Test-Path -LiteralPath $was)) { if (Test-Path -LiteralPath $now) { Remove-Item -LiteralPath $now -Force } }
-                                    elseif (-not (Test-Path -LiteralPath $now) -or (Get-FileHash -LiteralPath $now).Hash -ne (Get-FileHash -LiteralPath $was).Hash) { Copy-Item -LiteralPath $was -Destination $now -Force }
-                                }
-                            } catch { $left += $step.Dest; Write-Log "Could not put back $($step.Dest): $_" }
+                                if (Test-Path -LiteralPath $entry.Dest) { Remove-Item -LiteralPath $entry.Dest -Recurse -Force }
+                                if ($entry.Kept) { Move-Entry $entry.Kept $entry.Dest }
+                            } catch {
+                                Write-Log "Could not put back $($entry.Dest): $_"
+                                $stuck += $entry.Dest
+                            }
                         }
-                        if ($left.Count -gt 0) { throw "$why (not put back: $($left -join ', '); the old files are in $aside)" }
-                        Remove-Item $aside -Recurse -Force -ErrorAction SilentlyContinue
-                        throw $why
+                        if ($stuck.Count -gt 0) {
+                            $keepOld = $true
+                            throw "$reason; could not put back: $($stuck -join ', ') (the old files are in $oldDir)"
+                        }
+                        throw $reason
                     }
-                    Remove-Item $aside -Recurse -Force -ErrorAction SilentlyContinue
 
                     Write-Log "Update applied successfully."
-                    if ($relaunch -and (Test-Path $relaunch)) {
-                        Write-Log "Relaunching $relaunch"
-                        Start-Process -FilePath $relaunch -WorkingDirectory $target
-                    }
                 }
                 catch {
                     Write-Log "ERROR: $_"
-                    try { Set-Content -Path (Join-Path '{{Esc( StudioPaths.CacheRoot )}}' 'update-failed.txt') -Value "$_" -Encoding UTF8 } catch {}
+                    try { Set-Content -LiteralPath (Join-Path '{{Esc( StudioPaths.CacheRoot )}}' 'update-failed.txt') -Value "$_" -Encoding UTF8 } catch {}
                 }
                 finally {
-                    try {
-                        Start-Sleep -Seconds 1
-                        if (Test-Path $workRoot) { Remove-Item -Path $workRoot -Recurse -Force -ErrorAction SilentlyContinue }
-                    } catch {}
+                    # Also after a failure: the old version is back in place and tells the user why
+                    if ($exited -and $relaunch -and (Test-Path -LiteralPath $relaunch)) {
+                        Write-Log "Relaunching $relaunch"
+                        try { Start-Process -FilePath $relaunch -WorkingDirectory $target } catch { Write-Log "Relaunch failed: $_" }
+                    }
+                    Start-Sleep -Seconds 1
+                    $leftovers = @($newDir, $workRoot)
+                    if (-not $keepOld) { $leftovers += $oldDir }
+                    foreach ($dir in $leftovers) {
+                        if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+                    }
+                    Write-Log "Finished."
                 }
                 """;
         }

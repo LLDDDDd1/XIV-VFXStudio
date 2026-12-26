@@ -100,8 +100,10 @@ internal sealed partial class PoseWindow {
 
         ImGui.Spacing();
         if( Modern.Secondary( FontAwesomeIcon.FolderOpen, "打开姿势库文件夹¦Open the library folder" ) ) {
-            Directory.CreateDirectory( LibraryFolder );
-            try { System.Diagnostics.Process.Start( new System.Diagnostics.ProcessStartInfo( LibraryFolder ) { UseShellExecute = true } ); }
+            try {
+                Directory.CreateDirectory( LibraryFolder );
+                System.Diagnostics.Process.Start( new System.Diagnostics.ProcessStartInfo( LibraryFolder ) { UseShellExecute = true } );
+            }
             catch( Exception e ) { Say( e.Message, true ); }
         }
         Modern.Flow( "导入 .pose 到库…¦Import .pose into it…", true );

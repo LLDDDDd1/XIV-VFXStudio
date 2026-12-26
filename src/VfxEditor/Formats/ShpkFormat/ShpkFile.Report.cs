@@ -18,6 +18,17 @@ namespace VfxEditor.Formats.ShpkFormat {
             return [.. Encoding.UTF8.GetString( data ).Split( '\0' ).Where( s => s.Length > 0 ).Distinct()];
         }
 
+        /// <summary>For each material key, the values its programs are for.</summary>
+        public List<uint>[] MaterialKeyValues() {
+            var from = SystemKeys.Count + SceneKeys.Count;
+            var found = MaterialKeys.Select( _ => new HashSet<uint>() ).ToArray();
+            foreach( var node in Nodes ) {
+                var values = node.KeyValues;
+                for( var i = 0; i < found.Length; i++ ) found[i].Add( values[from + i] );
+            }
+            return [.. found.Select( f => f.ToList() )];
+        }
+
         private const uint Blended = 0xC885BBD3, Blended2 = 0xF21A038F;
 
         /// <summary>

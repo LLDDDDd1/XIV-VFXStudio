@@ -77,7 +77,9 @@ namespace VfxEditor.Formats.TextureFormat.Textures {
                 else if( importFileExtension == ".png" ) {
                     var pngFormat = Plugin.Configuration.PngFormat;
 
-                    using var surface = Surface.LoadFromFile( importPath ) ?? throw new InvalidDataException( Standalone.Gui.T( "这不是能读出的 .png 图片¦This is not a .png that can be read" ) );
+                    // Through a stream: the library takes paths in the system's code page, which lacks other languages' letters
+                    using var picture = File.OpenRead( importPath );
+                    using var surface = Surface.LoadFromStream( picture ) ?? throw new InvalidDataException( Standalone.Gui.T( "这不是能读出的 .png 图片¦This is not a .png that can be read" ) );
                     surface.FlipVertically();
 
                     using var compressor = new Compressor();
